@@ -1499,19 +1499,28 @@ static void pmif_irq_register(struct platform_device *pdev,
 	u32 irq_event_en_m2[5] = {0};
 	u32 irq_event_en_p[5] = {0};
 
-	for (i = 0; i < ARRAY_SIZE(pmif_event_irq); i++) {
-		if (!pmif_event_irq[i].name)
-			continue;
-		ret = devm_request_threaded_irq(&pdev->dev, irq, NULL,
-				pmif_event_irq[i].irq_handler,
-				IRQF_TRIGGER_HIGH | IRQF_ONESHOT | IRQF_SHARED,
-				pmif_event_irq[i].name, arb);
-		if (ret < 0) {
-			dev_notice(&pdev->dev, "request %s irq fail\n",
-				pmif_event_irq[i].name);
-			continue;
+	/*
+	 * platform_get_irq_byname() returns a negative error when the DT does
+	 * not describe this event IRQ (the stock X6871 PMIC node has no
+	 * "pmif_irq"). devm_request_threaded_irq() would then fail with
+	 * -EINVAL for every handler, so skip the handlers while still
+	 * programming the event-enable registers below.
+	 */
+	if (irq >= 0) {
+		for (i = 0; i < ARRAY_SIZE(pmif_event_irq); i++) {
+			if (!pmif_event_irq[i].name)
+				continue;
+			ret = devm_request_threaded_irq(&pdev->dev, irq, NULL,
+					pmif_event_irq[i].irq_handler,
+					IRQF_TRIGGER_HIGH | IRQF_ONESHOT | IRQF_SHARED,
+					pmif_event_irq[i].name, arb);
+			if (ret < 0) {
+				dev_notice(&pdev->dev, "request %s irq fail\n",
+					pmif_event_irq[i].name);
+				continue;
+			}
+			pmif_event_irq[i].irq = irq;
 		}
-		pmif_event_irq[i].irq = irq;
 	}
 
 	ret = of_property_read_u32_array(pdev->dev.of_node, "irq-event-en",
