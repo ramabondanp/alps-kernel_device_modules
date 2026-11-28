@@ -186,8 +186,21 @@ static int adc_cali_cdev_init(struct platform_device *pdev)
 	int ret = 0;
 	struct class_device *class_dev = NULL;
 	struct tc_gauge *info;
+	struct power_supply *mtk_gauge;
 
 	info = platform_get_drvdata(pdev);
+
+	/*
+	 * mt6375-gauge also exposes the MT_pmic_adc_cali class and char
+	 * device on MT6895. When that gauge is present it owns the interface;
+	 * registering a second class with the same name only triggers a
+	 * duplicate sysfs warning and leaves this node unreachable.
+	 */
+	mtk_gauge = power_supply_get_by_name("mt6375-gauge");
+	if (mtk_gauge) {
+		power_supply_put(mtk_gauge);
+		return 0;
+	}
 
 	mutex_init(&info->tc_gauge_mutex);
 
