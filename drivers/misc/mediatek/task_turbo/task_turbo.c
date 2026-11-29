@@ -16,6 +16,8 @@
 #include <linux/futex.h>
 #include <linux/plist.h>
 #include <linux/percpu-defs.h>
+#include <linux/irq_work.h>
+#include <linux/workqueue.h>
 
 #include <kernel/futex/futex.h>
 #include <kernel/sched/sched.h>
@@ -42,6 +44,7 @@ LIST_HEAD(hmp_domains);
 
 #define TURBO_PID_COUNT		8
 #define INHERITED_RWSEM_COUNT	4
+#define RWSEM_TUNE_RING_SIZE	32
 #define RENDER_THREAD_NAME	"RenderThread"
 #define TAG			"Task-Turbo"
 #define TURBO_ENABLE		1
@@ -104,6 +107,16 @@ static DEFINE_SPINLOCK(RWSEM_SPIN_LOCK);
 static pid_t turbo_pid[TURBO_PID_COUNT] = {0};
 static unsigned int task_turbo_feats;
 static struct task_struct *inherited_rwsem_owners[INHERITED_RWSEM_COUNT] = {NULL};
+struct rwsem_tune_item {
+	struct task_struct *task;
+	bool enable;
+};
+static struct rwsem_tune_item rwsem_tune_ring[RWSEM_TUNE_RING_SIZE];
+static unsigned int rwsem_tune_head;
+static unsigned int rwsem_tune_tail;
+static unsigned int rwsem_tune_count;
+static struct irq_work rwsem_tune_irq_work;
+static struct work_struct rwsem_tune_work;
 static struct cgroup_subsys_state *top_app_css;
 int *tt_vip_enable_p;
 EXPORT_SYMBOL(tt_vip_enable_p);
@@ -267,7 +280,7 @@ static void probe_android_vh_rwsem_wait_finish(void *ignore, struct rw_semaphore
 
 static void probe_android_vh_rwsem_init(void *ignore, struct rw_semaphore *sem)
 {
-	sem->android_vendor_data1 = 0;
+	WRITE_ONCE(sem->android_vendor_data1, 0);
 }
 
 static void probe_android_vh_alter_rwsem_list_add(void *ignore, struct rwsem_waiter *waiter,
@@ -621,12 +634,110 @@ int idle_cpu(int cpu)
 }
 #endif
 
+static bool start_turbo_inherit_state(struct task_struct *task,
+				      int type,
+				      int cnt)
+{
+	struct task_turbo_t *turbo_data;
+
+	if (type <= START_INHERIT || type >= END_INHERIT)
+		return false;
+
+	add_inherit_types(task, type);
+	turbo_data = get_task_turbo_t(task);
+	if (turbo_data->inherit_cnt < cnt + 1)
+		turbo_data->inherit_cnt = cnt + 1;
+
+	return true;
+}
+
+static bool stop_turbo_inherit_state(struct task_struct *task,
+				     int type)
+{
+	unsigned int inherit_types;
+	struct task_turbo_t *turbo_data;
+
+	if (type <= START_INHERIT || type >= END_INHERIT)
+		return false;
+
+	turbo_data = get_task_turbo_t(task);
+	inherit_types = atomic_read(&turbo_data->inherit_types);
+	if (inherit_types == 0)
+		return false;
+
+	sub_inherit_types(task, type);
+	turbo_data = get_task_turbo_t(task);
+	inherit_types = atomic_read(&turbo_data->inherit_types);
+	if (inherit_types > 0)
+		return false;
+
+	turbo_data->inherit_cnt = 0;
+	return true;
+}
+
+static void rwsem_tune_push_locked(struct task_struct *task, bool enable)
+{
+	lockdep_assert_held(&RWSEM_SPIN_LOCK);
+
+	rwsem_tune_ring[rwsem_tune_tail].task = task;
+	rwsem_tune_ring[rwsem_tune_tail].enable = enable;
+	rwsem_tune_tail = (rwsem_tune_tail + 1) % RWSEM_TUNE_RING_SIZE;
+	rwsem_tune_count++;
+}
+
+static void rwsem_tune_work_fn(struct work_struct *work)
+{
+	unsigned long flags;
+
+	for (;;) {
+		struct rwsem_tune_item item;
+
+		spin_lock_irqsave(&RWSEM_SPIN_LOCK, flags);
+		if (!rwsem_tune_count) {
+			spin_unlock_irqrestore(&RWSEM_SPIN_LOCK, flags);
+			break;
+		}
+		item = rwsem_tune_ring[rwsem_tune_head];
+		rwsem_tune_ring[rwsem_tune_head].task = NULL;
+		rwsem_tune_head = (rwsem_tune_head + 1) % RWSEM_TUNE_RING_SIZE;
+		rwsem_tune_count--;
+		spin_unlock_irqrestore(&RWSEM_SPIN_LOCK, flags);
+
+		/*
+		 * Re-check current turbo state outside RWSEM_SPIN_LOCK so an
+		 * outpaced start/stop pair does not leave stale tuning or undo
+		 * a newly acquired inheritance (e.g. binder).
+		 */
+		if (item.enable) {
+			if (is_turbo_task(item.task))
+				set_scheduler_tuning(item.task);
+		} else {
+			if (!is_turbo_task(item.task))
+				unset_scheduler_tuning(item.task);
+		}
+		put_task_struct(item.task);
+	}
+}
+
+static void rwsem_tune_irq_work_fn(struct irq_work *work)
+{
+	queue_work(system_highpri_wq, &rwsem_tune_work);
+}
+
+static DEFINE_IRQ_WORK(rwsem_tune_irq_work, rwsem_tune_irq_work_fn);
+static DECLARE_WORK(rwsem_tune_work, rwsem_tune_work_fn);
+
 static void rwsem_stop_turbo_inherit(struct rw_semaphore *sem)
 {
 	unsigned long flags;
 	struct task_struct *inherited_owner;
+	struct task_struct *put_owner = NULL;
 	int i;
 	bool found = false;
+	bool need_irq_work = false;
+
+	if (!READ_ONCE(sem->android_vendor_data1))
+		return;
 
 	spin_lock_irqsave(&RWSEM_SPIN_LOCK, flags);
 	inherited_owner = get_inherit_task(sem);
@@ -642,13 +753,23 @@ static void rwsem_stop_turbo_inherit(struct rw_semaphore *sem)
 	if (!found)
 		goto out_unlock;
 
-	stop_turbo_inherit(inherited_owner, RWSEM_INHERIT);
-	sem->android_vendor_data1 = 0;
+	WRITE_ONCE(sem->android_vendor_data1, 0);
 	trace_turbo_inherit_end(inherited_owner);
-	put_task_struct(inherited_owner);
+	if (stop_turbo_inherit_state(inherited_owner, RWSEM_INHERIT) &&
+	    rwsem_tune_count < RWSEM_TUNE_RING_SIZE) {
+		/* Transfer inherited_owner reference to the worker item. */
+		rwsem_tune_push_locked(inherited_owner, false);
+		need_irq_work = true;
+	} else {
+		put_owner = inherited_owner;
+	}
 
 out_unlock:
 	spin_unlock_irqrestore(&RWSEM_SPIN_LOCK, flags);
+	if (need_irq_work)
+		irq_work_queue(&rwsem_tune_irq_work);
+	if (put_owner)
+		put_task_struct(put_owner);
 }
 
 static void rwsem_list_add(struct task_struct *task,
@@ -694,6 +815,7 @@ static void rwsem_start_turbo_inherit(struct rw_semaphore *sem)
 	struct task_turbo_t *turbo_data;
 	int i;
 	bool found = false;
+	bool need_irq_work = false;
 
 	if (!sub_feat_enable(SUB_FEAT_LOCK))
 		return;
@@ -707,6 +829,9 @@ static void rwsem_start_turbo_inherit(struct rw_semaphore *sem)
 		if (owner && !is_rwsem_reader_owned(sem) &&
 		    !is_turbo_task(owner) &&
 		    !inherited_owner) {
+			/* Reserve INHERITED_RWSEM_COUNT slots for stop entries. */
+			if (rwsem_tune_count + INHERITED_RWSEM_COUNT >= RWSEM_TUNE_RING_SIZE)
+				goto out_unlock;
 			for (i = 0; i < INHERITED_RWSEM_COUNT; i++)
 				if (!inherited_rwsem_owners[i]) {
 					found = true;
@@ -715,31 +840,36 @@ static void rwsem_start_turbo_inherit(struct rw_semaphore *sem)
 				}
 			if (!found)
 				goto out_unlock;
+			if (!start_turbo_inherit_state(owner, RWSEM_INHERIT,
+						       turbo_data->inherit_cnt)) {
+				inherited_rwsem_owners[i] = NULL;
+				goto out_unlock;
+			}
 			get_task_struct(owner);
-			start_turbo_inherit(owner,
-					    RWSEM_INHERIT,
-					    turbo_data->inherit_cnt);
-			sem->android_vendor_data1 = (u64)owner;
+			WRITE_ONCE(sem->android_vendor_data1, (u64)owner);
 			trace_turbo_inherit_start(current, owner);
+			get_task_struct(owner);
+			rwsem_tune_push_locked(owner, true);
+			need_irq_work = true;
 		}
 	}
 out_unlock:
 	spin_unlock_irqrestore(&RWSEM_SPIN_LOCK, flags);
+	/*
+	 * Defer set_user_nice()/VVIP tuning out of sem->wait_lock +
+	 * RWSEM_SPIN_LOCK via lockless irq_work + workqueue to avoid an AB-BA
+	 * deadlock with find_proxy_task() (rq->lock -> sem->wait_lock).
+	 */
+	if (need_irq_work)
+		irq_work_queue(&rwsem_tune_irq_work);
 }
 
 static bool start_turbo_inherit(struct task_struct *task,
 				int type,
 				int cnt)
 {
-	struct task_turbo_t *turbo_data;
-
-	if (type <= START_INHERIT || type >= END_INHERIT)
+	if (!start_turbo_inherit_state(task, type, cnt))
 		return false;
-
-	add_inherit_types(task, type);
-	turbo_data = get_task_turbo_t(task);
-	if (turbo_data->inherit_cnt < cnt + 1)
-		turbo_data->inherit_cnt = cnt + 1;
 
 	/* scheduler tuning start */
 	set_scheduler_tuning(task);
@@ -749,30 +879,12 @@ static bool start_turbo_inherit(struct task_struct *task,
 static bool stop_turbo_inherit(struct task_struct *task,
 				int type)
 {
-	unsigned int inherit_types;
-	bool ret = false;
-	struct task_turbo_t *turbo_data;
-
-	if (type <= START_INHERIT || type >= END_INHERIT)
-		goto done;
-
-	turbo_data = get_task_turbo_t(task);
-	inherit_types = atomic_read(&turbo_data->inherit_types);
-	if (inherit_types == 0)
-		goto done;
-
-	sub_inherit_types(task, type);
-	turbo_data = get_task_turbo_t(task);
-	inherit_types = atomic_read(&turbo_data->inherit_types);
-	if (inherit_types > 0)
-		goto done;
+	if (!stop_turbo_inherit_state(task, type))
+		return false;
 
 	/* scheduler tuning stop */
 	unset_scheduler_tuning(task);
-	turbo_data->inherit_cnt = 0;
-	ret = true;
-done:
-	return ret;
+	return true;
 }
 
 static inline void set_scheduler_tuning(struct task_struct *task)
