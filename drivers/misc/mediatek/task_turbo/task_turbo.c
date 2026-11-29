@@ -209,6 +209,16 @@ static void probe_android_rvh_rtmutex_prepare_setprio(void *ignore, struct task_
 				rq = __task_rq_lock(p, &rf);
 				update_rq_clock(rq);
 
+				/*
+				 * EEVDF delayed-dequeue entities remain queued
+				 * with sched_delayed set until pruned; flush
+				 * them before DEQUEUE_SAVE/ENQUEUE_RESTORE.
+				 */
+				if (p->se.sched_delayed)
+					deactivate_task(rq, p,
+						DEQUEUE_SLEEP | DEQUEUE_DELAYED |
+						DEQUEUE_NOCLOCK);
+
 				queued = task_on_rq_queued(p);
 				running = task_current_donor(rq, p);
 				if (queued)
