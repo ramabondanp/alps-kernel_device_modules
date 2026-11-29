@@ -171,6 +171,16 @@ static void migrate_tasks(struct rq *dead_rq, struct rq_flags *rf)
 				rq = dead_rq;
 				*rf = orf;
 				rq_relock(rq, rf);
+			} else if (task_rq(next) == rq &&
+				   task_on_rq_queued(next)) {
+				/*
+				 * __migrate_task() returns dead_rq unchanged if
+				 * is_cpu_allowed() turns false concurrently.
+				 * Detach temporarily so migrate_tasks() moves
+				 * forward instead of spinning with IRQs off.
+				 */
+				detach_one_task_clone(next, rq, &percpu_kthreads);
+				num_pinned_kthreads += 1;
 			}
 		} else {
 			detach_one_task_clone(next, rq, &percpu_kthreads);
