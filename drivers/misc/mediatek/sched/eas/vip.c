@@ -1282,6 +1282,10 @@ void vip_push_runnable(struct rq *src_rq)
 	struct vip_task_struct *vts;
 	struct rq *dst_rq;
 
+	per_cpu(runnable_vip, src_rq->cpu) = NULL;
+	if (unlikely(!task_to_pushed))
+		return;
+
 	if (in_interrupt())
 		goto put_task;
 
@@ -1337,6 +1341,35 @@ put_task:
 }
 
 DEFINE_PER_CPU(struct balance_callback, vip_push_head);
+
+static void vip_queue_push_callback(struct rq *rq, struct task_struct *p)
+{
+	struct balance_callback *head = &per_cpu(vip_push_head, rq->cpu);
+
+	if (task_current(rq, p) || task_current_donor(rq, p) ||
+	    task_is_blocked(p))
+		return;
+	if (p->nr_cpus_allowed == 1 || p->se.sched_delayed)
+		return;
+	if (task_rq(p) != rq || !task_on_rq_queued(p))
+		return;
+
+	/*
+	 * Do not overwrite runnable_vip or leak its task reference when
+	 * queue_balance_callback() would become a no-op (already queued or
+	 * balance_push_callback active during hotplug/core pause).
+	 */
+	if (unlikely(per_cpu(runnable_vip, rq->cpu) || head->next ||
+		     rq->balance_callback == head ||
+		     rq->balance_callback == &balance_push_callback))
+		return;
+
+	/* VIP task is runnable, push it. */
+	get_task_struct(p);
+	per_cpu(runnable_vip, rq->cpu) = p;
+	queue_balance_callback(rq, head, vip_push_runnable);
+}
+
 void vip_sched_switch(struct task_struct *prev, struct task_struct *next, struct rq *rq)
 {
 	if (unlikely(!vip_enable))
@@ -1363,19 +1396,10 @@ void vip_sched_switch(struct task_struct *prev, struct task_struct *next, struct
 			}
 		}
 
-		if ( !vts || !p )
-			return;
-		if (task_current(rq, p) || task_current_donor(rq, p))
-			return;
-		if (p->nr_cpus_allowed == 1 || p->se.sched_delayed)
-			return;
-		if (task_rq(p) != rq || !task_on_rq_queued(p))
+		if (!vts || !p)
 			return;
 
-		/* VIP task is runnable, push it. */
-		get_task_struct(p);
-		per_cpu(runnable_vip, rq->cpu) = p;
-		queue_balance_callback(rq, &per_cpu(vip_push_head, rq->cpu), vip_push_runnable);
+		vip_queue_push_callback(rq, p);
 	} else {
 		if (!task_is_vip(prev, NOT_VIP))
 			return;
@@ -1386,10 +1410,7 @@ void vip_sched_switch(struct task_struct *prev, struct task_struct *next, struct
 		if (next->prio == 0)
 			return;
 
-		/* VIP task is runnable, push it. */
-		get_task_struct(prev);
-		per_cpu(runnable_vip, rq->cpu) = prev;
-		queue_balance_callback(rq, &per_cpu(vip_push_head, rq->cpu), vip_push_runnable);
+		vip_queue_push_callback(rq, prev);
 	}
 }
 
