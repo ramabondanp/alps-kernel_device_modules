@@ -2560,11 +2560,12 @@ static void tran_cwb_copy_done(void *buffer, enum CWB_BUFFER_TYPE type)
 	    (u64)w * h * 3ULL > TRAN_CWB_BUF_SIZE)
 		return;
 
+	/* DRM_FORMAT_RGB888 on MTK DISP WDMA is little-endian [B, G, R]. */
 	total_px = w * h;
 	for (i = 0; i < total_px; i++) {
-		sum_r += pix[i * 3];
+		sum_b += pix[i * 3];
 		sum_g += pix[i * 3 + 1];
-		sum_b += pix[i * 3 + 2];
+		sum_r += pix[i * 3 + 2];
 	}
 
 	mutex_lock(&tran_cwb_rgb_mutex);
