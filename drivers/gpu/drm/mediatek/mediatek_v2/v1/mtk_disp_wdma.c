@@ -314,6 +314,29 @@ bool is_right_wdma_comp_MT6897(struct mtk_ddp_comp *comp)
 	}
 }
 
+static void mtk_wdma_cwb_wakeup(struct mtk_drm_crtc *mtk_crtc,
+	const struct mtk_ddp_comp *wdma)
+{
+	struct mtk_cwb_info *cwb_info;
+	unsigned int buf_idx;
+
+	if (!mtk_crtc)
+		return;
+
+	cwb_info = READ_ONCE(mtk_crtc->cwb_info);
+	if (!cwb_info || !cwb_info->enable || !cwb_info->comp ||
+		    cwb_info->comp->id != wdma->id)
+		return;
+
+	buf_idx = READ_ONCE(cwb_info->buf_idx);
+	if (buf_idx >= CWB_BUFFER_NUM)
+		return;
+
+	cwb_info->buffer[buf_idx].timestamp = sched_clock();
+	atomic_set(&mtk_crtc->cwb_task_active, 1);
+	wake_up_interruptible(&mtk_crtc->cwb_wq);
+}
+
 static irqreturn_t mtk_wdma_irq_handler(int irq, void *dev_id)
 {
 	struct mtk_disp_wdma *priv = dev_id;
@@ -375,6 +398,7 @@ static irqreturn_t mtk_wdma_irq_handler(int irq, void *dev_id)
 			wake_up_interruptible(
 				&mtk_crtc->dc_main_path_commit_wq);
 		}
+		mtk_wdma_cwb_wakeup(mtk_crtc, wdma);
 		MMPathTraceDRM(wdma);
 	}
 	if ((val & BIT(1)) && !ufbc) {
