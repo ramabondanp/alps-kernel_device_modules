@@ -32,6 +32,7 @@ define_mgk_ddk_ko(
 	"-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/scp/rv",
 	"-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/sensor/2.0/sensorhub",
 	"-I$(DEVICE_MODULES_PATH)/drivers/leds",
+	"-I$(DEVICE_MODULES_PATH)/drivers/gpu/drm/mediatek/mediatek_v2/v1",
     ],
     header_deps = [
 	"//kernel_device_modules-{}/drivers/misc/mediatek/scp/include:scp_public_headers".format(kernel_version),
@@ -41,6 +42,7 @@ define_mgk_ddk_ko(
 	"//kernel_device_modules-{}/drivers/misc/mediatek/scp/rv:scp".format(kernel_version),
 	"//kernel_device_modules-{}/drivers/soc/mediatek:mtk_tinysys_ipi".format(kernel_version),
 	"//kernel_device_modules-{}/drivers/leds:leds-mtk".format(kernel_version),
+	"//kernel_device_modules-{}/drivers/gpu/drm/mediatek/mediatek_v2/v1:mediatek_drm_v1".format(kernel_version),
     ],
 )
 
