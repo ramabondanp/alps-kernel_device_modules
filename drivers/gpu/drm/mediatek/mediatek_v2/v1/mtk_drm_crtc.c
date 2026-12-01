@@ -5619,6 +5619,16 @@ _mtk_crtc_wb_addon_module_connect(
 	}
 }
 
+static void mtk_crtc_cwb_advance_buf(struct mtk_cwb_info *cwb_info)
+{
+	/* The user callback path owns the buffer flip in cwb_give_buf(). */
+	if (cwb_info->funcs && cwb_info->funcs->get_buffer)
+		return;
+
+	if (++cwb_info->buf_idx >= CWB_BUFFER_NUM)
+		cwb_info->buf_idx = 0;
+}
+
 static void
 _mtk_crtc_cwb_addon_module_connect(
 				      struct drm_crtc *crtc,
@@ -5816,16 +5826,12 @@ _mtk_crtc_cwb_addon_module_connect(
 				addon_config.addon_wdma_config.wdma_dst_roi =
 					dst_roi_r;
 				addon_config.addon_wdma_config.addr += (u64)r_buff_off * (u64)Bpp;
-				cwb_info->buf_idx += 1;
-				if (cwb_info->buf_idx == CWB_BUFFER_NUM)
-					cwb_info->buf_idx = 0;
+				mtk_crtc_cwb_advance_buf(cwb_info);
 				/* connect right pipe */
 				mtk_addon_connect_after(crtc, ddp_mode, addon_module,
 							  &addon_config, cmdq_handle);
 			} else {
-				cwb_info->buf_idx += 1;
-				if (cwb_info->buf_idx == CWB_BUFFER_NUM)
-					cwb_info->buf_idx = 0;
+				mtk_crtc_cwb_advance_buf(cwb_info);
 				mtk_addon_connect_after(crtc, ddp_mode, addon_module,
 							  &addon_config, cmdq_handle);
 			}
@@ -21717,7 +21723,12 @@ static void mtk_drm_cwb_give_buf(struct drm_crtc *crtc)
 	}
 
 	target_idx = cwb_info->buf_idx;
-	next_idx = 1 - cwb_info->buf_idx;
+	if (target_idx > 1) {
+		DDPPR_ERR("[capture] invalid cwb buffer index %u, reset\n",
+			target_idx);
+		target_idx = 0;
+	}
+	next_idx = 1 - target_idx;
 
 	//1. config next addr to wdma addr
 	addr = cwb_info->buffer[next_idx].addr_mva;
