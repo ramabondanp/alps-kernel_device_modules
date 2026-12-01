@@ -48,3 +48,5 @@ extern int mtkfb_set_backlight_level(unsigned int level,
 extern int mtk_drm_set_conn_backlight_level(unsigned int conn_id, unsigned int level,
 		unsigned int params, unsigned int params_flag);
 extern unsigned int mtk_drm_get_conn_obj_id_from_idx(unsigned int disp_idx, int flag);
+
+#include "leds-mtk-tran.h"

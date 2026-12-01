@@ -14,6 +14,7 @@ define_mgk_ddk_ko(
     ],
     hdrs = [
         "leds-mtk.h",
+        "leds-mtk-tran.h",
     ],
     includes = ["."],
 

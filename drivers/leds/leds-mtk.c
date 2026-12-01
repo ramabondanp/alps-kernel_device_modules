@@ -37,6 +37,9 @@ static BLOCKING_NOTIFIER_HEAD(mtk_leds_chain_head);
 
 struct mt_leds_desp_info *leds_info;
 
+int g_tran_brightness_level;
+EXPORT_SYMBOL_GPL(g_tran_brightness_level);
+
 int mtk_leds_register_notifier(struct notifier_block *nb)
 {
 	return blocking_notifier_chain_register(&mtk_leds_chain_head, nb);
@@ -81,6 +84,47 @@ static int get_desp_index(int id)
 	}
 	return -1;
 }
+
+static int tran_scale_brightness(int max_brightness, int brightness)
+{
+	int scaled;
+
+	if (brightness <= 0)
+		return 0;
+
+	if (max_brightness != 0x13ff)
+		return brightness;
+
+	if (brightness > 0x13ff)
+		brightness = 0x13ff;
+
+	if (brightness <= 0xfff) {
+		scaled = brightness >> 4;
+		if (brightness >= 2 && scaled == 0)
+			scaled = 1;
+		return scaled;
+	}
+
+	return ((255 * brightness - (0xff << 12)) >> 10) + 256;
+}
+
+void update_tran_brightness(int id, int brightness)
+{
+	int idx, max_b = 0;
+	struct mt_led_data *led_dat;
+
+	idx = get_desp_index(id);
+	if (idx < 0 || IS_ERR_OR_NULL(leds_info) ||
+	    idx >= leds_info->lens ||
+	    IS_ERR_OR_NULL(leds_info->leds[idx]))
+		return;
+
+	led_dat = container_of(leds_info->leds[idx], struct mt_led_data, desp);
+	max_b = led_dat->conf.cdev.max_brightness;
+	WRITE_ONCE(g_tran_brightness_level,
+		   tran_scale_brightness(max_b, brightness));
+}
+EXPORT_SYMBOL_GPL(update_tran_brightness);
 
 static int  __maybe_unused call_notifier(int event, struct led_conf_info *led_conf)
 {
@@ -449,6 +493,8 @@ static int mtk_set_brightness(struct led_classdev *led_cdev,
 		return 0;
 
 	led_dat->last_brightness = brightness;
+	WRITE_ONCE(g_tran_brightness_level,
+		   tran_scale_brightness(led_cdev->max_brightness, brightness));
 
 	trans_level = brightness_maptolevel(led_conf, brightness);
 
