@@ -381,7 +381,7 @@ static int tran_rgb_proc_show(struct seq_file *m, void *v)
 		memset(&rgb, 0, sizeof(rgb));
 		if (g_tran_ctx.cwb_support)
 			transsion_get_cwb_rgb_info(i, &rgb);
-		seq_printf(m, "%u:%u:%u:%u\n", rgb.r, rgb.g, rgb.b, stype);
+		seq_printf(m, "%u:%u:%u:%u\n", stype, rgb.r, rgb.g, rgb.b);
 	}
 	return 0;
 }
@@ -451,7 +451,7 @@ static int tran_sensor_probe(struct platform_device *pdev)
 		if (ret < 0)
 			pr_warn("cwb register roi fail %d\n", ret);
 
-		ctx->rgb_proc = proc_create("rgb_screeninfo", 0644, NULL,
+		ctx->rgb_proc = proc_create("rgb_screeninfo", 0666, NULL,
 					    &tran_rgb_proc_ops);
 		if (!ctx->rgb_proc)
 			pr_warn("failed to create /proc/rgb_screeninfo\n");
