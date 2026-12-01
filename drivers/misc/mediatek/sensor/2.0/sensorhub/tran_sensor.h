@@ -25,6 +25,9 @@ void tran_sensor_handle_als_enable(bool en);
 int tran_sensor_transfer_hwc_cwb_data(struct hf_device *hfdev,
 				      int sensor_type, uint8_t *data,
 				      uint8_t len);
+void tran_sensor_note_nv_store(uint8_t sensor_type, uint8_t length);
+void tran_sensor_note_nv_restore(uint8_t sensor_type, uint8_t length,
+				 int ret);
 bool tran_sensor_ml_nv_enabled(void);
 uint32_t tran_sensor_get_nv_restore_times(void);
 bool tran_sensor_cwb_supported(void);
@@ -48,6 +51,16 @@ static inline int tran_sensor_transfer_hwc_cwb_data(struct hf_device *hfdev,
 						    uint8_t *data, uint8_t len)
 {
 	return -EOPNOTSUPP;
+}
+
+static inline void tran_sensor_note_nv_store(uint8_t sensor_type,
+					     uint8_t length)
+{
+}
+
+static inline void tran_sensor_note_nv_restore(uint8_t sensor_type,
+					       uint8_t length, int ret)
+{
 }
 
 static inline bool tran_sensor_ml_nv_enabled(void)
