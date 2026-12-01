@@ -64,6 +64,8 @@
 #define PIN_IN_SIZE_TOUCH_CTRL          2
 #define PIN_OUT_SIZE_TOUCH_NOTIFY       2
 #define PIN_IN_SIZE_TOUCH_NOTIFY       58
+#define PIN_OUT_SIZE_ELLIPTIC_ULTRA_0  10
+#define PIN_IN_SIZE_ELLIPTIC_ULTRA_0   10
 
 /* scp Core ID definition */
 enum scp_core_id {
@@ -129,11 +131,14 @@ enum {
 	IPI_IN_TOUCH_CTRL        = 53,
 	IPI_OUT_TOUCH_NOTIFY     = 54,
 	IPI_IN_TOUCH_NOTIFY      = 55,
+	IPI_OUT_ELLIPTIC_ULTRA_0 = 56,
+	IPI_IN_ELLIPTIC_ULTRA_0  = 57,
 	/*
 	 * The stock X6871 scp.ko passes SCP_IPI_COUNT=59 to
 	 * mtk_ipi_device_register(); its SCP DT send/recv tables use channel
-	 * IDs 56 and 57.  Keep the stock count so those pins fit, otherwise
-	 * mtk_ipi_device_register() hits its BUG_ON and panics the SCP probe.
+	 * IDs 56 and 57 (Elliptic ultrasound). Keep the stock count so those
+	 * pins fit, otherwise mtk_ipi_device_register() hits its BUG_ON and
+	 * panics the SCP probe.
 	 */
 	SCP_IPI_COUNT = 59
 };
@@ -217,6 +222,7 @@ enum scp_reserve_mem_id_t {
 	SCP_LOW_PWR_DBG_MEM_ID,
 	SCP_DBI_MEM_ID = 20,
 	SCP_TMON_DBG_MEM_ID,
+	SCP_ELLIPTIC_DEBUG_MEM,
 	NUMS_MEM_ID,
 };
 
