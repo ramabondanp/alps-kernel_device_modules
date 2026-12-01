@@ -1925,7 +1925,7 @@ golden_setting:
 	gsc = addon_config->addon_wdma_config.p_golden_setting_context;
 	mtk_wdma_golden_setting(comp, gsc, handle);
 
-	DDPMSG("[capture] config addr:0x%lx, roi:(%d,%d,%d,%d)\n",
+	DDPDBG("[capture] config addr:0x%lx, roi:(%d,%d,%d,%d)\n",
 		(unsigned long)addr, clip_x, clip_y, clip_w, clip_h);
 	cfg_info->addr = addr;
 	cfg_info->width = clip_w;
