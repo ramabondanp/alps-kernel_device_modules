@@ -23,13 +23,15 @@ define_mgk_ddk_ko(
 	"debug.c",
 	"custom_cmd.c",
 	"sensor_freq.c",
-	"sap_custom_cmd.c"
+	"sap_custom_cmd.c",
+	"tran_sensor.c",
     ],
     hdrs = glob(["**/*.h"]),
     copts = [
 	"-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/scp/include",
 	"-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/scp/rv",
 	"-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/sensor/2.0/sensorhub",
+	"-I$(DEVICE_MODULES_PATH)/drivers/leds",
     ],
     header_deps = [
 	"//kernel_device_modules-{}/drivers/misc/mediatek/scp/include:scp_public_headers".format(kernel_version),
@@ -38,6 +40,7 @@ define_mgk_ddk_ko(
         "//kernel_device_modules-{}/drivers/misc/mediatek/sensor/2.0/core:hf_manager".format(kernel_version),
 	"//kernel_device_modules-{}/drivers/misc/mediatek/scp/rv:scp".format(kernel_version),
 	"//kernel_device_modules-{}/drivers/soc/mediatek:mtk_tinysys_ipi".format(kernel_version),
+	"//kernel_device_modules-{}/drivers/leds:leds-mtk".format(kernel_version),
     ],
 )
 
