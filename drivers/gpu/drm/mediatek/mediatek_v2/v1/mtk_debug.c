@@ -2527,8 +2527,9 @@ struct tran_cwb_slot {
 
 static u8 tran_cwb_buffer[TRAN_CWB_BUF_SIZE];
 static DEFINE_MUTEX(tran_cwb_rgb_mutex);
+static DEFINE_MUTEX(tran_cwb_enable_lock);
 static struct tran_cwb_slot tran_cwb_slots[TRAN_CWB_MAX_SLOTS];
-static int tran_cwb_active_lcm;
+static int tran_cwb_active_lcm = -1;
 
 static void tran_get_buffer(void **buffer)
 {
@@ -2586,7 +2587,7 @@ int transsion_cwb_init(void)
 {
 	mutex_lock(&tran_cwb_rgb_mutex);
 	memset(tran_cwb_slots, 0, sizeof(tran_cwb_slots));
-	tran_cwb_active_lcm = 0;
+	tran_cwb_active_lcm = -1;
 	mutex_unlock(&tran_cwb_rgb_mutex);
 	return 0;
 }
@@ -2614,30 +2615,51 @@ EXPORT_SYMBOL_GPL(transsion_cwb_registor);
 int transsion_cwb_enable(int en, int lcm_id)
 {
 	struct mtk_rect roi;
+	int ret = 0;
 
 	if (lcm_id < 0 || lcm_id >= TRAN_CWB_MAX_SLOTS)
 		return -EINVAL;
 
+	mutex_lock(&tran_cwb_enable_lock);
+
 	mutex_lock(&tran_cwb_rgb_mutex);
 	if (!tran_cwb_slots[lcm_id].registered) {
 		mutex_unlock(&tran_cwb_rgb_mutex);
-		return -ENODEV;
+		ret = -ENODEV;
+		goto out_unlock;
 	}
 	roi = tran_cwb_slots[lcm_id].roi;
 	mutex_unlock(&tran_cwb_rgb_mutex);
 
+	/*
+	 * Keep display power voted over the complete CWB setup, matching the
+	 * stock Transsion wrapper. The MTK CWB helpers only vote around their
+	 * individual lock windows.
+	 */
+	mtk_vidle_user_power_keep(DISP_VIDLE_USER_CRTC);
+
 	if (en) {
 		WRITE_ONCE(tran_cwb_active_lcm, lcm_id);
-		if (!mtk_drm_set_cwb_roi(roi))
-			return -EAGAIN;
-		if (!mtk_drm_cwb_enable(1, &tran_cwb_funcs, IMAGE_ONLY))
-			return -EAGAIN;
+		if (!mtk_drm_set_cwb_roi(roi) ||
+		    !mtk_drm_cwb_enable(1, &tran_cwb_funcs, IMAGE_ONLY)) {
+			WRITE_ONCE(tran_cwb_active_lcm, -1);
+			ret = -EAGAIN;
+			goto out_power;
+		}
 		mtk_drm_set_cwb_user_buf(tran_cwb_buffer, IMAGE_ONLY);
 	} else {
-		if (!mtk_drm_cwb_enable(0, &tran_cwb_funcs, IMAGE_ONLY))
-			return -EAGAIN;
+		if (!mtk_drm_cwb_enable(0, &tran_cwb_funcs, IMAGE_ONLY)) {
+			ret = -EAGAIN;
+			goto out_power;
+		}
+		WRITE_ONCE(tran_cwb_active_lcm, -1);
 	}
-	return 0;
+
+out_power:
+	mtk_vidle_user_power_release(DISP_VIDLE_USER_CRTC);
+out_unlock:
+	mutex_unlock(&tran_cwb_enable_lock);
+	return ret;
 }
 EXPORT_SYMBOL_GPL(transsion_cwb_enable);
 
