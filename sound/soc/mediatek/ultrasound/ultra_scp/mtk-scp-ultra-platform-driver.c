@@ -496,7 +496,7 @@ static int mtk_scp_ultra_engine_state_set(struct snd_kcontrol *kcontrol,
 	const struct mtk_base_memif_data *memif_data =
 		afe->memif[scp_ultra_memif_dl_id].data;
 
-	if (val < SCP_ULTRA_STATE_IDLE || val > SCP_ULTRA_STATE_RECOVERY) {
+	if (val < SCP_ULTRA_STATE_ON || val > SCP_ULTRA_STATE_RECOVERY) {
 		pr_info("%s() unexpected state: %d, ignore\n", __func__, val);
 		return -1;
 	}
@@ -540,7 +540,7 @@ static int mtk_scp_ultra_engine_state_set(struct snd_kcontrol *kcontrol,
 					     param_config.format_out);
 		if (ret_val == 0) {
 			pr_info("%s() set state on failed\n", __func__);
-			scp_ultra->usnd_state = SCP_ULTRA_STATE_IDLE;
+			scp_ultra->usnd_state = SCP_ULTRA_STATE_OFF;
 			afe->memif[scp_ultra_memif_dl_id].scp_ultra_enable =
 				false;
 			afe->memif[scp_ultra_memif_ul_id].scp_ultra_enable =
@@ -877,7 +877,7 @@ static int mtk_scp_ultra_pcm_new(struct snd_soc_component *component)
 #endif
 	ultra_suspend_lock = aud_wake_lock_init(NULL, "ultra wakelock");
 	pcm_dump_switch = false;
-	scp_ultra->usnd_state = SCP_ULTRA_STATE_IDLE;
+	scp_ultra->usnd_state = SCP_ULTRA_STATE_OFF;
 	register_ultra_afe_hw_free_notifier(&ultra_afe_hw_free_notifier);
 	if (of_property_read_bool(scp_ultra->dev->of_node, "ultra-afe-with-adsp")) {
 		afe->memif[scp_ultra->scp_ultra_dl_memif_id].use_dram_only = 1;
