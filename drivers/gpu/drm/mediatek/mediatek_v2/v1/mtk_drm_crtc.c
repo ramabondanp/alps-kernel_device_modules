@@ -21668,7 +21668,7 @@ static int mtk_drm_cwb_copy_buf(struct drm_crtc *crtc,
 		tmp->meta.timestamp = cwb_info->buffer[buf_idx].timestamp;
 		memcpy(tmp->data.image, (void *)addr_va, size);
 	}
-	DDPMSG("[capture] copy buf from 0x%lx, (w,h)=(%d,%d), ts:%llu done\n",
+	DDPDBG("[capture] copy buf from 0x%lx, (w,h)=(%d,%d), ts:%llu done\n",
 			addr_va, width, height, time);
 
 	return 0;
