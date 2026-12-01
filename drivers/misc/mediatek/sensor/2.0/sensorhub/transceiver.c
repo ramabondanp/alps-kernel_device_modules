@@ -685,6 +685,7 @@ static int transceiver_config(struct hf_device *hf_dev,
 		mutex_unlock(&dev->config_lock);
 		if (ret < 0)
 			return ret;
+		tran_sensor_note_nv_store(sensor_type, length);
 		return transceiver_comm_with(sensor_type,
 			SENS_COMM_CTRL_CONFIG_CMD, data, length);
 	}
@@ -768,6 +769,7 @@ static void transceiver_restore_sensor(struct transceiver_device *dev)
 		state = &dev->state[sensor_type];
 		if (IS_ENABLED(CONFIG_TRAN_SENSORHUB_SUPPORT) &&
 		    state->nv_cache.count > 0) {
+			unsigned int restored = 0;
 			uint8_t slot;
 
 			for (slot = 0; slot < state->nv_cache.count; slot++) {
@@ -780,9 +782,16 @@ static void transceiver_restore_sensor(struct transceiver_device *dev)
 					SENS_COMM_CTRL_CONFIG_CMD,
 					nv->data, nv->length);
 				if (ret < 0)
-					pr_err("restore nv[%u] %u fail %d\n",
-					       slot, sensor_type, ret);
+					pr_err("restore nv[%u] %u len %u fail %d\n",
+					       slot, sensor_type, nv->length, ret);
+				else
+					restored++;
+				tran_sensor_note_nv_restore(sensor_type, nv->length,
+							    ret);
 			}
+			if (restored)
+				pr_info("restored %u NV block(s) type=%u\n",
+					restored, sensor_type);
 			continue;
 		}
 		if (!state->config)

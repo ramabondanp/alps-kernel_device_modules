@@ -74,6 +74,24 @@ struct tran_sensor_ctx {
 	struct workqueue_struct *cwb_wq;
 	struct work_struct cwb_work;
 	struct proc_dir_entry *rgb_proc;
+	struct proc_dir_entry *stats_proc;
+
+	atomic64_t als_enable_count;
+	atomic64_t als_disable_count;
+	atomic64_t brightness_tx_ok;
+	atomic64_t brightness_tx_fail;
+	atomic64_t cwb_rgb_tx_ok;
+	atomic64_t cwb_rgb_tx_fail;
+	atomic64_t cwb_enable_ok;
+	atomic64_t cwb_enable_fail;
+	atomic64_t hwc_cwb_ok;
+	atomic64_t hwc_cwb_fail;
+	atomic64_t nv_store_count;
+	atomic64_t nv_restore_ok;
+	atomic64_t nv_restore_fail;
+	atomic_t last_nv_type;
+	atomic_t last_nv_len;
+	atomic_t last_nv_ret;
 };
 
 static DEFINE_MUTEX(tran_state_lock);
@@ -136,7 +154,9 @@ static void tran_sensor_poll_cwb_rgb(struct tran_sensor_ctx *ctx)
 	if (ret >= 0) {
 		ctx->last_rgb = rgb;
 		ctx->last_rgb_valid = true;
+		atomic64_inc(&ctx->cwb_rgb_tx_ok);
 	} else {
+		atomic64_inc(&ctx->cwb_rgb_tx_fail);
 		pr_warn_ratelimited("send cwb rgb (%u,%u,%u) fail %d\n",
 				    rgb.r, rgb.g, rgb.b, ret);
 	}
@@ -172,11 +192,14 @@ static void tran_brightness_work_func(struct work_struct *work)
 			ret = tran_sensor_send_ctrl(SENSOR_TYPE_LIGHT,
 						    SENS_COMM_CTRL_DEBUG_CMD,
 						    &payload, sizeof(payload));
-			if (ret >= 0)
+			if (ret >= 0) {
 				ctx->last_brightness = level;
-			else
+				atomic64_inc(&ctx->brightness_tx_ok);
+			} else {
+				atomic64_inc(&ctx->brightness_tx_fail);
 				pr_warn_ratelimited("send brightness %d fail %d\n",
 						    level, ret);
+			}
 		}
 	}
 
@@ -211,9 +234,11 @@ static void tran_cwb_work_func(struct work_struct *work)
 	if (ret == 0) {
 		atomic_set(&ctx->cwb_active, 1);
 		ctx->cwb_retries = 0;
+		atomic64_inc(&ctx->cwb_enable_ok);
 		return;
 	}
 
+	atomic64_inc(&ctx->cwb_enable_fail);
 	if (++ctx->cwb_retries < TRAN_CWB_MAX_RETRY &&
 	    atomic_read(&ctx->als_enabled)) {
 		hrtimer_start(&ctx->cwb_timer,
@@ -251,6 +276,7 @@ void tran_sensor_handle_als_enable(bool en)
 	}
 
 	if (en) {
+		atomic64_inc(&ctx->als_enable_count);
 		atomic_inc(&ctx->als_epoch);
 		atomic_set(&ctx->als_enabled, 1);
 
@@ -269,6 +295,7 @@ void tran_sensor_handle_als_enable(bool en)
 			      ms_to_ktime(TRAN_BRIGHTNESS_POLL_MS),
 			      HRTIMER_MODE_REL);
 	} else {
+		atomic64_inc(&ctx->als_disable_count);
 		atomic_set(&ctx->als_enabled, 0);
 		hrtimer_cancel(&ctx->brightness_timer);
 		cancel_work_sync(&ctx->brightness_work);
@@ -288,6 +315,7 @@ int tran_sensor_transfer_hwc_cwb_data(struct hf_device *hfdev,
 				      uint8_t len)
 {
 	struct tran_cwb_payload payload = { 0 };
+	int ret;
 
 	BUILD_BUG_ON(sizeof(payload) != 16);
 
@@ -299,9 +327,39 @@ int tran_sensor_transfer_hwc_cwb_data(struct hf_device *hfdev,
 	payload.b = data[2];
 	payload.sensor_type = (uint32_t)sensor_type;
 
-	return tran_sensor_send_ctrl(sensor_type,
-				     SENS_COMM_CTRL_HOST_PARAM_CMD,
-				     &payload, sizeof(payload));
+	ret = tran_sensor_send_ctrl(sensor_type,
+				    SENS_COMM_CTRL_HOST_PARAM_CMD,
+				    &payload, sizeof(payload));
+	if (ret >= 0)
+		atomic64_inc(&g_tran_ctx.hwc_cwb_ok);
+	else
+		atomic64_inc(&g_tran_ctx.hwc_cwb_fail);
+
+	return ret;
+}
+
+void tran_sensor_note_nv_store(uint8_t sensor_type, uint8_t length)
+{
+	struct tran_sensor_ctx *ctx = &g_tran_ctx;
+
+	atomic64_inc(&ctx->nv_store_count);
+	atomic_set(&ctx->last_nv_type, sensor_type);
+	atomic_set(&ctx->last_nv_len, length);
+}
+
+void tran_sensor_note_nv_restore(uint8_t sensor_type, uint8_t length,
+				 int ret)
+{
+	struct tran_sensor_ctx *ctx = &g_tran_ctx;
+
+	if (ret < 0)
+		atomic64_inc(&ctx->nv_restore_fail);
+	else
+		atomic64_inc(&ctx->nv_restore_ok);
+
+	atomic_set(&ctx->last_nv_type, sensor_type);
+	atomic_set(&ctx->last_nv_len, length);
+	atomic_set(&ctx->last_nv_ret, ret);
 }
 
 bool tran_sensor_ml_nv_enabled(void)
@@ -418,6 +476,54 @@ static const struct proc_ops tran_rgb_proc_ops = {
 	.proc_release = single_release,
 };
 
+static int tran_stats_proc_show(struct seq_file *m, void *v)
+{
+	struct tran_sensor_ctx *ctx = &g_tran_ctx;
+
+	seq_printf(m, "probed=%u brightness=%u cwb=%u ml_als=%u nv=%u/%u\n",
+		   READ_ONCE(ctx->probed), ctx->brightness_support,
+		   ctx->cwb_support, ctx->ml_als_support,
+		   ctx->ml_nv_support, ctx->nv_restore_times);
+	seq_printf(m, "als_enabled=%d debug_mode=%d als_enable=%lld als_disable=%lld\n",
+		   atomic_read(&ctx->als_enabled), READ_ONCE(ctx->debug_mode),
+		   atomic64_read(&ctx->als_enable_count),
+		   atomic64_read(&ctx->als_disable_count));
+	seq_printf(m, "brightness_tx ok=%lld fail=%lld last=%d\n",
+		   atomic64_read(&ctx->brightness_tx_ok),
+		   atomic64_read(&ctx->brightness_tx_fail),
+		   READ_ONCE(ctx->last_brightness));
+	seq_printf(m, "cwb_rgb_tx ok=%lld fail=%lld\n",
+		   atomic64_read(&ctx->cwb_rgb_tx_ok),
+		   atomic64_read(&ctx->cwb_rgb_tx_fail));
+	seq_printf(m, "cwb_enable ok=%lld fail=%lld active=%d retries=%d\n",
+		   atomic64_read(&ctx->cwb_enable_ok),
+		   atomic64_read(&ctx->cwb_enable_fail),
+		   atomic_read(&ctx->cwb_active), ctx->cwb_retries);
+	seq_printf(m, "hwc_cwb ok=%lld fail=%lld\n",
+		   atomic64_read(&ctx->hwc_cwb_ok),
+		   atomic64_read(&ctx->hwc_cwb_fail));
+	seq_printf(m, "nv_store=%lld nv_restore ok=%lld fail=%lld last_type=%d last_len=%d last_ret=%d\n",
+		   atomic64_read(&ctx->nv_store_count),
+		   atomic64_read(&ctx->nv_restore_ok),
+		   atomic64_read(&ctx->nv_restore_fail),
+		   atomic_read(&ctx->last_nv_type),
+		   atomic_read(&ctx->last_nv_len),
+		   atomic_read(&ctx->last_nv_ret));
+	return 0;
+}
+
+static int tran_stats_proc_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, tran_stats_proc_show, NULL);
+}
+
+static const struct proc_ops tran_stats_proc_ops = {
+	.proc_open = tran_stats_proc_open,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_release = single_release,
+};
+
 static int tran_sensor_probe(struct platform_device *pdev)
 {
 	struct tran_sensor_ctx *ctx = &g_tran_ctx;
@@ -448,13 +554,18 @@ static int tran_sensor_probe(struct platform_device *pdev)
 		transsion_cwb_init();
 		ret = transsion_cwb_registor(0, ctx->ml_roi.x, ctx->ml_roi.y,
 					     ctx->ml_roi.w, ctx->ml_roi.h);
-		if (ret < 0)
-			pr_warn("cwb register roi fail %d\n", ret);
-
-		ctx->rgb_proc = proc_create("rgb_screeninfo", 0666, NULL,
-					    &tran_rgb_proc_ops);
-		if (!ctx->rgb_proc)
-			pr_warn("failed to create /proc/rgb_screeninfo\n");
+		if (ret < 0) {
+			pr_err("cwb register roi fail, disabling CWB path: %d\n",
+			       ret);
+			ctx->cwb_support = false;
+			destroy_workqueue(ctx->cwb_wq);
+			ctx->cwb_wq = NULL;
+		} else {
+			ctx->rgb_proc = proc_create("rgb_screeninfo", 0666, NULL,
+						    &tran_rgb_proc_ops);
+			if (!ctx->rgb_proc)
+				pr_warn("failed to create /proc/rgb_screeninfo\n");
+		}
 	}
 
 	atomic_set(&ctx->als_enabled, 0);
@@ -464,6 +575,11 @@ static int tran_sensor_probe(struct platform_device *pdev)
 	ctx->last_brightness = -1;
 	ctx->last_rgb_valid = false;
 	WRITE_ONCE(ctx->probed, true);
+
+	ctx->stats_proc = proc_create("tran_sensor_stats", 0600, NULL,
+				      &tran_stats_proc_ops);
+	if (!ctx->stats_proc)
+		pr_warn("failed to create /proc/tran_sensor_stats\n");
 
 	pr_info("probed: brightness=%u cwb=%u roi=(%u,%u,%u,%u) nv=%u/%u\n",
 		ctx->brightness_support, ctx->cwb_support,
@@ -498,6 +614,10 @@ static void tran_sensor_remove(struct platform_device *pdev)
 	if (ctx->rgb_proc) {
 		proc_remove(ctx->rgb_proc);
 		ctx->rgb_proc = NULL;
+	}
+	if (ctx->stats_proc) {
+		proc_remove(ctx->stats_proc);
+		ctx->stats_proc = NULL;
 	}
 	if (ctx->cwb_wq) {
 		destroy_workqueue(ctx->cwb_wq);
