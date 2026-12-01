@@ -69,6 +69,9 @@ static void init_hf_core(struct hf_core *core)
 
 	mutex_init(&core->device_lock);
 	INIT_LIST_HEAD(&core->device_list);
+
+	spin_lock_init(&core->monitor_lock);
+	INIT_LIST_HEAD(&core->monitor_list);
 }
 
 void coordinate_map(unsigned char direction, int32_t *data)
@@ -290,6 +293,50 @@ void hf_device_unregister(struct hf_device *device)
 }
 EXPORT_SYMBOL_GPL(hf_device_unregister);
 
+static int hf_manager_state_report(struct hf_manager *manager, uint8_t state)
+{
+	struct hf_device *device;
+	struct hf_core *core;
+	struct state_monitor *monitor;
+	unsigned long flags, mflags;
+	uint32_t i, j;
+
+	if (!manager)
+		return -EINVAL;
+
+	device = READ_ONCE(manager->hf_dev);
+	core = manager->core;
+	if (!device || !core)
+		return -EINVAL;
+
+	WRITE_ONCE(device->state, state);
+
+	spin_lock_irqsave(&core->monitor_lock, flags);
+	list_for_each_entry(monitor, &core->monitor_list, list) {
+		bool changed = false;
+
+		spin_lock_irqsave(&monitor->lock, mflags);
+		for (i = 0; i < monitor->count; ++i) {
+			uint8_t type = monitor->new_state[i].sensor_type;
+
+			for (j = 0; j < device->support_size; ++j) {
+				if (device->support_list[j].sensor_type == type) {
+					monitor->new_state[i].state = state;
+					changed = true;
+					break;
+				}
+			}
+		}
+		spin_unlock_irqrestore(&monitor->lock, mflags);
+
+		if (changed)
+			wake_up(&monitor->wait);
+	}
+	spin_unlock_irqrestore(&core->monitor_lock, flags);
+
+	return 0;
+}
+
 int hf_manager_create(struct hf_device *device)
 {
 	uint8_t sensor_type = 0;
@@ -325,6 +372,7 @@ int hf_manager_create(struct hf_device *device)
 	}
 	manager->report = hf_manager_io_report;
 	manager->complete = hf_manager_io_complete;
+	manager->state_report = hf_manager_state_report;
 
 	if (device->device_bus == HF_DEVICE_IO_ASYNC) {
 		tasklet_init(&manager->io_work_tasklet,
@@ -369,6 +417,7 @@ int hf_manager_create(struct hf_device *device)
 
 	mutex_lock(&manager->core->device_lock);
 	manager->hf_dev->ready = true;
+	WRITE_ONCE(manager->hf_dev->state, 1);
 	mutex_unlock(&manager->core->device_lock);
 
 	return 0;
@@ -1207,6 +1256,55 @@ static int hf_client_destroy_disable(struct hf_client *client,
 	return hf_manager_device_enable(device, sensor_type);
 }
 
+static void hf_state_monitor_release(struct kref *kref)
+{
+	struct state_monitor *monitor =
+		container_of(kref, struct state_monitor, ref);
+
+	kfree(monitor->old_state);
+	kfree(monitor->new_state);
+	kfree(monitor);
+}
+
+static struct state_monitor *hf_client_get_state_monitor(struct hf_client *client)
+{
+	struct state_monitor *monitor;
+	unsigned long flags;
+
+	spin_lock_irqsave(&client->core->monitor_lock, flags);
+	monitor = client->monitor;
+	if (monitor)
+		kref_get(&monitor->ref);
+	spin_unlock_irqrestore(&client->core->monitor_lock, flags);
+
+	return monitor;
+}
+
+static int hf_client_destroy_state_monitor(struct hf_client *client)
+{
+	struct state_monitor *monitor;
+	unsigned long flags;
+
+	if (!client)
+		return -EINVAL;
+
+	spin_lock_irqsave(&client->core->monitor_lock, flags);
+	monitor = client->monitor;
+	if (!monitor) {
+		spin_unlock_irqrestore(&client->core->monitor_lock, flags);
+		return -EINVAL;
+	}
+	client->monitor = NULL;
+	list_del(&monitor->list);
+	spin_unlock_irqrestore(&client->core->monitor_lock, flags);
+
+	/* Wake any blocked cmpxchg_poll thread before dropping the owner ref. */
+	WRITE_ONCE(monitor->stop, true);
+	wake_up_all(&monitor->wait);
+	kref_put(&monitor->ref, hf_state_monitor_release);
+	return 0;
+}
+
 static int hf_client_destroy_disable_all(struct hf_client *client)
 {
 	int i = 0;
@@ -1284,6 +1382,7 @@ void hf_client_destroy(struct hf_client *client)
 
 	/* after list_del then disable all enabled sensor on this client */
 	hf_client_destroy_disable_all(client);
+	hf_client_destroy_state_monitor(client);
 
 	kfree(client->hf_fifo.buffer);
 	kfree(client);
@@ -1796,9 +1895,277 @@ err_out:
 	return ret;
 }
 
+static void hf_manager_init_state_monitor(struct hf_client *client,
+		struct state_monitor *monitor)
+{
+	struct hf_core *core = client->core;
+	struct hf_manager *manager;
+	struct hf_device *device;
+	uint32_t i, j;
+
+	for (i = 0; i < monitor->count; ++i) {
+		uint8_t type = monitor->new_state[i].sensor_type;
+
+		if (type >= SENSOR_TYPE_SENSOR_MAX)
+			continue;
+
+		mutex_lock(&core->manager_lock);
+		list_for_each_entry(manager, &core->manager_list, list) {
+			device = READ_ONCE(manager->hf_dev);
+			if (!device || !device->support_list || !device->support_size)
+				continue;
+			for (j = 0; j < device->support_size; ++j) {
+				if (device->support_list[j].sensor_type == type) {
+					monitor->new_state[i].state =
+						READ_ONCE(device->state);
+					goto found_sensor;
+				}
+			}
+		}
+found_sensor:
+		mutex_unlock(&core->manager_lock);
+	}
+}
+
+static bool hf_manager_cmpxchg_state_monitor(struct state_monitor *monitor)
+{
+	unsigned long flags;
+	bool changed = false;
+	uint32_t i;
+
+	spin_lock_irqsave(&monitor->lock, flags);
+	for (i = 0; i < monitor->count; ++i) {
+		if (monitor->old_state[i].state != monitor->new_state[i].state) {
+			changed = true;
+			break;
+		}
+	}
+	if (changed) {
+		for (i = 0; i < monitor->count; ++i)
+			monitor->old_state[i].state = monitor->new_state[i].state;
+	}
+	spin_unlock_irqrestore(&monitor->lock, flags);
+
+	return changed;
+}
+
+static long hf_manager_ioctl_transfer_hwc_cwb(struct file *filp,
+			unsigned int cmd, unsigned long arg)
+{
+	struct hf_client *client = filp->private_data;
+	struct hf_core *core = client->core;
+	struct hf_manager *manager;
+	struct hf_device *device;
+	struct rgb_packet packet = { 0 };
+	unsigned int size = _IOC_SIZE(cmd);
+	void __user *ubuf = (void __user *)arg;
+	uint8_t data_len;
+	int ret = -EINVAL;
+
+	if (size != sizeof(packet))
+		return -EINVAL;
+	if (copy_from_user(&packet, ubuf, sizeof(packet)))
+		return -EFAULT;
+	if (unlikely(packet.sensor_type >= SENSOR_TYPE_SENSOR_MAX))
+		return -EINVAL;
+	if (!test_bit(packet.sensor_type, sensor_list_bitmap))
+		return -EINVAL;
+	if (packet.length > sizeof(packet.rgb))
+		return -EINVAL;
+
+	/* Stock hf_manager forwards 3 RGB bytes and ignores packet.length. */
+	data_len = packet.length ? packet.length : sizeof(packet.rgb);
+
+	mutex_lock(&core->manager_lock);
+	manager = hf_manager_find_manager(core, packet.sensor_type);
+	if (!manager)
+		goto out_unlock;
+	device = READ_ONCE(manager->hf_dev);
+	if (!device || !device->transfer_hwc_cwb_data)
+		goto out_unlock;
+	ret = device->transfer_hwc_cwb_data(device, packet.sensor_type,
+			packet.rgb, data_len);
+out_unlock:
+	mutex_unlock(&core->manager_lock);
+	return ret;
+}
+
+static long hf_manager_ioctl_state_init(struct file *filp,
+			unsigned int cmd, unsigned long arg)
+{
+	struct hf_client *client = filp->private_data;
+	struct state_packet packet;
+	struct state_monitor *monitor;
+	unsigned int size = _IOC_SIZE(cmd);
+	void __user *ubuf = (void __user *)arg;
+	unsigned long flags;
+	int ret;
+
+	if (size != sizeof(packet))
+		return -EINVAL;
+	if (copy_from_user(&packet, ubuf, sizeof(packet)))
+		return -EFAULT;
+	if (!packet.tx_buf || !packet.tx_len ||
+			(packet.tx_len % sizeof(struct state_info)) ||
+			packet.tx_len > SENSOR_TYPE_SENSOR_MAX * sizeof(struct state_info))
+		return -EINVAL;
+
+	monitor = kzalloc(sizeof(*monitor), GFP_KERNEL);
+	if (!monitor)
+		return -ENOMEM;
+
+	monitor->old_state = kzalloc(packet.tx_len, GFP_KERNEL);
+	if (!monitor->old_state) {
+		ret = -ENOMEM;
+		goto err_free_mon;
+	}
+
+	monitor->new_state = kzalloc(packet.tx_len, GFP_KERNEL);
+	if (!monitor->new_state) {
+		ret = -ENOMEM;
+		goto err_free_old;
+	}
+
+	if (copy_from_user(monitor->old_state, packet.tx_buf, packet.tx_len)) {
+		ret = -EFAULT;
+		goto err_free_new;
+	}
+	memcpy(monitor->new_state, monitor->old_state, packet.tx_len);
+
+	monitor->count = packet.tx_len / sizeof(struct state_info);
+	monitor->stop = false;
+	kref_init(&monitor->ref);
+	spin_lock_init(&monitor->lock);
+	init_waitqueue_head(&monitor->wait);
+
+	hf_manager_init_state_monitor(client, monitor);
+
+	spin_lock_irqsave(&client->core->monitor_lock, flags);
+	if (client->monitor) {
+		spin_unlock_irqrestore(&client->core->monitor_lock, flags);
+		ret = -EBUSY;
+		goto err_free_new;
+	}
+	client->monitor = monitor;
+	list_add(&monitor->list, &client->core->monitor_list);
+	spin_unlock_irqrestore(&client->core->monitor_lock, flags);
+
+	return 0;
+
+err_free_new:
+	kfree(monitor->new_state);
+err_free_old:
+	kfree(monitor->old_state);
+err_free_mon:
+	kfree(monitor);
+	return ret;
+}
+
+static long hf_manager_ioctl_state_destroy(struct file *filp)
+{
+	struct hf_client *client = filp->private_data;
+
+	return hf_client_destroy_state_monitor(client);
+}
+
+static long hf_manager_ioctl_state_cmpxchg_poll(struct file *filp,
+			unsigned int cmd, unsigned long arg)
+{
+	struct hf_client *client = filp->private_data;
+	struct state_monitor *monitor;
+	struct state_packet packet;
+	struct state_info *buf;
+	unsigned int size = _IOC_SIZE(cmd);
+	void __user *ubuf = (void __user *)arg;
+	size_t byte_len;
+	unsigned long flags;
+	uint32_t i;
+	int ret = 0;
+
+	if (size != sizeof(packet))
+		return -EINVAL;
+	if (copy_from_user(&packet, ubuf, sizeof(packet)))
+		return -EFAULT;
+	if (!packet.tx_buf || !packet.tx_len ||
+			!packet.rx_buf || !packet.rx_len ||
+			packet.tx_len != packet.rx_len ||
+			(packet.tx_len % sizeof(struct state_info)))
+		return -EINVAL;
+
+	monitor = hf_client_get_state_monitor(client);
+	if (!monitor)
+		return -EINVAL;
+
+	byte_len = monitor->count * sizeof(struct state_info);
+	if (packet.tx_len != byte_len) {
+		ret = -EINVAL;
+		goto out_put;
+	}
+
+	buf = kzalloc(byte_len, GFP_KERNEL);
+	if (!buf) {
+		ret = -ENOMEM;
+		goto out_put;
+	}
+	if (copy_from_user(buf, packet.tx_buf, byte_len)) {
+		ret = -EFAULT;
+		goto out_free;
+	}
+
+	spin_lock_irqsave(&monitor->lock, flags);
+	for (i = 0; i < monitor->count; ++i)
+		monitor->old_state[i].state = buf[i].state;
+	spin_unlock_irqrestore(&monitor->lock, flags);
+
+	if (!hf_manager_cmpxchg_state_monitor(monitor) &&
+	    !READ_ONCE(monitor->stop)) {
+		ret = wait_event_interruptible(monitor->wait,
+				hf_manager_cmpxchg_state_monitor(monitor) ||
+				READ_ONCE(monitor->stop));
+		if (ret)
+			goto out_free;
+	}
+
+	spin_lock_irqsave(&monitor->lock, flags);
+	memcpy(buf, monitor->old_state, byte_len);
+	spin_unlock_irqrestore(&monitor->lock, flags);
+
+	if (copy_to_user(packet.rx_buf, buf, byte_len) ||
+	    copy_to_user(ubuf, &packet, sizeof(packet)))
+		ret = -EFAULT;
+out_free:
+	kfree(buf);
+out_put:
+	kref_put(&monitor->ref, hf_state_monitor_release);
+	return ret;
+}
+
+static long hf_manager_ioctl_state_stop_poll(struct file *filp)
+{
+	struct hf_client *client = filp->private_data;
+	struct state_monitor *monitor = hf_client_get_state_monitor(client);
+
+	if (!monitor)
+		return -EINVAL;
+
+	WRITE_ONCE(monitor->stop, true);
+	wake_up_all(&monitor->wait);
+	kref_put(&monitor->ref, hf_state_monitor_release);
+	return 0;
+}
+
 static long hf_manager_ioctl(struct file *filp,
 			unsigned int cmd, unsigned long arg)
 {
+	BUILD_BUG_ON(sizeof(struct rgb_packet) != 8);
+	BUILD_BUG_ON(sizeof(struct state_info) != 4);
+	BUILD_BUG_ON(sizeof(struct state_packet) != 24);
+	BUILD_BUG_ON(HF_MANAGER_TRANSFER_HWC_CWB != 0x4008610b);
+	BUILD_BUG_ON(HF_MANAGER_STATE_INIT != 0x40186301);
+	BUILD_BUG_ON(HF_MANAGER_STATE_DESTROY != 0x6302);
+	BUILD_BUG_ON(HF_MANAGER_STATE_CMPXCHG_POLL != 0xc0186303);
+	BUILD_BUG_ON(HF_MANAGER_STATE_STOP_POLL != 0x6304);
+
 	switch (cmd) {
 	case HF_MANAGER_REQUEST_REGISTER_STATUS:
 		return hf_manager_ioctl_request_register(filp, cmd, arg);
@@ -1820,6 +2187,16 @@ static long hf_manager_ioctl(struct file *filp,
 		return hf_manager_ioctl_request_debug(filp, cmd, arg);
 	case HF_MANAGER_REQUEST_CUST_DATA:
 		return hf_manager_ioctl_request_cust_data(filp, cmd, arg);
+	case HF_MANAGER_TRANSFER_HWC_CWB:
+		return hf_manager_ioctl_transfer_hwc_cwb(filp, cmd, arg);
+	case HF_MANAGER_STATE_INIT:
+		return hf_manager_ioctl_state_init(filp, cmd, arg);
+	case HF_MANAGER_STATE_DESTROY:
+		return hf_manager_ioctl_state_destroy(filp);
+	case HF_MANAGER_STATE_CMPXCHG_POLL:
+		return hf_manager_ioctl_state_cmpxchg_poll(filp, cmd, arg);
+	case HF_MANAGER_STATE_STOP_POLL:
+		return hf_manager_ioctl_state_stop_poll(filp);
 	default:
 		pr_err("Unknown command %u\n", cmd);
 		return -EINVAL;

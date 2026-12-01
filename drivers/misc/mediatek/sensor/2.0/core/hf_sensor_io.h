@@ -123,6 +123,32 @@ struct inout_packet {
 #define HF_MANAGER_REQUEST_CUST_CMD         _IOWR('a', 7, struct cust_packet)
 #define HF_MANAGER_REQUEST_READY_STATUS     _IOWR('a', 8, struct common_packet)
 #define HF_MANAGER_REQUEST_DEBUG_INFO       _IOWR('a', 9, struct debug_packet)
+struct rgb_packet {
+	uint8_t sensor_type;
+	uint8_t rgb[3];
+	uint8_t length;
+	uint8_t padding[3];
+} __packed __aligned(4);
+
+struct state_info {
+	uint8_t sensor_type;
+	uint8_t state;
+	uint8_t padding[2];
+} __packed __aligned(4);
+
+struct state_packet {
+	void *tx_buf;
+	uint32_t tx_len;
+	void *rx_buf;
+	uint32_t rx_len;
+} __packed __aligned(4);
+
 #define HF_MANAGER_REQUEST_CUST_DATA        _IOWR('a', 10, struct inout_packet)
+#define HF_MANAGER_TRANSFER_HWC_CWB         _IOW('a', 11, struct rgb_packet)
+
+#define HF_MANAGER_STATE_INIT               _IOW('c', 1, struct state_packet)
+#define HF_MANAGER_STATE_DESTROY            _IO('c', 2)
+#define HF_MANAGER_STATE_CMPXCHG_POLL       _IOWR('c', 3, struct state_packet)
+#define HF_MANAGER_STATE_STOP_POLL          _IO('c', 4)
 
 #endif

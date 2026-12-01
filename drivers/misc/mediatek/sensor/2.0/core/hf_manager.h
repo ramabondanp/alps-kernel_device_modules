@@ -10,6 +10,7 @@
 #include <linux/interrupt.h>
 #include <linux/kthread.h>
 #include <linux/ioctl.h>
+#include <linux/kref.h>
 #include <linux/types.h>
 
 #include "hf_sensor_type.h"
@@ -56,7 +57,21 @@ struct hf_core {
 	struct mutex device_lock;
 	struct list_head device_list;
 
+	spinlock_t monitor_lock;
+	struct list_head monitor_list;
+
 	struct kthread_worker *kworker;
+};
+
+struct state_monitor {
+	struct list_head list;
+	struct kref ref;
+	spinlock_t lock;
+	struct state_info *old_state;
+	struct state_info *new_state;
+	uint32_t count;
+	bool stop;
+	wait_queue_head_t wait;
 };
 
 struct hf_device {
@@ -78,6 +93,8 @@ struct hf_device {
 		int sensor_type, uint8_t command,
 		void *tx_buf, uint32_t tx_len,
 		void *rx_buf, uint32_t rx_len);
+	int (*transfer_hwc_cwb_data)(struct hf_device *hfdev,
+		int sensor_type, uint8_t *data, uint8_t len);
 
 	unsigned char device_poll;
 	unsigned char device_bus;
@@ -90,6 +107,7 @@ struct hf_device {
 	struct hf_manager *manager;
 	struct list_head list;
 	bool ready;
+	uint8_t state;
 
 	void *private_data;
 };
@@ -124,6 +142,7 @@ struct hf_manager {
 		struct hf_manager_event *event);
 	void (*complete)(struct hf_manager *manager);
 	void (*interrupt)(struct hf_manager *manager, int64_t timestamp);
+	int (*state_report)(struct hf_manager *manager, uint8_t state);
 };
 
 struct hf_client {
@@ -138,6 +157,8 @@ struct hf_client {
 	pid_t leader_pid;              /* process pid */
 	pid_t pid;                     /* control thread pid */
 	pid_t ppid;                    /* poll thread pid */
+
+	struct state_monitor *monitor;
 };
 
 #define set_interrupt_timestamp(m, t) (atomic64_set(&m->timestamp, t))
