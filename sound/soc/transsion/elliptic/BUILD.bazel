@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: GPL-2.0-only
+load("//build/bazel_mgk_rules:mgk_ddk_ko.bzl", "define_mgk_ddk_ko")
+load("//build/kernel/kleaf:kernel.bzl", "ddk_headers")
+load("@mgk_info//:kernel_version.bzl", "kernel_version")
+
+package(
+    default_visibility = [
+        "//visibility:public",
+    ],
+)
+
+ddk_headers(
+    name = "ddk_public_headers",
+    hdrs = [
+        "elliptic_mixer_controls.h",
+    ],
+    includes = ["."],
+)
+
+define_mgk_ddk_ko(
+    name = "elliptic-ultrasound",
+    srcs = [
+        "elliptic.c",
+        "elliptic_mixer_controls.c",
+        "elliptic_sysfs.c",
+        "io_modules/mtk/elliptic_data_mtk_io.c",
+        "elliptic_data_io.h",
+        "elliptic_device.h",
+        "elliptic_mixer_controls.h",
+        "elliptic_sysfs.h",
+        "elliptic_version.h",
+        "io_modules/mtk/elliptic_data_mtk_io.h",
+    ],
+    includes = [
+        ".",
+        "io_modules/mtk",
+    ],
+    header_deps = [
+        "//kernel_device_modules-{}/drivers/misc/mediatek/scp/include:scp_public_headers".format(kernel_version),
+        "//kernel_device_modules-{}/drivers/misc/mediatek/scp/rv:ddk_public_headers".format(kernel_version),
+    ],
+    copts = [
+        "-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/scp/include",
+        "-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/scp/rv",
+    ],
+    ko_deps = [
+        "//kernel_device_modules-{}/drivers/misc/mediatek/scp/rv:scp".format(kernel_version),
+        "//kernel_device_modules-{}/drivers/soc/mediatek:mtk_tinysys_ipi".format(kernel_version),
+    ],
+    out = "elliptic-ultrasound.ko",
+)
+
+filegroup(
+    name = "ddk_kconfigs",
+    srcs = glob([
+        "**/Kconfig",
+    ]),
+)
+
+filegroup(
+    name = "srcs",
+    srcs = glob([
+        "**/Makefile",
+        "**/Kbuild",
+        "**/*.c",
+        "**/*.h",
+    ]),
+)

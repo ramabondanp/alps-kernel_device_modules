@@ -380,6 +380,7 @@ x6871_runtime_modules = {
     "//kernel_device_modules-{}/sound/soc/mediatek/ultrasound/ultra_common:mtk-scp-ultra".format(kernel_version): True,
     "//kernel_device_modules-{}/sound/soc/mediatek/ultrasound/ultra_scp:snd-soc-mtk-scp-ultra".format(kernel_version): True,
     "//kernel_device_modules-{}/sound/soc/mediatek/vow:mtk-scp-vow".format(kernel_version): True,
+    "//kernel_device_modules-{}/sound/soc/transsion/elliptic:elliptic-ultrasound".format(kernel_version): True,
     "//kernel_device_modules-{}/sound/soc/transsion/fs1599:snd-soc-fs1599".format(kernel_version): True,
     "//kernel_device_modules-{}/sound/soc/transsion/splitswitch:splitswitch-gpio".format(kernel_version): True,
     "//kernel_device_modules-{}/sound/soc/transsion/tran_audio_control:tran_audio_control".format(kernel_version): True,

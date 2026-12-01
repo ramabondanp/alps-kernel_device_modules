@@ -16,6 +16,9 @@
 #include "../common/mtk-afe-platform-driver.h"
 
 #include "mt6895-afe-common.h"
+#if IS_ENABLED(CONFIG_TRAN_ELLIPTIC_ULTRASOUND_PROXIMITY)
+#include "elliptic_mixer_controls.h"
+#endif
 
 #define SGEN_MUTE_CH1_KCONTROL_NAME "Audio_SineGen_Mute_Ch1"
 #define SGEN_MUTE_CH2_KCONTROL_NAME "Audio_SineGen_Mute_Ch2"
@@ -632,6 +635,10 @@ int mt6895_add_misc_control(struct snd_soc_component *component)
 	snd_soc_add_component_controls(component,
 				       mt6895_afe_barge_in_controls,
 				       ARRAY_SIZE(mt6895_afe_barge_in_controls));
+
+#if IS_ENABLED(CONFIG_TRAN_ELLIPTIC_ULTRASOUND_PROXIMITY)
+	elliptic_add_platform_controls(component);
+#endif
 
 	return 0;
 }
