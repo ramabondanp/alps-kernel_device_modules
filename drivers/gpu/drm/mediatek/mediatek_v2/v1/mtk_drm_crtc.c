@@ -63,6 +63,7 @@
 #include "mtk_disp_ccorr.h"
 #include "mtk_disp_pq_helper.h"
 #include "mtk_debug.h"
+#include "tran_cwb.h"
 #include "mtk_disp_oddmr/mtk_disp_oddmr.h"
 #include "platform/mtk_drm_platform.h"
 #include "mtk_disp_vidle.h"
@@ -21599,9 +21600,16 @@ static int mtk_drm_cwb_copy_buf(struct drm_crtc *crtc,
 	unsigned long addr_va = cwb_info->buffer[buf_idx].addr_va;
 	enum CWB_BUFFER_TYPE type = cwb_info->type;
 	struct drm_framebuffer *fb = cwb_info->buffer[0].fb;
-	int Bpp = mtk_get_format_bpp(fb->format->format);
-	int width, height, pitch, size;
+	int Bpp;
+	int width, height, size;
+	u64 pitch_u64, size_u64;
+	size_t max_copy = TRAN_CWB_BUF_SIZE;
 	unsigned long long time = sched_clock();
+
+	if (!addr_va || !fb || !fb->format)
+		return -EINVAL;
+
+	Bpp = mtk_get_format_bpp(fb->format->format);
 
 	//double confirm user_buffer still exists
 	if (!cwb_info->funcs || !cwb_info->funcs->get_buffer) {
@@ -21611,10 +21619,34 @@ static int mtk_drm_cwb_copy_buf(struct drm_crtc *crtc,
 		cwb_info->user_buffer = 0;
 	}
 
+	if (!buffer)
+		return -EINVAL;
+
 	width = cwb_info->copy_w;
 	height = cwb_info->copy_h;
-	pitch = width * Bpp;
-	size = pitch * height;
+	if (width <= 0 || height <= 0 || Bpp <= 0)
+		return -EINVAL;
+	if (check_mul_overflow((u64)width, (u64)Bpp, &pitch_u64) ||
+	    check_mul_overflow(pitch_u64, (u64)height, &size_u64) ||
+	    size_u64 > INT_MAX)
+		return -EINVAL;
+	size = (int)size_u64;
+
+	if (cwb_info->funcs && cwb_info->funcs->get_buffer) {
+		if (type == CARRY_METADATA) {
+			if (offsetof(struct user_cwb_buffer, data.image) >=
+			    TRAN_CWB_BUF_SIZE)
+				return -EINVAL;
+			max_copy = TRAN_CWB_BUF_SIZE -
+				   offsetof(struct user_cwb_buffer, data.image);
+		}
+		if (size_u64 > max_copy) {
+			WARN_ON_ONCE(1);
+			DDPPR_ERR("[capture] copy size %llu exceeds %zu B guard\n",
+				  size_u64, max_copy);
+			return -EINVAL;
+		}
+	}
 
 	if (type == IMAGE_ONLY) {
 		u8 *tmp = (u8 *)buffer;
@@ -21656,7 +21688,7 @@ static void mtk_drm_cwb_give_buf(struct drm_crtc *crtc)
 	struct cmdq_client *client = mtk_crtc->gce_obj.client[CLIENT_CFG];
 	struct mtk_cmdq_cb_data *cb_data;
 	const struct mtk_cwb_funcs *funcs;
-	int ubuf_px = 0, write_done_px = 0;
+	int ubuf_px = 0, write_done_px = 0, copy_ret;
 
 	DDP_MUTEX_LOCK(&mtk_crtc->lock, __func__, __LINE__);
 	if (!mtk_crtc->enabled) {
@@ -21728,14 +21760,15 @@ static void mtk_drm_cwb_give_buf(struct drm_crtc *crtc)
 
 	//3. copy target_buf_idx context
 	DDP_MUTEX_LOCK(&mtk_crtc->cwb_lock, __func__, __LINE__);
-	mtk_drm_cwb_copy_buf(crtc, cwb_info, user_buffer, target_idx);
-	mtk_dprec_mmp_dump_cwb_buffer(crtc, user_buffer, target_idx);
+	copy_ret = mtk_drm_cwb_copy_buf(crtc, cwb_info, user_buffer, target_idx);
+	if (!copy_ret)
+		mtk_dprec_mmp_dump_cwb_buffer(crtc, user_buffer, target_idx);
 	DDP_MUTEX_UNLOCK(&mtk_crtc->cwb_lock, __func__, __LINE__);
 
 	//4. notify user
-	if (funcs && funcs->copy_done)
+	if (!copy_ret && funcs && funcs->copy_done)
 		funcs->copy_done(user_buffer, cwb_info->type);
-	else
+	else if (!funcs || !funcs->copy_done)
 		DDPPR_ERR("User has no notify callback funciton/n");
 }
 

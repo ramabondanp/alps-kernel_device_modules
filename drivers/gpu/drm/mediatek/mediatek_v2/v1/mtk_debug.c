@@ -22,6 +22,7 @@
 #include <drm/drm_framebuffer.h>
 #include "mtk_dump.h"
 #include "mtk_debug.h"
+#include "tran_cwb.h"
 #include "mtk_drm_crtc.h"
 #include "mtk_drm_mmp.h"
 #include "mtk_drm_drv.h"
@@ -1532,18 +1533,39 @@ static void set_cwb_info_buffer(struct drm_crtc *crtc, int format)
 	Bpp = mtk_get_format_bpp(mode.pixel_format);
 	mode.pitches[0] = mode.width * Bpp;
 
-	for (i=0;i<CWB_BUFFER_NUM;i++) {
+	for (i = 0; i < CWB_BUFFER_NUM; i++) {
 		mtk_gem = mtk_drm_gem_create(
-		crtc->dev, mode.pitches[0] * mode.height, true);
+			crtc->dev, mode.pitches[0] * mode.height, true);
+		if (IS_ERR_OR_NULL(mtk_gem)) {
+			DDPPR_ERR("[capture] gem alloc fail at idx %d\n", i);
+			goto err_rollback;
+		}
 		cwb_info->buffer[i].addr_mva = mtk_gem->dma_addr;
 		cwb_info->buffer[i].addr_va = (u64)mtk_gem->kvaddr;
 
 		cwb_info->buffer[i].fb  =
 			mtk_drm_framebuffer_create(
 			crtc->dev, &mode, &mtk_gem->base);
+		if (IS_ERR_OR_NULL(cwb_info->buffer[i].fb)) {
+			DDPPR_ERR("[capture] fb create fail at idx %d\n", i);
+			drm_gem_object_put(&mtk_gem->base);
+			cwb_info->buffer[i].fb = NULL;
+			goto err_rollback;
+		}
 		DDPMSG("[capture] b[%d].addr_mva:0x%pad, addr_va:0x%llx\n",
 			i, &cwb_info->buffer[i].addr_mva,
 			cwb_info->buffer[i].addr_va);
+	}
+	return;
+
+err_rollback:
+	for (i = 0; i < CWB_BUFFER_NUM; i++) {
+		if (cwb_info->buffer[i].fb) {
+			drm_framebuffer_put(cwb_info->buffer[i].fb);
+			cwb_info->buffer[i].fb = NULL;
+		}
+		cwb_info->buffer[i].addr_mva = 0;
+		cwb_info->buffer[i].addr_va = 0;
 	}
 }
 
@@ -2257,7 +2279,7 @@ bool mtk_drm_cwb_enable(int en,
 
 	if (IS_ERR_OR_NULL(drm_dev)) {
 		DDPPR_ERR("%s, invalid drm dev\n", __func__);
-		return -EINVAL;
+		return false;
 	}
 
 	crtc = list_first_entry(&(drm_dev)->mode_config.crtc_list,
@@ -2308,7 +2330,7 @@ bool mtk_drm_set_cwb_roi(struct mtk_rect rect)
 
 	if (IS_ERR_OR_NULL(drm_dev)) {
 		DDPPR_ERR("%s, invalid drm dev\n", __func__);
-		return -EINVAL;
+		return false;
 	}
 
 	crtc = list_first_entry(&(drm_dev)->mode_config.crtc_list,
@@ -2471,7 +2493,7 @@ bool mtk_drm_set_cwb_user_buf(void *user_buffer, enum CWB_BUFFER_TYPE type)
 
 	if (IS_ERR_OR_NULL(drm_dev)) {
 		DDPPR_ERR("%s, invalid drm dev\n", __func__);
-		return -EINVAL;
+		return false;
 	}
 
 	/* this debug cmd only for crtc0 */
@@ -2496,6 +2518,139 @@ bool mtk_drm_set_cwb_user_buf(void *user_buffer, enum CWB_BUFFER_TYPE type)
 
 	return true;
 }
+
+struct tran_cwb_slot {
+	bool registered;
+	struct mtk_rect roi;
+	struct tran_cwb_rgb_info rgb;
+};
+
+static u8 tran_cwb_buffer[TRAN_CWB_BUF_SIZE];
+static DEFINE_MUTEX(tran_cwb_rgb_mutex);
+static struct tran_cwb_slot tran_cwb_slots[TRAN_CWB_MAX_SLOTS];
+static int tran_cwb_active_lcm;
+
+static void tran_get_buffer(void **buffer)
+{
+	if (buffer)
+		*buffer = tran_cwb_buffer;
+}
+
+static void tran_cwb_copy_done(void *buffer, enum CWB_BUFFER_TYPE type)
+{
+	const u8 *pix = (const u8 *)buffer;
+	int slot_id = READ_ONCE(tran_cwb_active_lcm);
+	u32 w = 0, h = 0, total_px, i;
+	bool registered;
+	u64 sum_r = 0, sum_g = 0, sum_b = 0;
+
+	if (!pix || type != IMAGE_ONLY ||
+	    slot_id < 0 || slot_id >= TRAN_CWB_MAX_SLOTS)
+		return;
+
+	mutex_lock(&tran_cwb_rgb_mutex);
+	registered = tran_cwb_slots[slot_id].registered;
+	if (registered) {
+		w = tran_cwb_slots[slot_id].roi.width;
+		h = tran_cwb_slots[slot_id].roi.height;
+	}
+	mutex_unlock(&tran_cwb_rgb_mutex);
+
+	if (!registered || !w || !h ||
+	    (u64)w * h * 3ULL > TRAN_CWB_BUF_SIZE)
+		return;
+
+	total_px = w * h;
+	for (i = 0; i < total_px; i++) {
+		sum_r += pix[i * 3];
+		sum_g += pix[i * 3 + 1];
+		sum_b += pix[i * 3 + 2];
+	}
+
+	mutex_lock(&tran_cwb_rgb_mutex);
+	if (tran_cwb_slots[slot_id].registered) {
+		tran_cwb_slots[slot_id].rgb.r = (u32)div_u64(sum_r, total_px);
+		tran_cwb_slots[slot_id].rgb.g = (u32)div_u64(sum_g, total_px);
+		tran_cwb_slots[slot_id].rgb.b = (u32)div_u64(sum_b, total_px);
+	}
+	mutex_unlock(&tran_cwb_rgb_mutex);
+}
+
+static const struct mtk_cwb_funcs tran_cwb_funcs = {
+	.get_buffer = tran_get_buffer,
+	.copy_done = tran_cwb_copy_done,
+};
+
+int transsion_cwb_init(void)
+{
+	mutex_lock(&tran_cwb_rgb_mutex);
+	memset(tran_cwb_slots, 0, sizeof(tran_cwb_slots));
+	tran_cwb_active_lcm = 0;
+	mutex_unlock(&tran_cwb_rgb_mutex);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(transsion_cwb_init);
+
+int transsion_cwb_registor(int lcm_id, uint32_t offset_x, uint32_t offset_y,
+			   uint32_t clip_w, uint32_t clip_h)
+{
+	if (lcm_id < 0 || lcm_id >= TRAN_CWB_MAX_SLOTS)
+		return -EINVAL;
+	if (!clip_w || !clip_h || (u64)clip_w * clip_h * 3ULL > TRAN_CWB_BUF_SIZE)
+		return -EINVAL;
+
+	mutex_lock(&tran_cwb_rgb_mutex);
+	tran_cwb_slots[lcm_id].roi.x = offset_x;
+	tran_cwb_slots[lcm_id].roi.y = offset_y;
+	tran_cwb_slots[lcm_id].roi.width = clip_w;
+	tran_cwb_slots[lcm_id].roi.height = clip_h;
+	tran_cwb_slots[lcm_id].registered = true;
+	mutex_unlock(&tran_cwb_rgb_mutex);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(transsion_cwb_registor);
+
+int transsion_cwb_enable(int en, int lcm_id)
+{
+	struct mtk_rect roi;
+
+	if (lcm_id < 0 || lcm_id >= TRAN_CWB_MAX_SLOTS)
+		return -EINVAL;
+
+	mutex_lock(&tran_cwb_rgb_mutex);
+	if (!tran_cwb_slots[lcm_id].registered) {
+		mutex_unlock(&tran_cwb_rgb_mutex);
+		return -ENODEV;
+	}
+	roi = tran_cwb_slots[lcm_id].roi;
+	mutex_unlock(&tran_cwb_rgb_mutex);
+
+	if (en) {
+		WRITE_ONCE(tran_cwb_active_lcm, lcm_id);
+		if (!mtk_drm_set_cwb_roi(roi))
+			return -EAGAIN;
+		if (!mtk_drm_cwb_enable(1, &tran_cwb_funcs, IMAGE_ONLY))
+			return -EAGAIN;
+		mtk_drm_set_cwb_user_buf(tran_cwb_buffer, IMAGE_ONLY);
+	} else {
+		if (!mtk_drm_cwb_enable(0, &tran_cwb_funcs, IMAGE_ONLY))
+			return -EAGAIN;
+	}
+	return 0;
+}
+EXPORT_SYMBOL_GPL(transsion_cwb_enable);
+
+int transsion_get_cwb_rgb_info(int lcm_id, struct tran_cwb_rgb_info *out)
+{
+	if (!out || lcm_id < 0 || lcm_id >= TRAN_CWB_MAX_SLOTS)
+		return -EINVAL;
+
+	mutex_lock(&tran_cwb_rgb_mutex);
+	*out = tran_cwb_slots[lcm_id].rgb;
+	mutex_unlock(&tran_cwb_rgb_mutex);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(transsion_get_cwb_rgb_info);
 
 static void mtk_crtc_set_cm_tune_para(
 	unsigned int en, unsigned int cm_c00, unsigned char cm_c01,
