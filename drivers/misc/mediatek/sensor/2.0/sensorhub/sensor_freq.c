@@ -41,6 +41,26 @@ static struct sensor_freq_tb sensor_freq_table[] = {
 		.core_id = 0,
 	},
 	{
+		.sensor_type = SENSOR_TYPE_TRAN_OIS,
+		.freq_level = HIGH,
+		.core_id = 0,
+	},
+	{
+		.sensor_type = SENSOR_TYPE_TRAN_OIS1,
+		.freq_level = HIGH,
+		.core_id = 0,
+	},
+	{
+		.sensor_type = SENSOR_TYPE_TRAN_OIS2,
+		.freq_level = HIGH,
+		.core_id = 0,
+	},
+	{
+		.sensor_type = SENSOR_TYPE_TRAN_OIS3,
+		.freq_level = HIGH,
+		.core_id = 0,
+	},
+	{
 		.sensor_type = SENSOR_TYPE_ACCELEROMETER,
 		.freq_level = LOW,
 		.core_id = 0,
@@ -85,12 +105,21 @@ static struct sensor_freq_tb sensor_freq_table[] = {
 		.freq_level = MEDIUM,
 		.core_id = 0,
 	},
+	{
+		.sensor_type = SENSOR_TYPE_TRAN_GYRO_SECONDARY,
+		.freq_level = MEDIUM,
+		.core_id = 0,
+	},
 };
 
 static int freq_tb_bitmap_need_bypass(uint8_t sensor_type)
 {
 	switch (sensor_type) {
 	case SENSOR_TYPE_OIS ... SENSOR_TYPE_OIS3:
+	case SENSOR_TYPE_TRAN_OIS:
+	case SENSOR_TYPE_TRAN_OIS1:
+	case SENSOR_TYPE_TRAN_OIS2:
+	case SENSOR_TYPE_TRAN_OIS3:
 		return sap_delicated_clock_supported();
 	default:
 		return false;
