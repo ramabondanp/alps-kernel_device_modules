@@ -9,6 +9,7 @@
 
 #include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/atomic.h>
 #include <linux/device.h>
 #include <linux/fs.h>
 #include <linux/cdev.h>
@@ -44,6 +45,23 @@ static const struct coordinate coordinates[] = {
 static int hf_manager_major;
 static struct class *hf_manager_class;
 static uint8_t hf_manager_debug_sensor_type;
+
+static atomic64_t hwc_cwb_calls;
+static atomic64_t hwc_cwb_ok;
+static atomic64_t hwc_cwb_fail;
+static atomic_t hwc_cwb_last_type;
+static atomic_t hwc_cwb_last_len;
+
+static atomic64_t state_init_calls;
+static atomic64_t state_init_ok;
+static atomic64_t state_poll_calls;
+static atomic64_t state_poll_ok;
+static atomic64_t state_stop_calls;
+static atomic64_t state_stop_ok;
+static atomic64_t state_destroy_calls;
+static atomic64_t state_destroy_ok;
+static atomic64_t state_report_calls;
+static atomic_t state_last_report;
 
 static DECLARE_BITMAP(sensor_list_bitmap, SENSOR_TYPE_SENSOR_MAX);
 static struct hf_core hfcore;
@@ -309,6 +327,8 @@ static int hf_manager_state_report(struct hf_manager *manager, uint8_t state)
 	if (!device || !core)
 		return -EINVAL;
 
+	atomic64_inc(&state_report_calls);
+	atomic_set(&state_last_report, state);
 	WRITE_ONCE(device->state, state);
 
 	spin_lock_irqsave(&core->monitor_lock, flags);
@@ -1964,17 +1984,29 @@ static long hf_manager_ioctl_transfer_hwc_cwb(struct file *filp,
 
 	if (size != sizeof(packet))
 		return -EINVAL;
-	if (copy_from_user(&packet, ubuf, sizeof(packet)))
-		return -EFAULT;
-	if (unlikely(packet.sensor_type >= SENSOR_TYPE_SENSOR_MAX))
-		return -EINVAL;
-	if (!test_bit(packet.sensor_type, sensor_list_bitmap))
-		return -EINVAL;
-	if (packet.length > sizeof(packet.rgb))
-		return -EINVAL;
 
-	/* Stock hf_manager forwards 3 RGB bytes and ignores packet.length. */
-	data_len = packet.length ? packet.length : sizeof(packet.rgb);
+	atomic64_inc(&hwc_cwb_calls);
+	if (copy_from_user(&packet, ubuf, sizeof(packet))) {
+		atomic64_inc(&hwc_cwb_fail);
+		return -EFAULT;
+	}
+	if (unlikely(packet.sensor_type >= SENSOR_TYPE_SENSOR_MAX)) {
+		atomic64_inc(&hwc_cwb_fail);
+		return -EINVAL;
+	}
+	if (!test_bit(packet.sensor_type, sensor_list_bitmap)) {
+		atomic64_inc(&hwc_cwb_fail);
+		return -EINVAL;
+	}
+	if (packet.length && packet.length != sizeof(packet.rgb)) {
+		atomic64_inc(&hwc_cwb_fail);
+		return -EINVAL;
+	}
+
+	/* Stock hf_manager forwards 3 RGB bytes and treats length 0 as 3. */
+	data_len = sizeof(packet.rgb);
+	atomic_set(&hwc_cwb_last_type, packet.sensor_type);
+	atomic_set(&hwc_cwb_last_len, data_len);
 
 	mutex_lock(&core->manager_lock);
 	manager = hf_manager_find_manager(core, packet.sensor_type);
@@ -1986,6 +2018,10 @@ static long hf_manager_ioctl_transfer_hwc_cwb(struct file *filp,
 	ret = device->transfer_hwc_cwb_data(device, packet.sensor_type,
 			packet.rgb, data_len);
 out_unlock:
+	if (ret < 0)
+		atomic64_inc(&hwc_cwb_fail);
+	else
+		atomic64_inc(&hwc_cwb_ok);
 	mutex_unlock(&core->manager_lock);
 	return ret;
 }
@@ -2003,6 +2039,8 @@ static long hf_manager_ioctl_state_init(struct file *filp,
 
 	if (size != sizeof(packet))
 		return -EINVAL;
+
+	atomic64_inc(&state_init_calls);
 	if (copy_from_user(&packet, ubuf, sizeof(packet)))
 		return -EFAULT;
 	if (!packet.tx_buf || !packet.tx_len ||
@@ -2050,6 +2088,7 @@ static long hf_manager_ioctl_state_init(struct file *filp,
 	list_add(&monitor->list, &client->core->monitor_list);
 	spin_unlock_irqrestore(&client->core->monitor_lock, flags);
 
+	atomic64_inc(&state_init_ok);
 	return 0;
 
 err_free_new:
@@ -2064,8 +2103,13 @@ err_free_mon:
 static long hf_manager_ioctl_state_destroy(struct file *filp)
 {
 	struct hf_client *client = filp->private_data;
+	int ret;
 
-	return hf_client_destroy_state_monitor(client);
+	atomic64_inc(&state_destroy_calls);
+	ret = hf_client_destroy_state_monitor(client);
+	if (!ret)
+		atomic64_inc(&state_destroy_ok);
+	return ret;
 }
 
 static long hf_manager_ioctl_state_cmpxchg_poll(struct file *filp,
@@ -2084,6 +2128,8 @@ static long hf_manager_ioctl_state_cmpxchg_poll(struct file *filp,
 
 	if (size != sizeof(packet))
 		return -EINVAL;
+
+	atomic64_inc(&state_poll_calls);
 	if (copy_from_user(&packet, ubuf, sizeof(packet)))
 		return -EFAULT;
 	if (!packet.tx_buf || !packet.tx_len ||
@@ -2136,6 +2182,8 @@ static long hf_manager_ioctl_state_cmpxchg_poll(struct file *filp,
 out_free:
 	kfree(buf);
 out_put:
+	if (!ret)
+		atomic64_inc(&state_poll_ok);
 	kref_put(&monitor->ref, hf_state_monitor_release);
 	return ret;
 }
@@ -2143,14 +2191,17 @@ out_put:
 static long hf_manager_ioctl_state_stop_poll(struct file *filp)
 {
 	struct hf_client *client = filp->private_data;
-	struct state_monitor *monitor = hf_client_get_state_monitor(client);
+	struct state_monitor *monitor;
 
+	atomic64_inc(&state_stop_calls);
+	monitor = hf_client_get_state_monitor(client);
 	if (!monitor)
 		return -EINVAL;
 
 	WRITE_ONCE(monitor->stop, true);
 	wake_up_all(&monitor->wait);
 	kref_put(&monitor->ref, hf_state_monitor_release);
+	atomic64_inc(&state_stop_ok);
 	return 0;
 }
 
@@ -2397,6 +2448,44 @@ static const struct proc_ops hf_manager_proc_fops = {
 	.proc_lseek          = seq_lseek,
 };
 
+static int hf_manager_stats_proc_show(struct seq_file *m, void *v)
+{
+	s64 poll_fail = atomic64_read(&state_poll_calls) -
+			atomic64_read(&state_poll_ok);
+
+	seq_printf(m, "hwc_cwb calls=%lld ok=%lld fail=%lld last_type=%d last_len=%d\n",
+		   atomic64_read(&hwc_cwb_calls),
+		   atomic64_read(&hwc_cwb_ok),
+		   atomic64_read(&hwc_cwb_fail),
+		   atomic_read(&hwc_cwb_last_type),
+		   atomic_read(&hwc_cwb_last_len));
+	seq_printf(m, "state_monitor init=%lld/%lld poll=%lld/%lld/%lld ",
+		   atomic64_read(&state_init_calls),
+		   atomic64_read(&state_init_ok),
+		   atomic64_read(&state_poll_calls),
+		   atomic64_read(&state_poll_ok), poll_fail);
+	seq_printf(m, "stop=%lld/%lld destroy=%lld/%lld report=%lld last=%d\n",
+		   atomic64_read(&state_stop_calls),
+		   atomic64_read(&state_stop_ok),
+		   atomic64_read(&state_destroy_calls),
+		   atomic64_read(&state_destroy_ok),
+		   atomic64_read(&state_report_calls),
+		   atomic_read(&state_last_report));
+	return 0;
+}
+
+static int hf_manager_stats_proc_open(struct inode *inode, struct file *filp)
+{
+	return single_open(filp, hf_manager_stats_proc_show, NULL);
+}
+
+static const struct proc_ops hf_manager_stats_proc_fops = {
+	.proc_open           = hf_manager_stats_proc_open,
+	.proc_release        = single_release,
+	.proc_read           = seq_read,
+	.proc_lseek          = seq_lseek,
+};
+
 static int __init hf_manager_init(void)
 {
 	int ret;
@@ -2431,6 +2520,10 @@ static int __init hf_manager_init(void)
 			&hf_manager_proc_fops, &hfcore))
 		pr_err("Failed to create proc\n");
 
+	if (!proc_create("hf_manager_stats", 0600, NULL,
+			 &hf_manager_stats_proc_fops))
+		pr_err("Failed to create stats proc\n");
+
 	hfcore.kworker = kthread_create_worker(0, "hf_manager");
 	if (IS_ERR(hfcore.kworker)) {
 		pr_err("Failed to create kthread\n");
@@ -2442,6 +2535,8 @@ static int __init hf_manager_init(void)
 	return 0;
 
 err_device:
+	remove_proc_entry("hf_manager_stats", NULL);
+	remove_proc_entry("hf_manager", NULL);
 	device_destroy(hf_manager_class, MKDEV(hf_manager_major, 0));
 err_class:
 	class_destroy(hf_manager_class);
@@ -2453,6 +2548,8 @@ err_exit:
 
 static void __exit hf_manager_exit(void)
 {
+	remove_proc_entry("hf_manager_stats", NULL);
+	remove_proc_entry("hf_manager", NULL);
 	kthread_destroy_worker(hfcore.kworker);
 	device_destroy(hf_manager_class, MKDEV(hf_manager_major, 0));
 	class_destroy(hf_manager_class);
