@@ -298,6 +298,7 @@ struct mtk_disp_wdma {
 	struct mtk_disp_wdma_data *info_data;
 	int wdma_sec_first_time_install;
 	int wdma_sec_cur_state_chk;
+	bool addon_is_secure;
 };
 
 
@@ -867,7 +868,12 @@ static void mtk_wdma_start(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle)
 	}
 
 	if (data) {
-		if (data->aid_sel_manual)
+		/*
+		 * aid_sel_manual programs the secure LARB and starts the
+		 * secure CMDQ client. A non-secure CWB buffer must not enter
+		 * that path, otherwise the secure flush can remain pending.
+		 */
+		if (data->aid_sel_manual && wdma->addon_is_secure)
 			data->aid_sel_manual(comp, handle);
 
 		if (data->sodi_config)
@@ -1825,6 +1831,7 @@ static void mtk_wdma_addon_config(struct mtk_ddp_comp *comp,
 	clip_y = addon_config->addon_wdma_config.wdma_dst_roi.y;
 	pitch = addon_config->addon_wdma_config.pitch;
 	is_secure = addon_config->addon_wdma_config.is_secure;
+	wdma->addon_is_secure = is_secure;
 
 	addr = addon_config->addon_wdma_config.addr;
 	if (!addr) {

@@ -5719,6 +5719,7 @@ _mtk_crtc_cwb_addon_module_connect(
 			addon_config.addon_wdma_config.addr =
 				cwb_info->buffer[buf_idx].addr_mva;
 			addon_config.addon_wdma_config.fb = fb;
+			addon_config.addon_wdma_config.is_secure = cwb_info->is_sec;
 			addon_config.addon_wdma_config.p_golden_setting_context
 				= __get_golden_setting_context(mtk_crtc);
 			if (mtk_crtc->is_dual_pipe) {
