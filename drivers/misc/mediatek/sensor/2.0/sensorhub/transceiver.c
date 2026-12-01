@@ -27,10 +27,17 @@
 #include "debug.h"
 #include "custom_cmd.h"
 #include "sensor_freq.h"
+#include "tran_sensor.h"
 
 struct transceiver_config {
 	uint8_t length;
 	uint8_t data[] __aligned(4);
+};
+
+struct transceiver_nv_cache {
+	uint8_t count;
+	uint8_t next_idx;
+	struct transceiver_config *slots[TRAN_NV_MAX_SLOTS];
 };
 
 struct transceiver_state {
@@ -38,6 +45,7 @@ struct transceiver_state {
 	uint8_t flush;
 	struct sensor_comm_batch batch;
 	struct transceiver_config *config;
+	struct transceiver_nv_cache nv_cache;
 };
 
 struct transceiver_device {
@@ -560,6 +568,9 @@ static int transceiver_enable(struct hf_device *hf_dev,
 		 */
 	}
 	mutex_unlock(&dev->enable_lock);
+	if (IS_ENABLED(CONFIG_TRAN_SENSORHUB_SUPPORT) &&
+	    sensor_type == SENSOR_TYPE_LIGHT)
+		tran_sensor_handle_als_enable(en && ret >= 0);
 	return ret;
 }
 
@@ -616,13 +627,58 @@ static int transceiver_calibration(struct hf_device *hf_dev,
 		SENS_COMM_CTRL_CALI_CMD, NULL, 0);
 }
 
+static int transceiver_store_nv_slot(struct transceiver_nv_cache *cache,
+		uint32_t max_slots, const void *data, uint8_t length)
+{
+	struct transceiver_config *cfg;
+	uint8_t idx;
+
+	if (!max_slots || max_slots > TRAN_NV_MAX_SLOTS)
+		max_slots = 1;
+
+	idx = cache->next_idx % max_slots;
+	cfg = cache->slots[idx];
+	if (!cfg || cfg->length != length) {
+		struct transceiver_config *new_cfg =
+			kzalloc(sizeof(*new_cfg) + length, GFP_KERNEL);
+
+		if (!new_cfg)
+			return -ENOMEM;
+		kfree(cfg);
+		cache->slots[idx] = new_cfg;
+		cfg = new_cfg;
+	}
+	cfg->length = length;
+	memcpy(cfg->data, data, length);
+	if (cache->count < max_slots)
+		cache->count++;
+	cache->next_idx = (idx + 1) % max_slots;
+	return 0;
+}
+
 static int transceiver_config(struct hf_device *hf_dev,
 		int sensor_type, void *data, uint8_t length)
 {
 	struct transceiver_device *dev = hf_dev->private_data;
 	struct transceiver_config *cfg = NULL;
+	int ret = 0;
 
 	mutex_lock(&dev->config_lock);
+	if (IS_ENABLED(CONFIG_TRAN_SENSORHUB_SUPPORT) &&
+	    ((sensor_type == SENSOR_TYPE_LIGHT && tran_sensor_ml_nv_enabled()) ||
+	     sensor_type == SENSOR_TYPE_PROXIMITY)) {
+		uint32_t max_slots = (sensor_type == SENSOR_TYPE_LIGHT) ?
+			tran_sensor_get_nv_restore_times() : 1;
+
+		ret = transceiver_store_nv_slot(&dev->state[sensor_type].nv_cache,
+						max_slots, data, length);
+		mutex_unlock(&dev->config_lock);
+		if (ret < 0)
+			return ret;
+		return transceiver_comm_with(sensor_type,
+			SENS_COMM_CTRL_CONFIG_CMD, data, length);
+	}
+
 	cfg = dev->state[sensor_type].config;
 	if (!cfg) {
 		cfg = kzalloc(sizeof(*cfg) + length, GFP_KERNEL);
@@ -636,7 +692,6 @@ static int transceiver_config(struct hf_device *hf_dev,
 			pr_err("length not equal to prev length\n");
 			mutex_unlock(&dev->config_lock);
 			return -EINVAL;
-
 		}
 	}
 	cfg->length = length;
@@ -701,6 +756,25 @@ static void transceiver_restore_sensor(struct transceiver_device *dev)
 	for (index = 0; index < dev->support_size; index++) {
 		sensor_type = dev->support_list[index].sensor_type;
 		state = &dev->state[sensor_type];
+		if (IS_ENABLED(CONFIG_TRAN_SENSORHUB_SUPPORT) &&
+		    state->nv_cache.count > 0) {
+			uint8_t slot;
+
+			for (slot = 0; slot < state->nv_cache.count; slot++) {
+				struct transceiver_config *nv =
+					state->nv_cache.slots[slot];
+
+				if (!nv)
+					continue;
+				ret = transceiver_comm_with(sensor_type,
+					SENS_COMM_CTRL_CONFIG_CMD,
+					nv->data, nv->length);
+				if (ret < 0)
+					pr_err("restore nv[%u] %u fail %d\n",
+					       slot, sensor_type, ret);
+			}
+			continue;
+		}
 		if (!state->config)
 			continue;
 		ret = transceiver_comm_with(sensor_type,
@@ -712,20 +786,28 @@ static void transceiver_restore_sensor(struct transceiver_device *dev)
 	}
 	mutex_unlock(&dev->config_lock);
 	/* enable restore */
-	mutex_lock(&dev->enable_lock);
-	for (index = 0; index < dev->support_size; index++) {
-		sensor_type = dev->support_list[index].sensor_type;
-		state = &dev->state[sensor_type];
-		if (!state->enable)
-			continue;
-		ret = transceiver_comm_with(sensor_type,
-			SENS_COMM_CTRL_ENABLE_CMD,
-			&state->batch, sizeof(state->batch));
-		if (ret < 0)
-			pr_err("restore enable %u fail %d\n",
-			       sensor_type, ret);
+	{
+		bool restore_als = false;
+
+		mutex_lock(&dev->enable_lock);
+		for (index = 0; index < dev->support_size; index++) {
+			sensor_type = dev->support_list[index].sensor_type;
+			state = &dev->state[sensor_type];
+			if (!state->enable)
+				continue;
+			ret = transceiver_comm_with(sensor_type,
+				SENS_COMM_CTRL_ENABLE_CMD,
+				&state->batch, sizeof(state->batch));
+			if (ret < 0)
+				pr_err("restore enable %u fail %d\n",
+				       sensor_type, ret);
+			else if (sensor_type == SENSOR_TYPE_LIGHT)
+				restore_als = true;
+		}
+		mutex_unlock(&dev->enable_lock);
+		if (IS_ENABLED(CONFIG_TRAN_SENSORHUB_SUPPORT) && restore_als)
+			tran_sensor_handle_als_enable(true);
 	}
-	mutex_unlock(&dev->enable_lock);
 	/* flush restore */
 	mutex_lock(&dev->flush_lock);
 	for (index = 0; index < dev->support_size; index++) {
@@ -790,8 +872,16 @@ static void transceiver_sensor_bootup(struct transceiver_device *dev)
 static int transceiver_ready_notifier_call(struct notifier_block *this,
 		unsigned long event, void *ptr)
 {
+	struct hf_manager *manager;
+
 	if (event)
 		transceiver_sensor_bootup(&transceiver_dev);
+
+	if (!atomic_read(&transceiver_dev.first_bootup)) {
+		manager = READ_ONCE(transceiver_dev.hf_dev.manager);
+		if (manager && manager->state_report)
+			manager->state_report(manager, event ? 1 : 0);
+	}
 
 	return NOTIFY_DONE;
 }
@@ -894,6 +984,8 @@ static int __init transceiver_init(void)
 	dev->hf_dev.debug = transceiver_debug;
 	dev->hf_dev.custom_cmd = transceiver_custom_cmd;
 	dev->hf_dev.custom_data = transceiver_custom_data;
+	if (IS_ENABLED(CONFIG_TRAN_SENSORHUB_SUPPORT))
+		dev->hf_dev.transfer_hwc_cwb_data = tran_sensor_transfer_hwc_cwb_data;
 	dev->hf_dev.private_data = dev;
 	ret = hf_device_register(&dev->hf_dev);
 	if (ret < 0) {
@@ -991,6 +1083,12 @@ static int __init transceiver_init(void)
 	share_mem_config_handler_register(SHARE_MEM_SUPER_DATA_PAYLOAD_TYPE,
 		transceiver_shm_super_cfg, dev);
 
+	ret = tran_sensor_init();
+	if (ret < 0) {
+		pr_err("tran_sensor init fail %d\n", ret);
+		goto out_tran_sensor;
+	}
+
 	/*
 	 * NOTE: sensor ready must before host ready to avoid lost ready notify
 	 * host ready init must at the end of function.
@@ -1007,12 +1105,16 @@ static int __init transceiver_init(void)
 out_ready:
 	host_ready_exit();
 	sensor_ready_notifier_chain_unregister(&transceiver_ready_notifier);
+	tran_sensor_exit();
+out_tran_sensor:
 	share_mem_config_handler_unregister(SHARE_MEM_SUPER_DATA_PAYLOAD_TYPE);
 	share_mem_config_handler_unregister(SHARE_MEM_DATA_PAYLOAD_TYPE);
 	sensor_comm_notify_handler_unregister(SENS_COMM_NOTIFY_SUPER_FULL_CMD);
 	sensor_comm_notify_handler_unregister(SENS_COMM_NOTIFY_SUPER_DATA_CMD);
 	sensor_comm_notify_handler_unregister(SENS_COMM_NOTIFY_FULL_CMD);
 	sensor_comm_notify_handler_unregister(SENS_COMM_NOTIFY_DATA_CMD);
+	if (!IS_ERR(dev->task))
+		kthread_stop(dev->task);
 out_pm_notify:
 	unregister_pm_notifier(&transceiver_pm_notifier);
 out_timesync:
@@ -1039,6 +1141,8 @@ static void __exit transceiver_exit(void)
 {
 	struct transceiver_device *dev = &transceiver_dev;
 
+	tran_sensor_exit();
+
 	share_mem_config_handler_unregister(SHARE_MEM_SUPER_DATA_PAYLOAD_TYPE);
 	share_mem_config_handler_unregister(SHARE_MEM_DATA_PAYLOAD_TYPE);
 	sensor_comm_notify_handler_unregister(SENS_COMM_NOTIFY_SUPER_FULL_CMD);
@@ -1059,6 +1163,16 @@ static void __exit transceiver_exit(void)
 	hf_device_unregister(&dev->hf_dev);
 	wakeup_source_unregister(dev->wakeup_src);
 	transceiver_destroy_manager(dev);
+	if (IS_ENABLED(CONFIG_TRAN_SENSORHUB_SUPPORT)) {
+		int i, slot;
+
+		for (i = 0; i < SENSOR_TYPE_SENSOR_MAX; i++) {
+			for (slot = 0; slot < TRAN_NV_MAX_SLOTS; slot++) {
+				kfree(dev->state[i].nv_cache.slots[slot]);
+				dev->state[i].nv_cache.slots[slot] = NULL;
+			}
+		}
+	}
 }
 
 module_init(transceiver_init);

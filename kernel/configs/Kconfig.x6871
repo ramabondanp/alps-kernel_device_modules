@@ -89,3 +89,12 @@ config TRAN_FLASHLIGHT_TELE_SUPPORT
 	  and its sysfs controls. This also expands the flashlight type
 	  table to include that channel. Select this when the board and
 	  userspace expect the X6871 torch interface.
+
+config TRAN_SENSORHUB_SUPPORT
+	bool "Transsion X6871 sensorhub brightness sync, NV restore, and CWB"
+	depends on MTK_SENSORHUB
+	help
+	  Enable Transsion sensorhub host extensions for X6871, including
+	  parsing /soc/tran_sensor_cust, relaying 13-bit scaled backlight
+	  brightness to SCP (IPI cmd 12), multi-slot NV calibration restore
+	  across SCP recovery (cmd 4), and HWC RGB forwarding (cmd 13).
