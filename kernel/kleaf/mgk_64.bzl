@@ -1683,6 +1683,7 @@ mgk_64_kleaf_platform_modules = {
     "//kernel_device_modules-{}/sound/soc/mediatek/mt6895:mt6895-mt6368".format(kernel_version): "mt6895",
 
     # Transsion audio + hiber (dari donor mt6897, GPL-2.0). PLAN.md 5.2.
+    "//kernel_device_modules-{}/sound/soc/transsion/elliptic:elliptic-ultrasound".format(kernel_version): "mt6895",
     "//kernel_device_modules-{}/sound/soc/transsion/tran_audio_control:tran_audio_control".format(kernel_version): "mt6895",
     "//kernel_device_modules-{}/sound/soc/transsion/splitswitch:splitswitch-gpio".format(kernel_version): "mt6895",
     "//kernel_device_modules-{}/drivers/misc/hiber:hiber".format(kernel_version): "mt6895",

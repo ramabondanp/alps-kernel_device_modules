@@ -98,3 +98,12 @@ config TRAN_SENSORHUB_SUPPORT
 	  parsing /soc/tran_sensor_cust, relaying 13-bit scaled backlight
 	  brightness to SCP (IPI cmd 12), multi-slot NV calibration restore
 	  across SCP recovery (cmd 4), and HWC RGB forwarding (cmd 13).
+
+config TRAN_ELLIPTIC_ULTRASOUND_PROXIMITY
+	bool "Transsion Elliptic Labs ultrasound proximity support"
+	depends on MTK_TINYSYS_SCP_SUPPORT
+	help
+	  Enable the Elliptic Labs ultrasound proximity kernel driver
+	  (elliptic-ultrasound) and register its ALSA mixer controls on
+	  MT6895 AFE so sensors.elliptic and Audio HAL can exchange
+	  ultrasound proximity data with SCP via /dev/elliptic0.
