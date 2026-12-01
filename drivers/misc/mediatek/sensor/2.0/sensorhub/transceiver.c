@@ -277,11 +277,21 @@ static void transceiver_report(struct transceiver_device *dev,
 	} while (ret < 0);
 }
 
+#define TRANSCEIVER_ARRAY_LOG_ACTION	8
+
 static int transceiver_translate(struct transceiver_device *dev,
 		struct hf_manager_event *dst,
 		const struct share_mem_data *src)
 {
 	int64_t remap_timestamp = 0;
+
+	/*
+	 * Stock sensorhub routes this action to sensor_translate_arr_log(),
+	 * which only emits tranlog/printk telemetry. Telemetry is explicitly
+	 * out of scope for this port, so drop it before event validation.
+	 */
+	if (src->action == TRANSCEIVER_ARRAY_LOG_ACTION)
+		return -EOPNOTSUPP;
 
 	if (src->sensor_type >= SENSOR_TYPE_SENSOR_MAX ||
 			src->action >= MAX_ACTION) {
