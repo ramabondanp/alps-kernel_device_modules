@@ -849,6 +849,7 @@ define_mgk_ddk_ko(
     ko_deps = [
         ":tc_charger_class",
         ":tc_common_class",
+        ":tc_misc_intf",
         ":tc_ta_class",
     ],
     copts = [
