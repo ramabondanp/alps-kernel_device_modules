@@ -192,6 +192,7 @@ struct hl7139a_desc {
 	bool tsbusadc_dis;
 	bool tsbatadc_dis;
 	bool tdieadc_dis;
+	bool eft_enable;
 };
 
 static const struct hl7139a_desc hl7139a_desc_defval = {
@@ -653,6 +654,50 @@ out:
 	return ret;
 }
 
+static void hl7139a_eft_recover_func(struct hl7139a_chip *chip)
+{
+	u8 reg12 = 0, reg19 = 0, reg1a = 0;
+	int ret;
+
+	ret = hl7139a_i2c_read8(chip, HL7139A_REG_12, &reg12);
+	if (ret < 0) {
+		dev_err(chip->dev, "%s: Failed to read HL7139A_REG_12\n",
+			__func__);
+		return;
+	}
+
+	ret = hl7139a_i2c_read8(chip, HL7139A_REG_19, &reg19);
+	ret |= hl7139a_i2c_read8(chip, HL7139A_REG_1A, &reg1a);
+	if (ret < 0) {
+		dev_err(chip->dev, "%s: Failed to read HL7139A_REG_19\n",
+			__func__);
+		return;
+	}
+
+	pr_err("%s hl7139a reg0x12:%02x,reg0x19:%02x reg1A:%02x\n",
+	       __func__, reg12, reg19, reg1a);
+
+	if (reg19 & BIT(2)) {
+		ret = hl7139a_i2c_update_bits(chip, HL7139A_REG_19, 0x00, 0x00);
+		if (ret < 0) {
+			dev_err(chip->dev, "%s: Failed to read HL7139A_REG_12\n",
+				__func__);
+			return;
+		}
+	}
+
+	ret = __hl7139a_i2c_write8(chip, HL7139A_REG_14, 0xc8);
+	if (ret < 0)
+		dev_err(chip->dev, "%s: Failed to read HL7139A_REG_12\n",
+			__func__);
+	else
+		dev_err(chip->dev, "%s: HL7139A_REG_12 is 0x%.2x\n",
+			__func__, reg12);
+
+	dev_info(chip->dev, "%s: reset success & init\n", __func__);
+	__hl7139a_init_chip(chip);
+}
+
 static int hl7139a_enable_chg(struct charger_device *chg_dev, bool en)
 {
 	int ret;
@@ -679,7 +724,10 @@ static int hl7139a_enable_chg(struct charger_device *chg_dev, bool en)
 		if (ret < 0)
 			goto out_unlock;
 		ret = hl7139a_enable_wdt(chip, false);
-		goto out_unlock;
+		mutex_unlock(&chip->adc_lock);
+		if (chip->desc->eft_enable)
+			hl7139a_eft_recover_func(chip);
+		goto out;
 	}
 	/* Enable ADC to check status before enable charging */
 	ret = hl7139a_set_bits(chip, HL7139A_REG_40, HL7139A_ADC_EN_MASK);
@@ -1463,16 +1511,19 @@ static int hl7139a_i2c_trans(struct charger_device *chg_dev, bool high)
 
 	dev_info(chip->dev, "%s high:%d\n", __func__, high);
 
-	if(high) {
-#if 0
-		if (chip->rfc_control_type == 3)
-			ret = __hl7139a_i2c_write8(chip, HL7139A_REG_19, 0xFA);
-		else
-#endif
+	if (high) {
+		if (chip->desc->eft_enable)
+			__hl7139a_i2c_write8(chip, HL7139A_REG_1A, 0xB0);
 		ret = __hl7139a_i2c_write8(chip, HL7139A_REG_19, 0xFE);
 		mutex_lock(&chip->io_lock);
 	} else {
 		ret = __hl7139a_i2c_write8(chip, HL7139A_REG_19, 0xFA);
+		if (chip->desc->eft_enable)
+			ret |= __hl7139a_i2c_write8(chip, HL7139A_REG_1A, 0xF0);
+		if (ret < 0)
+			dev_info(chip->dev,
+				 "%s close hl7139A (LT timer) 0x1A or 0x19 (Lt) fail\n",
+				 __func__);
 		mutex_unlock(&chip->io_lock);
 	}
 	udelay(100);
@@ -1892,6 +1943,10 @@ static int hl7139a_parse_dt(struct hl7139a_chip *chip)
 	if (!desc)
 		return -ENOMEM;
 	memcpy(desc, &hl7139a_desc_defval, sizeof(*desc));
+
+	desc->eft_enable = of_property_read_bool(child_np, "eft_enable");
+	dev_info(chip->dev, "%s",
+		 desc->eft_enable ? "eft is enabled\n" : "eft is disabled\n");
 
 	if (of_property_read_string(child_np, "chg_name", &desc->chg_name) < 0)
 		dev_info(chip->dev, "%s no chg name\n", __func__);
