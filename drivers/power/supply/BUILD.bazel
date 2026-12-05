@@ -789,6 +789,7 @@ define_mgk_ddk_ko(
         "transsion/tc_pe5.c",
         "transsion/tc_pe5_hal.c",
         "transsion/tc_pe5_pps_intf.c",
+        "transsion/tc_pe5_rfc_intf.c",
     ],
     hdrs = [
         "transsion/tc_adapter_class.h",

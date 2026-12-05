@@ -66,6 +66,7 @@ static const struct pe50_algo_desc algo_desc_defval = {
 	.project_pwr_ratio = 70,
 	.ita_lmt_gap = 0,
 	.min_ita_gap = 10,
+	.rfc_ita_stable_cnt = 20,
 	.support_dual_battery = false,
 	.idvchg_level_multi = {3000, 6000, 9000, 12000},
 	.pe5_ffc_gap = {20, 20, 20, 20, 20, 20},
@@ -376,13 +377,50 @@ static int pe50_check_cable_capacity_by_hw_mark(struct pe50_algo_info *info)
 out:
 	return capability;
 }
+static int pe50_check_cable_capacity_by_emark(struct pe50_algo_info *info)
+{
+	int ret;
+	struct pe50_ta_status status = {0};
+
+	ret = pe50_hal_get_ta_status(info->alg, &status);
+	if (ret < 0) {
+		PE50_ERR("get cable status fail(%d)\n", ret);
+		return 0;
+	}
+
+	switch (status.cable_capability) {
+	case EMARK_CABLE_3A:
+		return PE50_DEFAULT_CAPACITY;
+	case EMARK_CABLE_5A:
+		return PE50_EMARK_CAPACITY_5A;
+	case EMARK_CABLE_9A:
+		return PE50_EMARK_CAPACITY_9A;
+	default:
+		return 0;
+	}
+}
+
 static int pe50_check_cable_capacity(struct pe50_algo_info *info)
 {
 	int capability = 0;
+	int emark_capability;
 	int hw_mark_capability;
 	struct pe50_algo_data *data = info->data;
 
 	data->ignore_measure_r = false;
+
+	if (data->algo_num == PE50_RFC) {
+		emark_capability = pe50_check_cable_capacity_by_emark(info);
+		PE50_INFO("emark_capability %d\n", emark_capability);
+		if (emark_capability > 0 &&
+		    emark_capability != PE50_DEFAULT_CAPACITY) {
+			PE50_INFO("detected reliable emark_capability %d\n",
+				  emark_capability);
+			data->ignore_measure_r = true;
+			capability = emark_capability;
+			goto out;
+		}
+	}
 
 	hw_mark_capability = pe50_check_cable_capacity_by_hw_mark(info);
 	if (hw_mark_capability > 0) {
@@ -642,6 +680,7 @@ static int pe50_update_dual_battery_step_charger_fcc_limit(struct pe50_algo_info
 	}
 
 	switch (data->algo_num) {
+		case PE50_RFC:
 		case PE50_PPS:
 			data->idvchg_term = max_t(u32, idvchg_term, desc->idvchg_term);
 			break;
@@ -743,6 +782,7 @@ static int pe50_update_step_charger_fcc_limit(struct pe50_algo_info *info)
 		data->vbat_step_cv = data->step_ffc_vbat[data->step_chg_index];
 		data->vbat_step_cc = data->step_ffc_ibat[data->step_chg_index];
 		switch (data->algo_num) {
+			case PE50_RFC:
 			case PE50_PPS:
 				data->idvchg_term = max_t(u32, idvchg_term, desc->idvchg_term);
 				break;
@@ -1190,6 +1230,9 @@ static inline void pe50_init_algo_data(struct pe50_algo_info *info)
 	struct pe50_algo_data *data = info->data;
 
 	switch (data->algo_num) {
+	case PE50_RFC:
+		pe50_init_rfc_algo_data(info);
+		break;
 	case PE50_PPS:
 		pe50_init_pps_algo_data(info);
 		break;
@@ -1443,6 +1486,9 @@ static int pe50_algo_init(struct pe50_algo_info *info)
 	struct pe50_algo_data *data = info->data;
 
 	switch (data->algo_num) {
+	case PE50_RFC:
+		pe50_rfc_algo_init(info);
+		break;
 	case PE50_PPS:
 		pe50_pps_algo_init(info);
 		break;
@@ -1460,6 +1506,9 @@ static int pe50_algo_measure_r(struct pe50_algo_info *info)
 	struct pe50_algo_data *data = info->data;
 
 	switch (data->algo_num) {
+	case PE50_RFC:
+		pe50_rfc_algo_measure_r(info);
+		break;
 	case PE50_PPS:
 		pe50_pps_algo_measure_r(info);
 		break;
@@ -1477,6 +1526,9 @@ static int pe50_algo_ss_dvchg(struct pe50_algo_info *info)
 	struct pe50_algo_data *data = info->data;
 	
 	switch (data->algo_num) {
+	case PE50_RFC:
+		pe50_rfc_algo_ss_dvchg(info);
+		break;
 	case PE50_PPS:
 		pe50_pps_algo_ss_dvchg(info);
 		break;
@@ -1493,6 +1545,9 @@ static int pe50_algo_cc_cv(struct pe50_algo_info *info)
 	struct pe50_algo_data *data = info->data;
 
 	switch (data->algo_num) {
+	case PE50_RFC:
+		pe50_rfc_algo_cc_cv(info);
+		break;
 	case PE50_PPS:
 		pe50_pps_algo_cc_cv(info);
 		break;
@@ -2072,7 +2127,9 @@ static void pe50_check_algo_name(struct pe50_algo_info *info)
 {
 	struct pe50_algo_data *data = info->data;
 
-	if (!strcmp(data->adapter_name, "pd_adapter")) {
+	if (!strcmp(data->adapter_name, "tfcp_adapter")) {
+		data->algo_num = PE50_RFC;
+	} else if (!strcmp(data->adapter_name, "pd_adapter")) {
 		data->algo_num = PE50_PPS;
 	} else {
 		data->algo_num = PE50_NONE;
@@ -3476,6 +3533,7 @@ static const struct pe50_dtprop pe50_dtprops_u32[] = {
 	PE50_DT_VALPROP(project_power),
 	PE50_DT_VALPROP(project_pwr_ratio),
 	PE50_DT_VALPROP(min_ita_gap),
+	PE50_DT_VALPROP(rfc_ita_stable_cnt),
 	PE50_DT_VALPROP(ita_lmt_gap),
 	PE50_DT_VALPROP(idvchg_pps_term),
 	PE50_DT_VALPROP(pe50_vta_init),

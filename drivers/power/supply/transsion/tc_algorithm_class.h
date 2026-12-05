@@ -58,9 +58,12 @@ enum support_spec {
 };
 
 enum chgalgo_num {
-        PE50_NONE,
-        PE50_PPS,
-        PE50_UFCS,
+	PE50_NONE = 0,
+	PE50_RFC,
+	PE50_PPS,
+	PE50_WIRELESS,
+	PE50_UFCS,
+	PE50_QC3,
 };
 
 struct tchg_alg_device {

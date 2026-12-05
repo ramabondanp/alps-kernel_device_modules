@@ -519,6 +519,7 @@ struct pe50_algo_desc {
 	u32 project_power;
 	int project_pwr_ratio;
 	u32 min_ita_gap;
+	u32 rfc_ita_stable_cnt;
 
 	int step_cc_gap;
 	step_ffc_t *step_ffc;
@@ -707,6 +708,11 @@ extern int pe50_pps_algo_init(struct pe50_algo_info *info);
 extern int pe50_pps_algo_measure_r(struct pe50_algo_info *info);
 extern int pe50_pps_algo_ss_dvchg(struct pe50_algo_info *info);
 extern int pe50_pps_algo_cc_cv(struct pe50_algo_info *info);
+extern void pe50_init_rfc_algo_data(struct pe50_algo_info *info);
+extern int pe50_rfc_algo_init(struct pe50_algo_info *info);
+extern int pe50_rfc_algo_measure_r(struct pe50_algo_info *info);
+extern int pe50_rfc_algo_ss_dvchg(struct pe50_algo_info *info);
+extern int pe50_rfc_algo_cc_cv(struct pe50_algo_info *info);
 
 static inline u32 precise_div(u64 dividend, u64 divisor)
 {
