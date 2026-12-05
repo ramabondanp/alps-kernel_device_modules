@@ -796,7 +796,9 @@ static int tc_get_chg_type(struct tc_charger *info)
 		break;
 	case PE5_ID:
 		tchg_alg_get_prop(alg, ALG_NUM, &algo_num);
-		if (algo_num == PE50_PPS)
+		if (algo_num == PE50_RFC)
+			chg_type = TRAN_USB_TYPE_RFC;
+		else if (algo_num == PE50_PPS)
 			chg_type = TRAN_USB_TYPE_PD_PPS;
 		break;
 	default:
