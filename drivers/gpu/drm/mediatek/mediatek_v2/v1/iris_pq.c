@@ -429,6 +429,8 @@ void iris_pq_parameter_init(void)
 
 	for (i = 0; i < 12; i++) {
 		payload = iris_get_ipopt_payload_data(IRIS_IP_LCE, i, 2);
+		if (!payload)
+			continue;
 		m_LCE_gain[i][0] = (payload[0] & 0x3ff00000) >> 20;
 		m_LCE_gain[i][1] = (payload[3] & 0xff000000) >> 24;
 		m_LCE_gain[i][2] = payload[8] & 0x000003ff;
@@ -2846,19 +2848,20 @@ void iris_brightness_level_set(u32 *value)
 int32_t iris_parse_color_temp_range(struct device_node *np, struct iris_cfg *pcfg)
 {
 	int32_t rc = 0;
+	const struct iris_dts_ops *ops = iris_get_dts_ops();
 
 	/* 2500K~7500K for default */
 	pcfg->min_color_temp = 2500;
 	pcfg->max_color_temp = 7500;
 
-	rc = of_property_read_u32(np, "pxlw,min-color-temp", &(pcfg->min_color_temp));
+	rc = ops->read_u32(np, "pxlw,min-color-temp", &(pcfg->min_color_temp));
 	if (rc) {
 		IRIS_LOGE("can not get property: pxlw,min-color-temp");
 		return rc;
 	}
 	IRIS_LOGI("pxlw,min-color-temp: %d", pcfg->min_color_temp);
 
-	rc = of_property_read_u32(np, "pxlw,max-color-temp", &(pcfg->max_color_temp));
+	rc = ops->read_u32(np, "pxlw,max-color-temp", &(pcfg->max_color_temp));
 	if (rc) {
 		IRIS_LOGE("can not get property:pxlw,max-color-temp");
 		return rc;
@@ -2958,8 +2961,9 @@ int32_t iris_parse_default_pq_param(struct device_node *np,
 	const uint8_t *key = "pxlw,iris-pq-default-val";
 	const uint8_t *pdata = NULL;
 	struct iris_pq_init_val *pinit_val = &pcfg->pq_init_val;
+	const struct iris_dts_ops *ops = iris_get_dts_ops();
 
-	pdata = of_get_property(np, key, &item_cnt);
+	pdata = ops->get_property(np, key, &item_cnt);
 	if (!pdata) {
 		IRIS_LOGE("%s pxlw,iris-pq-default-val fail", __func__);
 		return -EINVAL;

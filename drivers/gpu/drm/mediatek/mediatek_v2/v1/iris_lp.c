@@ -134,8 +134,9 @@ int32_t iris_parse_lp_ctrl(struct device_node *np, struct iris_cfg *pcfg)
 {
 	int32_t rc = 0;
 	u8 vals[3];
+	const struct iris_dts_ops *ops = iris_get_dts_ops();
 
-	rc = of_property_read_u8_array(np, "pxlw,low-power", vals, 3);
+	rc = ops->read_u8_array(np, "pxlw,low-power", vals, 3);
 	if (rc) {
 		IRIS_LOGE("%s(), failed to find low power property, return: %d",
 				__func__, rc);

@@ -8,6 +8,9 @@
 #include <linux/mm.h>
 #include <linux/mm_types.h>
 #include <linux/string.h>
+#include <linux/firmware.h>
+#include <linux/list.h>
+#include <linux/slab.h>
 #include <linux/platform_device.h>
 #include <linux/debugfs.h>
 #include <drm/drm_modes.h>
@@ -174,8 +177,10 @@ void iris_init(struct drm_panel *panel, struct mtk_panel_ext *panel_ext)
 	pcfg->panel = panel;
 	pcfg->panel_ext = panel_ext;
 
-	if (panel->dev)
+	if (panel->dev) {
 		pcfg->dsi_dev = to_mipi_dsi_device(panel->dev);
+		pcfg->dev = &pcfg->dsi_dev->dev;
+	}
 
 	pcfg->iris_initialized = false;
 	pcfg->is_prepared = false;
@@ -283,36 +288,14 @@ void iris_power_on(void)
 
 void iris_reset(void)
 {
-#if 0
-#ifndef IRIS_HDK_DEV // skip ext clk
-	struct iris_cfg *pcfg = iris_get_cfg();
-#endif
-
 	if (!iris_is_chip_supported())
 		return;
 
 	IRIS_LOGI("%s()", __func__);
-
-#ifndef IRIS_HDK_DEV // skip ext clk
-	if (pcfg->ext_clk) {
-		IRIS_LOGI("%s(), enable ext clk", __func__);
-		clk_prepare_enable(pcfg->ext_clk);
-		usleep_range(5000, 5001);
-	} else { // No need to control vdd and clk
-		IRIS_LOGV("%s(), invalid ext clk", __func__);
-		goto ERROR_CLK;
-	}
-#endif
-
+	iris_init_one_wired();
 	iris_reset_chip();
-	return;
-
-#ifndef IRIS_HDK_DEV // skip ext clk
-ERROR_CLK:
-	iris_control_pwr_regulator(false);
-#endif
-#endif
 }
+EXPORT_SYMBOL(iris_reset);
 
 void iris_power_off(void)
 {
@@ -1237,6 +1220,342 @@ static int32_t _iris_verify_dtsi(const struct iris_cmd_header *hdr,
 	return rc;
 }
 
+#define IRIS_FDT_MAGIC		0xd00dfeedU
+#define IRIS_FDT_BEGIN_NODE	0x00000001U
+#define IRIS_FDT_END_NODE	0x00000002U
+#define IRIS_FDT_PROP		0x00000003U
+#define IRIS_FDT_NOP		0x00000004U
+#define IRIS_FDT_END		0x00000009U
+#define IRIS_FDT_HDR_SIZE	40U
+
+struct iris_fw_prop {
+	struct list_head list;
+	const char *name;
+	const u8 *val;
+	u32 len;
+};
+
+static LIST_HEAD(g_iris_fw_props);
+
+static void _iris_fw_free_props(void)
+{
+	struct iris_fw_prop *prop, *tmp;
+
+	list_for_each_entry_safe(prop, tmp, &g_iris_fw_props, list) {
+		list_del(&prop->list);
+		kfree(prop);
+	}
+}
+
+static struct iris_fw_prop *_iris_fw_find_prop(const char *name)
+{
+	struct iris_fw_prop *prop;
+
+	if (!name)
+		return NULL;
+
+	list_for_each_entry(prop, &g_iris_fw_props, list) {
+		if (!strcmp(prop->name, name))
+			return prop;
+	}
+
+	return NULL;
+}
+
+static int _iris_parse_fdt_blob(const u8 *buf, size_t size)
+{
+	u32 magic, totalsize, off_struct, off_strings;
+	u32 version, sz_strings, sz_struct;
+	size_t pos, end, str_base, str_len;
+	int depth = 0;
+	bool in_target = false;
+
+	_iris_fw_free_props();
+
+	if (!buf || size < IRIS_FDT_HDR_SIZE)
+		return -EINVAL;
+
+	magic = be32_to_cpup((const __be32 *)(buf + 0));
+	totalsize = be32_to_cpup((const __be32 *)(buf + 4));
+	off_struct = be32_to_cpup((const __be32 *)(buf + 8));
+	off_strings = be32_to_cpup((const __be32 *)(buf + 12));
+	version = be32_to_cpup((const __be32 *)(buf + 20));
+	sz_strings = be32_to_cpup((const __be32 *)(buf + 32));
+	sz_struct = be32_to_cpup((const __be32 *)(buf + 36));
+
+	if (magic != IRIS_FDT_MAGIC || version < 17 ||
+	    totalsize < IRIS_FDT_HDR_SIZE || totalsize > size ||
+	    (off_struct & 3) || off_struct > totalsize ||
+	    sz_struct > totalsize - off_struct ||
+	    off_strings > totalsize ||
+	    sz_strings > totalsize - off_strings) {
+		IRIS_LOGE("%s(), invalid FDT header (magic=%#x ver=%u size=%u/%zu)",
+			  __func__, magic, version, totalsize, size);
+		return -EINVAL;
+	}
+
+	pos = off_struct;
+	end = (size_t)off_struct + sz_struct;
+	str_base = off_strings;
+	str_len = sz_strings;
+
+	while (pos + 4 <= end) {
+		u32 tok = be32_to_cpup((const __be32 *)(buf + pos));
+
+		pos += 4;
+		switch (tok) {
+		case IRIS_FDT_BEGIN_NODE: {
+			const char *node_name = (const char *)(buf + pos);
+			size_t nlen = strnlen(node_name, end - pos);
+			size_t adv;
+
+			if (nlen == end - pos)
+				goto err_invalid;
+
+			depth++;
+			if (depth == 2 && !strcmp(node_name, "pxlw,iris-lightup-config"))
+				in_target = true;
+
+			adv = ALIGN(nlen + 1, 4);
+			if (adv > end - pos)
+				goto err_invalid;
+			pos += adv;
+			break;
+		}
+		case IRIS_FDT_END_NODE:
+			if (depth <= 0)
+				goto err_invalid;
+			if (depth == 2)
+				in_target = false;
+			depth--;
+			break;
+		case IRIS_FDT_PROP: {
+			u32 plen, nameoff;
+			size_t adv, nlen;
+			const char *pname;
+
+			if (end - pos < 8)
+				goto err_invalid;
+			plen = be32_to_cpup((const __be32 *)(buf + pos));
+			nameoff = be32_to_cpup((const __be32 *)(buf + pos + 4));
+			pos += 8;
+
+			if (plen > end - pos || nameoff >= str_len)
+				goto err_invalid;
+
+			pname = (const char *)(buf + str_base + nameoff);
+			nlen = strnlen(pname, str_len - nameoff);
+			if (nlen == str_len - nameoff)
+				goto err_invalid;
+
+			if (in_target) {
+				struct iris_fw_prop *prop;
+
+				prop = kzalloc(sizeof(*prop), GFP_KERNEL);
+				if (!prop) {
+					_iris_fw_free_props();
+					return -ENOMEM;
+				}
+				prop->name = pname;
+				prop->val = buf + pos;
+				prop->len = plen;
+				list_add_tail(&prop->list, &g_iris_fw_props);
+			}
+
+			adv = ALIGN((size_t)plen, 4);
+			if (adv < plen || adv > end - pos)
+				goto err_invalid;
+			pos += adv;
+			break;
+		}
+		case IRIS_FDT_NOP:
+			break;
+		case IRIS_FDT_END:
+			if (list_empty(&g_iris_fw_props)) {
+				IRIS_LOGE("%s(), no properties under pxlw,iris-lightup-config",
+					  __func__);
+				return -EINVAL;
+			}
+			return 0;
+		default:
+			goto err_invalid;
+		}
+	}
+
+err_invalid:
+	IRIS_LOGE("%s(), malformed FDT stream at offset %zu", __func__, pos);
+	_iris_fw_free_props();
+	return -EINVAL;
+}
+
+static const void *_iris_of_get_property(const struct device_node *np,
+					 const char *name, int *lenp)
+{
+	if (!np)
+		return NULL;
+	return of_get_property(np, name, lenp);
+}
+
+static int _iris_of_read_u32(const struct device_node *np,
+			     const char *propname, u32 *out_value)
+{
+	if (!np)
+		return -EINVAL;
+	return of_property_read_u32(np, propname, out_value);
+}
+
+static int _iris_of_read_u32_array(const struct device_node *np,
+				   const char *propname, u32 *out_values,
+				   size_t sz)
+{
+	if (!np)
+		return -EINVAL;
+	return of_property_read_u32_array(np, propname, out_values, sz);
+}
+
+static int _iris_of_read_u8(const struct device_node *np,
+			    const char *propname, u8 *out_value)
+{
+	if (!np)
+		return -EINVAL;
+	return of_property_read_u8(np, propname, out_value);
+}
+
+static int _iris_of_read_u8_array(const struct device_node *np,
+				  const char *propname, u8 *out_values,
+				  size_t sz)
+{
+	if (!np)
+		return -EINVAL;
+	return of_property_read_u8_array(np, propname, out_values, sz);
+}
+
+static int _iris_of_count_u8_elems(const struct device_node *np,
+				   const char *propname)
+{
+	if (!np)
+		return -EINVAL;
+	return of_property_count_u8_elems(np, propname);
+}
+
+static bool _iris_of_read_bool(const struct device_node *np,
+			       const char *propname)
+{
+	if (!np)
+		return false;
+	return of_property_read_bool(np, propname);
+}
+
+static const void *_iris_fw_get_property(const struct device_node *np,
+					 const char *name, int *lenp)
+{
+	struct iris_fw_prop *prop = _iris_fw_find_prop(name);
+
+	if (!prop)
+		return NULL;
+	if (lenp)
+		*lenp = prop->len;
+	return prop->val;
+}
+
+static int _iris_fw_read_u32_array(const struct device_node *np,
+				   const char *propname, u32 *out_values,
+				   size_t sz)
+{
+	struct iris_fw_prop *prop = _iris_fw_find_prop(propname);
+	size_t i;
+
+	if (!prop || !out_values)
+		return -EINVAL;
+	if (prop->len < sz * sizeof(u32))
+		return -EOVERFLOW;
+
+	for (i = 0; i < sz; i++)
+		out_values[i] = be32_to_cpup((const __be32 *)(prop->val + i * 4));
+
+	return 0;
+}
+
+static int _iris_fw_read_u32(const struct device_node *np,
+			     const char *propname, u32 *out_value)
+{
+	return _iris_fw_read_u32_array(np, propname, out_value, 1);
+}
+
+static int _iris_fw_read_u8_array(const struct device_node *np,
+				  const char *propname, u8 *out_values,
+				  size_t sz)
+{
+	struct iris_fw_prop *prop = _iris_fw_find_prop(propname);
+
+	if (!prop || !out_values)
+		return -EINVAL;
+	if (prop->len < sz)
+		return -EOVERFLOW;
+
+	memcpy(out_values, prop->val, sz);
+	return 0;
+}
+
+static int _iris_fw_read_u8(const struct device_node *np,
+			    const char *propname, u8 *out_value)
+{
+	return _iris_fw_read_u8_array(np, propname, out_value, 1);
+}
+
+static int _iris_fw_count_u8_elems(const struct device_node *np,
+				   const char *propname)
+{
+	struct iris_fw_prop *prop = _iris_fw_find_prop(propname);
+
+	if (!prop)
+		return -EINVAL;
+	return prop->len;
+}
+
+static bool _iris_fw_read_bool(const struct device_node *np,
+			       const char *propname)
+{
+	return _iris_fw_find_prop(propname) != NULL;
+}
+
+static const struct iris_dts_ops g_iris_dtb_ops = {
+	.src = IRIS_DTS_DTB,
+	.get_property = _iris_of_get_property,
+	.read_u32 = _iris_of_read_u32,
+	.read_u32_array = _iris_of_read_u32_array,
+	.read_u8 = _iris_of_read_u8,
+	.read_u8_array = _iris_of_read_u8_array,
+	.count_u8_elems = _iris_of_count_u8_elems,
+	.read_bool = _iris_of_read_bool,
+};
+
+static const struct iris_dts_ops g_iris_fw_ops = {
+	.src = IRIS_DTS_FW,
+	.get_property = _iris_fw_get_property,
+	.read_u32 = _iris_fw_read_u32,
+	.read_u32_array = _iris_fw_read_u32_array,
+	.read_u8 = _iris_fw_read_u8,
+	.read_u8_array = _iris_fw_read_u8_array,
+	.count_u8_elems = _iris_fw_count_u8_elems,
+	.read_bool = _iris_fw_read_bool,
+};
+
+static const struct iris_dts_ops *g_iris_dts_ops = &g_iris_dtb_ops;
+
+const struct iris_dts_ops *iris_get_dts_ops(void)
+{
+	return g_iris_dts_ops;
+}
+
+void iris_set_dts_ops(enum iris_dts_src src)
+{
+	if (src == IRIS_DTS_FW)
+		g_iris_dts_ops = &g_iris_fw_ops;
+	else
+		g_iris_dts_ops = &g_iris_dtb_ops;
+}
+
 static int32_t _iris_parse_panel_type(
 		struct device_node *np, struct iris_cfg *pcfg)
 {
@@ -1244,8 +1563,9 @@ static int32_t _iris_parse_panel_type(
 	u32 value = 0;
 	u8 values[2] = {};
 	int32_t rc = 0;
+	const struct iris_dts_ops *ops = iris_get_dts_ops();
 
-	data = of_get_property(np, "pxlw,panel-type", NULL);
+	data = ops->get_property(np, "pxlw,panel-type", NULL);
 	if (data) {
 		if (!strcmp(data, "PANEL_LCD_SRGB"))
 			pcfg->panel_type = PANEL_LCD_SRGB;
@@ -1260,7 +1580,7 @@ static int32_t _iris_parse_panel_type(
 		IRIS_LOGW("parse panel type failed!");
 	}
 
-	rc = of_property_read_u32(np, "pxlw,panel-dimming-brightness", &value);
+	rc = ops->read_u32(np, "pxlw,panel-dimming-brightness", &value);
 	if (rc == 0) {
 		pcfg->panel_dimming_brightness = value;
 	} else {
@@ -1269,7 +1589,7 @@ static int32_t _iris_parse_panel_type(
 		IRIS_LOGW("parse panel dimming brightness failed!");
 	}
 
-	rc = of_property_read_u8_array(np, "pxlw,panel-hbm", values, 2);
+	rc = ops->read_u8_array(np, "pxlw,panel-hbm", values, 2);
 	if (rc == 0) {
 		pcfg->panel_hbm[0] = values[0];
 		pcfg->panel_hbm[1] = values[1];
@@ -1285,8 +1605,9 @@ static int32_t _iris_parse_chip_ver(
 		struct device_node *np, struct iris_cfg *pcfg)
 {
 	int32_t rc = 0;
+	const struct iris_dts_ops *ops = iris_get_dts_ops();
 
-	rc = of_property_read_u32(np, "pxlw,chip-ver",
+	rc = ops->read_u32(np, "pxlw,chip-ver",
 			&(pcfg->chip_ver));
 	if (rc) {
 		IRIS_LOGE("can not get property: pxlw, chip-ver");
@@ -1301,8 +1622,9 @@ static int32_t _iris_parse_lut_mode(
 		struct device_node *np, struct iris_cfg *pcfg)
 {
 	const char *data;
+	const struct iris_dts_ops *ops = iris_get_dts_ops();
 
-	data = of_get_property(np, "pxlw,lut-mode", NULL);
+	data = ops->get_property(np, "pxlw,lut-mode", NULL);
 	if (data) {
 		if (!strcmp(data, "single"))
 			pcfg->lut_mode = SINGLE_MODE;
@@ -1323,8 +1645,9 @@ static int32_t _iris_parse_split_pkt_info(
 		struct device_node *np, struct iris_cfg *pcfg)
 {
 	int32_t rc = 0;
+	const struct iris_dts_ops *ops = iris_get_dts_ops();
 
-	rc = of_property_read_u32(np, "pxlw,pkt-payload-size",
+	rc = ops->read_u32(np, "pxlw,pkt-payload-size",
 			&(pcfg->split_pkt_size));
 	if (rc) {
 		IRIS_LOGE("can not get property: pxlw,pkt-payload-size");
@@ -1332,13 +1655,13 @@ static int32_t _iris_parse_split_pkt_info(
 	}
 	IRIS_LOGI("pxlw,split-pkt-payload-size: %d", pcfg->split_pkt_size);
 
-	rc = of_property_read_u32(np, "pxlw,last-for-per-pkt",
+	rc = ops->read_u32(np, "pxlw,last-for-per-pkt",
 			&(pcfg->add_on_last_flag));
 	if (rc) {
 		IRIS_LOGE("can not get property:pxlw,last-for-per-pkt");
 		pcfg->add_on_last_flag = DSI_CMD_ONE_LAST_FOR_ONE_PKT;
 	}
-	rc = of_property_read_u32(np, "pxlw,pt-last-for-per-pkt",
+	rc = ops->read_u32(np, "pxlw,pt-last-for-per-pkt",
 			&(pcfg->add_pt_last_flag));
 	if (rc) {
 		IRIS_LOGE("can not get property:pxlw,pt-last-for-per-pkt");
@@ -1424,8 +1747,9 @@ static int32_t _iris_alloc_dtsi_cmd_buf(
 	int32_t cmd_size = 0;
 	int32_t cmd_len = 0;
 	const void *ret = NULL;
+	const struct iris_dts_ops *ops = iris_get_dts_ops();
 
-	ret = of_get_property(np, key, &cmd_len);
+	ret = ops->get_property(np, (const char *)key, &cmd_len);
 	if (!ret) {
 		IRIS_LOGE("%s(), failed for parsing %s", __func__, key);
 		return -EINVAL;
@@ -1450,8 +1774,9 @@ static int32_t _iris_write_dtsi_cmd_to_buf(const struct device_node *np,
 		const uint8_t *key, uint8_t **buf, int size)
 {
 	int32_t rc = 0;
+	const struct iris_dts_ops *ops = iris_get_dts_ops();
 
-	rc = of_property_read_u32_array(np, key,
+	rc = ops->read_u32_array(np, (const char *)key,
 			(uint32_t *)(*buf), size >> 2);
 	if (rc != 0) {
 		IRIS_LOGE("%s(%d), read array is not right", __func__, __LINE__);
@@ -1606,8 +1931,9 @@ static int32_t _iris_parse_cmd_seq_data(struct device_node *np,
 	int32_t item_cnt = 0;
 	int32_t seq_cnt = 0;
 	int32_t span = 3;
+	const struct iris_dts_ops *ops = iris_get_dts_ops();
 
-	pdata = of_get_property(np, key, &item_cnt);
+	pdata = ops->get_property(np, (const char *)key, &item_cnt);
 	if (!pdata) {
 		IRIS_LOGE("%s %s is error", __func__, key);
 		return -EINVAL;
@@ -1719,13 +2045,17 @@ static int32_t _iris_parse_tx_mode(
 {
 	int32_t rc = 0;
 	u8 tx_mode;
+	const struct iris_dts_ops *ops = iris_get_dts_ops();
 
-	pcfg->rx_mode = mtk_dsi_is_cmd_mode(pcfg->mtk_comp)
-			? DSI_OP_CMD_MODE: DSI_OP_VIDEO_MODE;
+	if (pcfg->mtk_comp)
+		pcfg->rx_mode = mtk_dsi_is_cmd_mode(pcfg->mtk_comp)
+				? DSI_OP_CMD_MODE : DSI_OP_VIDEO_MODE;
+	else
+		pcfg->rx_mode = DSI_OP_VIDEO_MODE;
 	pcfg->tx_mode = pcfg->rx_mode;
 
 	IRIS_LOGI("%s, panel_mode = %d", __func__, pcfg->rx_mode);
-	rc = of_property_read_u8(np, "pxlw,iris-tx-mode", &tx_mode);
+	rc = ops->read_u8(np, "pxlw,iris-tx-mode", &tx_mode);
 	if (!rc) {
 		IRIS_LOGI("get property: pxlw, iris-tx-mode: %d", tx_mode);
 	}
@@ -1772,10 +2102,12 @@ static void _iris_parse_bl_endian(void)
 static void _iris_parse_i2c_switch_config(
 		struct device_node *np, struct iris_cfg *pcfg)
 {
-	if (!np || !pcfg)
+	const struct iris_dts_ops *ops = iris_get_dts_ops();
+
+	if (!pcfg)
 		return;
 
-	pcfg->iris_i2c_switch = of_property_read_bool(np,
+	pcfg->iris_i2c_switch = ops->read_bool(np,
 			"pxlw,iris-i2c-switch");
 	IRIS_LOGI("%s(), iris i2c switch: %s",
 			__func__,
@@ -1817,51 +2149,16 @@ void iris_get_panel_params(struct drm_device *drm, struct drm_display_mode **dsp
 	mtk_ddp_comp_io_cmd(mtk_comp, NULL, DSI_GET_TIMING, dsp_mode);
 }
 
-int iris_parse_param(void *dev)
+static int _iris_parse_subnode(struct device_node *lightup_node,
+			       struct iris_cfg *pcfg)
 {
 	int32_t rc = 0;
-	struct drm_device *drm = (struct drm_device *)dev;
-	struct device_node *lightup_node = NULL;
-	struct iris_cfg *pcfg = iris_get_cfg();
-	struct device_node *chosen_node = of_find_node_by_path("/chosen");
+	const char *cfg_ver;
+	const struct iris_dts_ops *ops = iris_get_dts_ops();
 
-	if (!chosen_node) {
-		IRIS_LOGE("chosen node is null");
-		return -EINVAL;
-	}
-
-	mutex_init(&pcfg->mutex);
-	pcfg->valid = PARAM_EMPTY;	/* empty */
-	pcfg->drm = drm;
-
-	spin_lock_init(&pcfg->iris_1w_lock);
-	mutex_init(&pcfg->mutex);
-	mutex_init(&pcfg->lock_send_pkt);
-	init_completion(&pcfg->frame_ready_completion);
-
-	//parse panel information
-	iris_get_panel_params(drm, &pcfg->dsp_mode);
-	iris_sync_cur_timing();
-
-	IRIS_LOGI("%s(%d), enter.", __func__, __LINE__);
-
-	if (pcfg->panel_name && (!strcmp(pcfg->panel_name, "oplus21641_boe_nt37701_fhd_dsi_cmd"))) {
-		lightup_node = of_find_node_by_name(chosen_node, "pxlw,iris-lightup-config");
-	}
-	else if (pcfg->panel_name && (!strcmp(pcfg->panel_name, "oplus21641_boe_nt37701a_fhd_dsi_cmd")
-                       ||!strcmp(pcfg->panel_name, "oplus21641_tianma_ili7838a_fhd_dsi_cmd")
-                       ||!strcmp(pcfg->panel_name, "oplus21861_boe_nt37701a_fhd_dsi_cmd")
-                       ||!strcmp(pcfg->panel_name, "oplus21861_tianma_ili7838a_fhd_dsi_cmd"))) {
-		lightup_node = of_find_node_by_name(chosen_node, "pxlw,iris-lightup-config-1");
-	}
-
-	if (!lightup_node) {
-		IRIS_LOGE("%s(), failed to find lightup node", __func__);
-		return -EINVAL;
-	}
-	IRIS_LOGI("%s(), lightup node: %s", __func__, lightup_node->name);
-
-	iris_query_capability();
+	cfg_ver = ops->get_property(lightup_node, "pxlw,iris-cfg-version", NULL);
+	if (cfg_ver)
+		IRIS_LOGI("%s(), cfg version: %s", __func__, cfg_ver);
 
 	rc = _iris_parse_split_pkt_info(lightup_node, pcfg);
 	if (rc) {
@@ -1938,12 +2235,89 @@ int iris_parse_param(void *dev)
 
 	_iris_parse_i2c_switch_config(lightup_node, pcfg);
 
-	//iris_init_panel_timing(pcfg->panel);
-
 	pcfg->valid = PARAM_PARSED;	/* parse ok */
 	IRIS_LOGI("%s(%d), exit.", __func__, __LINE__);
 
 	return 0;
+}
+
+static int _iris_parse_dts_ctx(const char *fw_name, struct iris_cfg *pcfg)
+{
+	const struct firmware *fw = NULL;
+	int rc;
+
+	rc = iris_request_firmware(&fw, fw_name);
+	if (rc) {
+		IRIS_LOGE("%s(), failed to load %s (%d)", __func__, fw_name, rc);
+		return rc;
+	}
+
+	rc = _iris_parse_fdt_blob(fw->data, fw->size);
+	if (rc) {
+		IRIS_LOGE("%s(), failed to parse FDT blob %s (%d)",
+			  __func__, fw_name, rc);
+		goto out_release;
+	}
+
+	iris_set_dts_ops(IRIS_DTS_FW);
+	rc = _iris_parse_subnode(NULL, pcfg);
+	_iris_fw_free_props();
+
+out_release:
+	iris_release_firmware(&fw);
+	return rc;
+}
+
+int iris_parse_param(void *dev)
+{
+	int32_t rc = 0;
+	struct drm_device *drm = (struct drm_device *)dev;
+	struct device_node *lightup_node = NULL;
+	struct iris_cfg *pcfg = iris_get_cfg();
+	struct device_node *chosen_node;
+
+	pcfg->valid = PARAM_EMPTY;	/* empty */
+	pcfg->drm = drm;
+	if (!pcfg->dev && drm)
+		pcfg->dev = drm->dev;
+
+	spin_lock_init(&pcfg->iris_1w_lock);
+	mutex_init(&pcfg->mutex);
+	mutex_init(&pcfg->lock_send_pkt);
+	init_completion(&pcfg->frame_ready_completion);
+
+	/* parse panel information */
+	iris_get_panel_params(drm, &pcfg->dsp_mode);
+	if (pcfg->dsp_mode)
+		iris_sync_cur_timing();
+
+	iris_query_capability();
+	if (!iris_is_chip_supported())
+		return 0;
+
+	IRIS_LOGI("%s(%d), enter. panel=%s", __func__, __LINE__,
+		  pcfg->panel_name ? (const char *)pcfg->panel_name : "(null)");
+
+	chosen_node = of_find_node_by_path("/chosen");
+	if (chosen_node) {
+		lightup_node = of_find_node_by_name(chosen_node,
+						    "pxlw,iris-lightup-config");
+		of_node_put(chosen_node);
+	}
+
+	if (!lightup_node) {
+		iris_set_dts_ops(IRIS_DTS_FW);
+		IRIS_LOGI("%s(), no DTB lightup node, deferring config to firmware",
+			  __func__);
+		return 0;
+	}
+
+	IRIS_LOGI("%s(), lightup node: %s", __func__, lightup_node->name);
+	iris_set_dts_ops(IRIS_DTS_DTB);
+	rc = _iris_parse_subnode(lightup_node, pcfg);
+	of_node_put(lightup_node);
+
+	return rc;
 }
 
 struct iris_pq_ipopt_val *iris_get_cur_ipopt_val(uint8_t ip)
@@ -2707,6 +3081,11 @@ void iris_alloc_seq_space(void)
 
 	IRIS_LOGI("%s(), dtsi = %u, lut = %u", __func__,
 			pcfg->dtsi_cmds_cnt, pcfg->lut_cmds_cnt);
+
+	if (sum <= 0) {
+		IRIS_LOGE("%s(), invalid cmd count %d", __func__, sum);
+		return;
+	}
 
 	sum *= sizeof(struct iris_cmd_desc);
 	pdesc = kvmalloc(sum, GFP_KERNEL);
@@ -3859,14 +4238,40 @@ static int _iris_dbgfs_cont_splash_init(void)
 
 void iris_prepare(void)
 {
+	static DEFINE_MUTEX(iris_prepare_lock);
 	static bool iris_boot;
 	struct iris_cfg *pcfg = iris_get_cfg();
 
 	if (!iris_is_chip_supported())
 		return;
 
+	mutex_lock(&iris_prepare_lock);
+	if (pcfg->is_prepared)
+		goto out_unlock;
+
+	if (iris_get_dts_ops()->src == IRIS_DTS_FW &&
+	    pcfg->valid < PARAM_PARSED) {
+		char fw_name[128];
+		int rc;
+
+		if (!pcfg->panel_name) {
+			IRIS_LOGE("%s(), panel_name is null", __func__);
+			goto out_unlock;
+		}
+		snprintf(fw_name, sizeof(fw_name), "pxlw-%s.fw",
+			 (const char *)pcfg->panel_name);
+		IRIS_LOGI("%s(), loading FDT config firmware: %s",
+			  __func__, fw_name);
+		rc = _iris_parse_dts_ctx(fw_name, pcfg);
+		if (rc) {
+			IRIS_LOGE("%s(), failed to parse %s (%d)",
+				  __func__, fw_name, rc);
+			goto out_unlock;
+		}
+	}
+
 	if (pcfg->valid < PARAM_PARSED)
-		return;
+		goto out_unlock;
 
 	iris_frc_prepare(pcfg);
 
@@ -3876,6 +4281,14 @@ void iris_prepare(void)
 		iris_boot = true;	/* prepare ok */
 	}
 	pcfg->is_prepared = true;
+	IRIS_LOGI("%s(), ready: panel=%s chip_ver=%#x dtsi_cmds=%u lut_cmds=%u fw_st=%u abyp_mode=%u",
+		  __func__,
+		  pcfg->panel_name ? (const char *)pcfg->panel_name : "(null)",
+		  pcfg->chip_ver, pcfg->dtsi_cmds_cnt, pcfg->lut_cmds_cnt,
+		  iris_get_fw_load_status(), pcfg->abypss_ctrl.abypass_mode);
+
+out_unlock:
+	mutex_unlock(&iris_prepare_lock);
 }
 
 static int _iris_dev_probe(struct platform_device *pdev)

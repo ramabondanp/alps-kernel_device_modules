@@ -770,9 +770,9 @@ bool iris_i3c_status_get(void)
 
 static int iris_i2c_probe(struct i2c_client *client)
 {
-	pr_err("%s,%d: %p\n", __func__, __LINE__, iris_i2c_handle);
 	iris_i2c_handle = client;
-	pr_err("%s,%d: %p\n", __func__, __LINE__, iris_i2c_handle);
+	pr_info("[iris] %s: bound i3c/i2c client addr=0x%02x\n",
+		__func__, client->addr);
 	return 0;
 }
 

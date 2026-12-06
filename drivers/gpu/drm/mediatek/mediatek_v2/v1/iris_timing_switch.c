@@ -165,16 +165,17 @@ static void _iris_init_param(struct device_node *np)
 	int32_t pnl_tm_num = 0;
 	int32_t special_switch_num = 0;
 	int32_t timing_2nd_num = 0;
+	const struct iris_dts_ops *ops = iris_get_dts_ops();
 
-	pnl_tm_num = of_property_count_u8_elems(np, "pxlw,timing-cmd-map");
+	pnl_tm_num = ops->count_u8_elems(np, "pxlw,timing-cmd-map");
 	if (pnl_tm_num < 1)
 		pnl_tm_num = 0;
 
-	special_switch_num = of_property_count_u8_elems(np, "pxlw,special-timing-switch-instance");
+	special_switch_num = ops->count_u8_elems(np, "pxlw,special-timing-switch-instance");
 	if (special_switch_num < 1)
 		special_switch_num = 0;
 
-	timing_2nd_num = of_property_count_u8_elems(np, "pxlw,timing-2nd-list");
+	timing_2nd_num = ops->count_u8_elems(np, "pxlw,timing-2nd-list");
 	if (timing_2nd_num < 1)
 		timing_2nd_num = 0;
 
@@ -208,8 +209,9 @@ static void _iris_init_param(struct device_node *np)
 static int32_t _iris_parse_timing_cmd_map(struct device_node *np)
 {
 	int32_t rc = 0;
+	const struct iris_dts_ops *ops = iris_get_dts_ops();
 
-	rc = of_property_read_u8_array(np, "pxlw,timing-cmd-map",
+	rc = ops->read_u8_array(np, "pxlw,timing-cmd-map",
 			tm_cmd_map_arry, panel_tm_num);
 	if (rc != 0) {
 		IRIS_LOGE("%s(), failed to parse timing cmd map", __func__);
@@ -224,11 +226,12 @@ static int32_t _iris_parse_special_timing_switch_instance(
 {
 	int32_t rc = 0;
 	uint32_t i = 0;
+	const struct iris_dts_ops *ops = iris_get_dts_ops();
 
 	if (spec_tm_switch_num == 0)
 		return 0;
 
-	rc = of_property_read_u8_array(np, "pxlw,special-timing-switch-instance",
+	rc = ops->read_u8_array(np, "pxlw,special-timing-switch-instance",
 			spec_tm_switch_inst, spec_tm_switch_num);
 	if (rc != 0) {
 		IRIS_LOGE("%s(), failed to parse timing cmd map", __func__);
@@ -252,11 +255,12 @@ static int32_t _iris_parse_2nd_timing_list(struct device_node *np)
 {
 	int32_t rc = 0;
 	uint32_t i = 0;
+	const struct iris_dts_ops *ops = iris_get_dts_ops();
 
 	if (tm_2nd_num == 0)
 		return 0;
 
-	rc = of_property_read_u8_array(np, "pxlw,timing-2nd-list",
+	rc = ops->read_u8_array(np, "pxlw,timing-2nd-list",
 			tm_2nd_list, tm_2nd_num);
 	if (rc != 0) {
 		IRIS_LOGE("%s(), failed to parse 2nd timing list", __func__);

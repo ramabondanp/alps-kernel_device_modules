@@ -8172,7 +8172,8 @@ int mtk_drm_get_display_caps_ioctl(struct drm_device *dev, void *data,
 	}
 #endif
 #if defined(CONFIG_PXLW_IRIS)
-	iris_prepare();
+	if (iris_is_chip_supported())
+		iris_prepare();
 #endif
 	return ret;
 }
@@ -10759,7 +10760,8 @@ static int mtk_drm_bind(struct device *dev)
 
 	mtk_layering_rule_init(drm);
 #if defined(CONFIG_PXLW_IRIS)
-	iris_parse_param(drm);
+	if (iris_is_chip_supported())
+		iris_parse_param(drm);
 #endif
 #ifdef DRM_OVL_SELF_PATTERN
 	mtk_drm_disp_test_init(drm);

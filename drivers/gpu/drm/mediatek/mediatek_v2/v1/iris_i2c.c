@@ -668,6 +668,8 @@ I2C_TRANSFER_ERR:
 static int iris_i2c_probe(struct i2c_client *client)
 {
 	iris_i2c_handle = client;
+	pr_info("[iris] %s: bound i2c client addr=0x%02x\n",
+		__func__, client->addr);
 	return 0;
 }
 

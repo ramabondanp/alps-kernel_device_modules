@@ -15,6 +15,10 @@ enum {
 	LOAD_METHOD_CNT
 };
 
+struct firmware;
+
+int32_t iris_request_firmware(const struct firmware **fw, const char *name);
+void iris_release_firmware(const struct firmware **fw);
 int iris_parse_lut_cmds(uint32_t flag);
 int iris_send_lut(u8 lut_type, u8 lut_table_index, u32 lut_abtable_index);
 void iris_update_ambient_lut(enum LUT_TYPE lutType, u32 lutPos);

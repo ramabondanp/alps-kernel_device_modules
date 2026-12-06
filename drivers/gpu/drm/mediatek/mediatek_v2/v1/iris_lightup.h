@@ -233,6 +233,37 @@ struct iris_data {
 	uint32_t size;
 };
 
+struct device_node;
+
+enum iris_dts_src {
+	IRIS_DTS_NONE = 0,
+	IRIS_DTS_DTB = 1,
+	IRIS_DTS_FW = 2,
+};
+
+struct iris_dts_ops {
+	enum iris_dts_src src;
+	const void *(*get_property)(const struct device_node *np,
+				    const char *name, int *lenp);
+	int (*read_u32)(const struct device_node *np,
+			const char *propname, u32 *out_value);
+	int (*read_u32_array)(const struct device_node *np,
+			      const char *propname, u32 *out_values,
+			      size_t sz);
+	int (*read_u8)(const struct device_node *np,
+		       const char *propname, u8 *out_value);
+	int (*read_u8_array)(const struct device_node *np,
+			     const char *propname, u8 *out_values,
+			     size_t sz);
+	int (*count_u8_elems)(const struct device_node *np,
+			      const char *propname);
+	bool (*read_bool)(const struct device_node *np,
+			  const char *propname);
+};
+
+const struct iris_dts_ops *iris_get_dts_ops(void);
+void iris_set_dts_ops(enum iris_dts_src src);
+
 struct iris_cfg *iris_get_cfg(void);
 
 int iris_lightup(void);
