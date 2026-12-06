@@ -3509,7 +3509,18 @@ int iris_lightoff(struct iris_cmd_set *off_cmds)
 		else
 			iris_dsi_send_cmds(off_cmds->cmds, off_cmds->count, off_cmds->state);
 	}
-	iris_quality_setting_off();
+	/*
+	 * Reset in-memory PQ state and sequence table without sending
+	 * MIPI/CMDQ commands: lcm_unprepare() calls iris_lightoff() after
+	 * VDO mode stops, so CMDQ EVENT_CMD_EOF will never fire.
+	 */
+	if (pcfg->valid >= PARAM_PARSED) {
+		pcfg->valid = PARAM_EMPTY;
+		iris_quality_setting_off();
+		pcfg->valid = PARAM_PARSED;
+	} else {
+		iris_quality_setting_off();
+	}
 	iris_lp_setting_off();
 	pcfg->panel_pending = 0;
 	pcfg->iris_initialized = false;
@@ -3563,6 +3574,9 @@ static void _iris_send_pq_cmds(struct iris_update_ipopt *popt, int ipopt_cnt, ui
 		IRIS_LOGE("%s(), invalid popt or ipopt_cnt", __func__);
 		return;
 	}
+
+	if (pcfg->valid < PARAM_PARSED)
+		return;
 
 	memset(&cmd_comp, 0x00, sizeof(cmd_comp));
 	cmd_comp.cmd =  pcfg->iris_cmds.iris_cmds_buf;
