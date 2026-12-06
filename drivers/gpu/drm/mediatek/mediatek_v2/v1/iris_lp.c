@@ -1188,6 +1188,22 @@ enter_abyp_loop:
 	return false;
 }
 
+void iris_abyp_power_down(void)
+{
+	struct iris_cfg *pcfg = iris_get_cfg();
+
+	if (pcfg->tx_mode != DSI_OP_VIDEO_MODE)
+		return;
+	if (pcfg->abypss_ctrl.abypass_mode != ANALOG_BYPASS_MODE)
+		return;
+
+	_iris_video_abyp_power(false);
+	IRIS_LOGI("power down other domains");
+
+	iris_send_one_wired_cmd(IRIS_POWER_DOWN_MIPI);
+	IRIS_LOGI("power down mipi");
+}
+
 static bool _iris_video_abyp_exit(int mode)
 {
 	struct iris_cfg *pcfg = iris_get_cfg();
@@ -1312,6 +1328,9 @@ bool iris_abypass_switch_proc(int mode, bool pending, bool first)
 		IRIS_LOGE("%s: abyp_ops not initialized!", __func__);
 		return pt_mode;
 	}
+
+	/* Ensure any boot-time I2C preload completes before switching modes. */
+	flush_work(&pcfg->i2c_preload_work);
 
 	// Check GPIO or mipi inside abyp_enter, abyp_exit
 	if (pcfg->abyp_ops.abyp_select(dest_mode) == ANALOG_BYPASS_MODE) {
