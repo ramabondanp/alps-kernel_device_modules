@@ -58,8 +58,8 @@ static int debug_abyp_gpio_status = -1;
 
 static void _iris_reset_mipi(void);
 static void _iris_plus_reset_mipi(void);
-static void _iris_video_abyp_enter(void);
-static void _iris_video_abyp_exit(void);
+static bool _iris_video_abyp_enter(int mode);
+static bool _iris_video_abyp_exit(int mode);
 static bool _iris_cmd_abyp_exit(int mode);
 static bool _iris_cmd_abyp_enter(int mode);
 static bool _iris_plus_cmd_abyp_exit(int mode);
@@ -102,31 +102,36 @@ void iris_init_abyp_ops(void)
 	enum dsi_op_mode panel_mode  = pcfg->tx_mode;
 
 	iris_set_default_work_mode(ANALOG_BYPASS_MODE);
-	switch (pcfg->chip_id) {
-	case IRIS_CHIP_VER_0:
-		if (panel_mode == DSI_OP_CMD_MODE) {
+	if (panel_mode == DSI_OP_CMD_MODE) {
+		switch (pcfg->chip_id) {
+		case IRIS_CHIP_VER_0:
 			pcfg->abyp_ops.abyp_enter = _iris_cmd_abyp_enter;
 			pcfg->abyp_ops.abyp_exit = _iris_cmd_abyp_exit;
 			pcfg->abyp_ops.mipi_reset = _iris_reset_mipi;
 			pcfg->abyp_ops.abyp_select = _iris_abyp_select;
 			pcfg->abyp_ops.pre_config_for_timing = _iris_pre_config_for_timing;
 			pcfg->abyp_ops.configure_abyp = iris_configure_abyp;
-		}
-		break;
-	case IRIS_CHIP_VER_1:
-		if (panel_mode == DSI_OP_CMD_MODE) {
+			break;
+		case IRIS_CHIP_VER_1:
 			pcfg->abyp_ops.abyp_enter = _iris_plus_cmd_abyp_enter;
 			pcfg->abyp_ops.abyp_exit = _iris_plus_cmd_abyp_exit;
 			pcfg->abyp_ops.mipi_reset = _iris_plus_reset_mipi;
 			pcfg->abyp_ops.abyp_select = _iris_plus_abyp_select;
 			pcfg->abyp_ops.pre_config_for_timing = _iris_plus_pre_config_for_timing;
 			pcfg->abyp_ops.configure_abyp = iris_plus_configure_abyp;
+			iris_set_default_work_mode(ABP_SLEEP_MODE);
+			break;
+		default:
+			IRIS_LOGE("%s could not chip_id=%d", __func__, pcfg->chip_id);
+			break;
 		}
-		iris_set_default_work_mode(ABP_SLEEP_MODE);
-		break;
-	default:
-		IRIS_LOGE("%s could not chip_id=%d", pcfg->chip_id);
-		break;
+	} else {
+		pcfg->abyp_ops.abyp_enter = _iris_video_abyp_enter;
+		pcfg->abyp_ops.abyp_exit = _iris_video_abyp_exit;
+		pcfg->abyp_ops.mipi_reset = _iris_plus_reset_mipi;
+		pcfg->abyp_ops.abyp_select = _iris_abyp_select;
+		pcfg->abyp_ops.pre_config_for_timing = _iris_pre_config_for_timing;
+		pcfg->abyp_ops.configure_abyp = iris_configure_abyp;
 	}
 }
 
@@ -1137,92 +1142,114 @@ exit_abyp_loop:
 	return false;
 }
 
-static void _iris_video_abyp_enter(void)
+static bool _iris_video_abyp_enter(int mode)
 {
-	//todo: I3C or i2c to save more power (one-wire power down/up sys)
-	struct iris_cfg *pcfg;
-	int i;
+	struct iris_cfg *pcfg = iris_get_cfg();
 	int abyp_status_gpio;
+	int toler_cnt = 1;
 
-	pcfg = iris_get_cfg();
+	IRIS_LOGI("enter video mode abyp");
 
-	iris_send_ipopt_cmds(IRIS_IP_RX, ID_RX_ENTER_TTL);
-	IRIS_LOGI("enter TTL bypass");
-
-	//disable dynamic power gating, power down other domains
-	_iris_video_abyp_power(false);
-	IRIS_LOGI("power down other domains");
-
-	iris_send_one_wired_cmd(IRIS_ENTER_ANALOG_BYPASS);
+enter_abyp_loop:
+	iris_send_ipopt_cmds(IRIS_IP_SYS, 0x08);
 	IRIS_LOGI("enter abyp");
 
 	/* check abyp gpio status */
-	for (i = 0; i < 3; i++) {
-		mdelay(10);
-		abyp_status_gpio = iris_check_abyp_ready();
-		IRIS_LOGD("%s(%d), ABYP status: %d.", __func__, __LINE__, abyp_status_gpio);
-		if (abyp_status_gpio == 1) {
-			iris_send_one_wired_cmd(IRIS_POWER_DOWN_MIPI);
-			//IRIS_LOGI("power down mipi");
-			pcfg->abypss_ctrl.abypass_mode = ANALOG_BYPASS_MODE;
-			break;
-		}
+	abyp_status_gpio = _iris_lp_check_gpio_status(50, 1);
+	if (abyp_status_gpio == 1) {
+		/* disable dynamic power gating, power down other domains */
+		_iris_video_abyp_power(false);
+		IRIS_LOGI("power down other domains");
+
+		iris_send_one_wired_cmd(IRIS_POWER_DOWN_MIPI);
+		IRIS_LOGI("power down mipi");
+
+		pcfg->abypss_ctrl.abypass_mode = ANALOG_BYPASS_MODE;
+		IRIS_LOGI("Enter abyp done");
+		return false;
 	}
-	//usleep_range(1000 * 40, 1000 * 40 + 1);
+
+	iris_abyp_register_dump();
+	if (toler_cnt > 0) {
+		IRIS_LOGW("Enter abyp retry %d", toler_cnt);
+		iris_reset_chip();
+		if (iris_exit_abyp(false) == 1) {
+			IRIS_LOGE("%s(), failed to exit abyp!", __func__);
+			pcfg->abypss_ctrl.abypass_mode = ANALOG_BYPASS_MODE;
+			return false;
+		}
+		iris_lightup();
+		toler_cnt--;
+		goto enter_abyp_loop;
+	}
+
+	IRIS_LOGE("Enter abyp Failed, always use abypass mode!");
+	pcfg->abypss_ctrl.abypass_mode = ANALOG_BYPASS_MODE;
+	return false;
 }
 
-static void _iris_video_abyp_exit(void)
+static bool _iris_video_abyp_exit(int mode)
 {
-	struct iris_cfg *pcfg;
-	int i;
+	struct iris_cfg *pcfg = iris_get_cfg();
 	int abyp_status_gpio = 1;
+	int toler_cnt = 1;
 
-	pcfg = iris_get_cfg();
 	IRIS_LOGI("%s", __func__);
 
+exit_abyp_loop:
 	if (!pcfg->iris_i2c_switch) {
 		iris_send_one_wired_cmd(IRIS_POWER_UP_MIPI);
 		mdelay(10);
 	}
 
-	iris_send_one_wired_cmd(IRIS_EXIT_ANALOG_BYPASS);
-	//IRIS_LOGI("exit abyp");
-
-	/* check abyp gpio status */
-	for (i = 0; i < 3; i++) {
-		mdelay(10);
-		abyp_status_gpio = iris_check_abyp_ready();
-		IRIS_LOGI("%s(%d), ABYP status: %d.", __func__, __LINE__, abyp_status_gpio);
-		if (abyp_status_gpio == 0) {
-			pcfg->abypss_ctrl.abypass_mode = PASS_THROUGH_MODE;
-			break;
-		}
-	}
-
-	/*power up other domains manually */
+	/* power up other domains manually */
 	_iris_video_abyp_power(true);
 	IRIS_LOGI("power up other domains");
-	usleep_range(1000 * 20, 1000 * 20 + 1);
+	usleep_range(5000, 5001);
 
-	/*configure other domains IP via DMA trigger */
-	iris_send_ipopt_cmds(IRIS_IP_DMA, 0xe5);
+	/* configure other domains IP via DMA trigger */
+	if (pcfg->iris_i2c_switch)
+		iris_send_ipopt_cmds_i2c(IRIS_IP_DMA, 0xe5);
+	else
+		iris_send_ipopt_cmds(IRIS_IP_DMA, 0xe5);
 	IRIS_LOGI("write dma to trigger other domains");
-	usleep_range(1000 * 40, 1000 * 40 + 1);
+	usleep_range(10000, 10001);
 
-	/*enable dynamic power gating if need */
-	if (pcfg->lp_ctrl.dynamic_power) {
-		IRIS_LOGI(" [%s, %d] open psr_mif osd first address eco.", __func__, __LINE__);
-		iris_psf_mif_dyn_addr_set(true);
-		iris_dynamic_power_set(true);
-	} else {
-		IRIS_LOGI(" [%s, %d] close psr_mif osd first address eco.", __func__, __LINE__);
-		iris_psf_mif_dyn_addr_set(false);
+	IRIS_LOGI("video mode: exit abyp");
+	abyp_status_gpio = iris_exit_abyp(false);
+	if (abyp_status_gpio == 0) {
+		if (!pcfg->iris_initialized) {
+			iris_lightup();
+			pcfg->iris_initialized = true;
+		}
+		/* enable dynamic power gating if needed */
+		if (pcfg->lp_ctrl.dynamic_power) {
+			IRIS_LOGI(" [%s, %d] open psr_mif osd first address eco.",
+				  __func__, __LINE__);
+			iris_psf_mif_dyn_addr_set(true);
+			iris_dynamic_power_set(true);
+		} else {
+			IRIS_LOGI(" [%s, %d] close psr_mif osd first address eco.",
+				  __func__, __LINE__);
+			iris_psf_mif_dyn_addr_set(false);
+		}
+		pcfg->abypss_ctrl.abypass_mode = PASS_THROUGH_MODE;
+		IRIS_LOGI("Exit abyp success");
+		return true;
 	}
-	//usleep_range(1000 * 40, 1000 * 40 + 1);
-	iris_send_ipopt_cmds(IRIS_IP_RX, ID_RX_EXIT_TTL);
-	IRIS_LOGI("exit TTL bypass");
-	//usleep_range(1000 * 40, 1000 * 40 + 1);
 
+	iris_abyp_register_dump();
+	if (toler_cnt > 0) {
+		IRIS_LOGW("Exit abyp retry, %d", toler_cnt);
+		iris_reset_chip();
+		pcfg->iris_initialized = false;
+		toler_cnt--;
+		goto exit_abyp_loop;
+	}
+
+	IRIS_LOGE("Exit abyp Failed!");
+	pcfg->abypss_ctrl.abypass_mode = ANALOG_BYPASS_MODE;
+	return false;
 }
 
 static int _iris_plus_abyp_select(int dest_mode)
@@ -1280,33 +1307,31 @@ bool iris_abypass_switch_proc(int mode, bool pending, bool first)
 	if (debug_lp_opt & 0x1000)
 		ktime0 = ktime_get();
 
+	if (!pcfg->abyp_ops.abyp_select || !pcfg->abyp_ops.abyp_enter ||
+	    !pcfg->abyp_ops.abyp_exit) {
+		IRIS_LOGE("%s: abyp_ops not initialized!", __func__);
+		return pt_mode;
+	}
+
 	// Check GPIO or mipi inside abyp_enter, abyp_exit
 	if (pcfg->abyp_ops.abyp_select(dest_mode) == ANALOG_BYPASS_MODE) {
 		mutex_lock(&pcfg->abypss_ctrl.abypass_mutex);
 
-		if (pcfg->rx_mode == DSI_OP_CMD_MODE) { /* command mode */
-			pt_mode = pcfg->abyp_ops.abyp_enter(mode & 0x3);
-		} else {
-			_iris_video_abyp_enter();
-			pt_mode = false;
-		}
+		pt_mode = pcfg->abyp_ops.abyp_enter(mode & 0x3);
 		iris_clean_frc_status(pcfg);
 
 		mutex_unlock(&pcfg->abypss_ctrl.abypass_mutex);
 	} else if (pcfg->abyp_ops.abyp_select(dest_mode) == PASS_THROUGH_MODE) {
 		if (pcfg->iris_i2c_switch) {
 			IRIS_LOGI("Exit abyp mode start");
-			pcfg->abyp_ops.mipi_reset();
-			pcfg->abyp_ops.pre_config_for_timing();
+			if (pcfg->abyp_ops.mipi_reset)
+				pcfg->abyp_ops.mipi_reset();
+			if (pcfg->abyp_ops.pre_config_for_timing)
+				pcfg->abyp_ops.pre_config_for_timing();
 		}
 
 		mutex_lock(&pcfg->abypss_ctrl.abypass_mutex);
-		if (pcfg->rx_mode == DSI_OP_CMD_MODE) {
-			pt_mode = pcfg->abyp_ops.abyp_exit(mode & 0x3);
-		} else {
-			_iris_video_abyp_exit();
-			pt_mode = true;
-		}
+		pt_mode = pcfg->abyp_ops.abyp_exit(mode & 0x3);
 		/* Soft Iris switch iris PQ: Close dport after enter PT imediately,
 		 * IrisService will open dport after PQ switch
 		 */
@@ -1699,9 +1724,9 @@ static ssize_t _iris_abyp_dbg_write(struct file *file,
 			IRIS_LOGI("pt->sleep abyp");
 		}
 	} else if (val == 3) {
-		_iris_video_abyp_enter();
+		_iris_video_abyp_enter(ANALOG_BYPASS_MODE);
 	} else if (val == 4) {
-		_iris_video_abyp_exit();
+		_iris_video_abyp_exit(PASS_THROUGH_MODE);
 	} else if (val >= 10 && val <= 18) {
 		IRIS_LOGI("%s one wired %d", __func__, (int)(val - 10));
 		iris_send_one_wired_cmd((int)(val - 10));

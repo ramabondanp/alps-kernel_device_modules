@@ -11214,9 +11214,24 @@ void mtk_dsi_send_switch_cmd(struct mtk_dsi *dsi,
 		if (dfps_cmd->cmd_num == 0)
 			break;
 
-		if (dfps_cmd->src_fps == 0 || drm_mode_vrefresh(old_mode) == dfps_cmd->src_fps)
-			mipi_dsi_dcs_write_gce_dyn(dsi, handle, dfps_cmd->para_list,
-				dfps_cmd->cmd_num);
+		if (dfps_cmd->src_fps == 0 || drm_mode_vrefresh(old_mode) == dfps_cmd->src_fps) {
+#if defined(CONFIG_PXLW_IRIS)
+			if (iris_is_chip_supported() && iris_is_pt_mode()) {
+				u8 iris_buf[256] = { 0 };
+				int iris_len;
+
+				iris_len = iris_conver_one_panel_cmd(iris_buf,
+						dfps_cmd->para_list,
+						dfps_cmd->cmd_num);
+				if (iris_len > 0)
+					mipi_dsi_dcs_write_gce_dyn(dsi, handle,
+							iris_buf, iris_len);
+			} else
+#endif
+				mipi_dsi_dcs_write_gce_dyn(dsi, handle,
+						dfps_cmd->para_list,
+						dfps_cmd->cmd_num);
+		}
 	}
 }
 
@@ -15585,10 +15600,36 @@ static void iris_dsi_dcs_write_gce(struct mtk_ddp_comp *comp,
 	_iris_dsi_dcs_write_gce(dsi, handle, &msg, data, len, state);
 }
 
+static void iris_send_cmd_with_vdo2cmd(struct cmdq_pkt *handle,
+				       struct mtk_ddp_comp *comp,
+				       const void *data, size_t len, u32 flags)
+{
+	struct mtk_dsi *dsi = container_of(comp, struct mtk_dsi, ddp_comp);
+	struct mipi_dsi_msg msg = { 0 };
+
+	if (!iris_is_chip_supported() || !data || !len)
+		return;
+
+	msg.tx_buf = data;
+	msg.tx_len = len;
+	msg.flags = flags;
+	msg.type = iris_get_cmd_type(*(const u8 *)data, len - 1);
+	iris_print_cmd_desc(&msg);
+
+	mtk_dsi_poll_for_idle(dsi, handle);
+	iris_dsi_cmdq_gce(dsi, handle, &msg);
+	cmdq_pkt_write(handle, comp->cmdq_base,
+		       comp->regs_pa + DSI_START, 0x0, ~0);
+	cmdq_pkt_write(handle, comp->cmdq_base,
+		       comp->regs_pa + DSI_START, 0x1, ~0);
+	mtk_dsi_poll_for_idle(dsi, handle);
+}
+
 static struct iris_mtk_dsi_op iris_mtk_op = {
 	.transfer = iris_dsi_dcs_write_gce,
 	.transfer_rdcmd = iris_dsi_transfer_rdcmd,
 	.obtain_rdvalue = iris_dsi_obtain_rdvalue,
+	.transfer_vdo2cmd = iris_send_cmd_with_vdo2cmd,
 };
 #endif /* CONFIG_PXLW_IRIS */
 

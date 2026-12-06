@@ -493,7 +493,10 @@ static int _iris_configure(u32 display, u32 type, u32 value)
 		pqlt_cur_setting->maxcll = value;
 		break;
 	case IRIS_ANALOG_BYPASS_MODE:
-		pcfg->abyp_ops.configure_abyp(value);
+		if (pcfg->abyp_ops.configure_abyp)
+			pcfg->abyp_ops.configure_abyp(value);
+		else
+			IRIS_LOGE("%s(), abyp_ops.configure_abyp is NULL", __func__);
 		break;
 	case IRIS_DBG_LOOP_BACK_MODE:
 		pcfg->loop_back_mode = value;
