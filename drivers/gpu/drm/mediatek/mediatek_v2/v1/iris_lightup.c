@@ -189,8 +189,7 @@ void iris_init(struct drm_panel *panel, struct mtk_panel_ext *panel_ext)
 	pcfg->abypss_ctrl.pending_mode = MAX_MODE;
 	pcfg->abypss_ctrl.abypass_mode = ANALOG_BYPASS_MODE;
 #if !defined(IRIS_ABYP_LIGHTUP)
-	if (pcfg->valid >= PARAM_PARSED)
-		iris_init_vfr_work(pcfg);
+	iris_init_vfr_work(pcfg);
 #endif
 	mutex_init(&pcfg->abypss_ctrl.abypass_mutex);
 	mutex_init(&pcfg->kickoff_mutex);
