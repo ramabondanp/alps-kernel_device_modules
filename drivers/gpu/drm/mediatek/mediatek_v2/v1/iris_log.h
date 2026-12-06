@@ -16,11 +16,7 @@
 #include <linux/kernel.h>
 #include "mtk_log.h"
 #include "mtk_debug.h"
-//#include "mtk_drm_trace.h"
-extern void drm_trace_tag_start(const char *tag);
-extern void drm_trace_tag_end(const char *tag);
-extern void drm_trace_tag_mark(const char *tag);
-extern void drm_trace_tag_value(const char *tag, unsigned int value);
+#include "mtk_drm_trace.h"
 
 #ifndef IRIS_LOG_PREFIX
 #define IRIS_LOG_PREFIX "IRIS_LOG"
