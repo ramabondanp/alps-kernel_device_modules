@@ -15503,9 +15503,27 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, dsi);
 
+#if defined(CONFIG_PXLW_IRIS)
+	{
+		u32 pxlw_en = 0;
+
+		if (!of_property_read_u32(dev->of_node, "pxlw-iris-enable",
+					  &pxlw_en) && pxlw_en == 1 &&
+		    dsi->panel && dsi->ext) {
+			iris_set_chip_supported(true);
+			iris_init(dsi->panel, dsi->ext);
+		}
+	}
+#endif
 	ret = component_add(&pdev->dev, &mtk_dsi_component_ops);
 	if (ret != 0) {
 		dev_err(dev, "Failed to add component: %d\n", ret);
+#if defined(CONFIG_PXLW_IRIS)
+		if (iris_is_chip_supported() && dsi->panel) {
+			iris_deinit(dsi->panel);
+			iris_set_chip_supported(false);
+		}
+#endif
 		pm_runtime_disable(dev);
 
 		goto error;
@@ -15519,18 +15537,6 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 	if (dsi->driver_data->dsi_irq_ts_debug)
 		mtk_ddp_comp_create_workqueue(&dsi->ddp_comp);
 
-#if defined(CONFIG_PXLW_IRIS)
-	{
-		u32 pxlw_en = 0;
-
-		if (!of_property_read_u32(dev->of_node, "pxlw-iris-enable",
-					  &pxlw_en) && pxlw_en == 1 &&
-		    dsi->panel && dsi->ext) {
-			iris_set_chip_supported(true);
-			iris_init(dsi->panel, dsi->ext);
-		}
-	}
-#endif
 	DDPINFO("%s-\n", __func__);
 	return ret;
 
