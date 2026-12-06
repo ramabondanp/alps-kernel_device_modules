@@ -25,6 +25,9 @@
 
 #include "../mediatek/mediatek_v2/mtk_panel_ext.h"
 #include "../mediatek/mediatek_v2/mtk_drm_graphics_base.h"
+#if IS_ENABLED(CONFIG_PXLW_IRIS)
+#include "iris_mtk_api.h"
+#endif
 
 #define LCM_MIPISWITCH_TE_DELAY 0
 #define REGFLAG_DELAY           0xFFFC
@@ -154,6 +157,14 @@ static void lcm_dcs_write(struct lcm *ctx, const void *data, size_t len)
 		return;
 
 	addr = (char *)data;
+#if IS_ENABLED(CONFIG_PXLW_IRIS)
+	if (iris_is_chip_supported() && iris_is_pt_mode()) {
+		if (len > 0)
+			iris_panel_cmd_passthrough((u8)addr[0], len - 1,
+						   (u8 *)addr + 1, NULL, 0, 0);
+		return;
+	}
+#endif
 	if ((int)*addr < 0xB0)
 		ret = mipi_dsi_dcs_write_buffer(dsi, data, len);
 	else
@@ -306,6 +317,25 @@ static const unsigned int brightness_mapped_to_alpha_low[248][2] = {
 	{0x27, 0x0C}, {0x27, 0x0E}, {0x27, 0x10}, {0x27, 0x12}, {0x27, 0x14}, {0x27, 0x16}, {0x27, 0x18}, {0x27, 0x1A},
 };
 
+static noinline void rm69220_cb_write(void *dsi, dcs_write_gce cb, void *handle,
+				      const void *data, size_t len)
+{
+#if IS_ENABLED(CONFIG_PXLW_IRIS)
+	if (iris_is_chip_supported() && len > 0 &&
+	    (iris_is_pt_mode() ||
+	     ((const u8 *)data)[0] == MIPI_DCS_SET_DISPLAY_BRIGHTNESS)) {
+		u8 iris_buf[512] = { 0 };
+		int iris_len;
+
+		iris_len = iris_conver_one_panel_cmd(iris_buf, (u8 *)data, len);
+		if (iris_len > 0)
+			cb(dsi, handle, iris_buf, iris_len);
+		return;
+	}
+#endif
+	cb(dsi, handle, data, len);
+}
+
 static void push_table_cb(void *dsi, dcs_write_gce cb, void *handle, struct LCM_setting_table *table, unsigned int table_count)
 {
 	unsigned int i, j;
@@ -328,7 +358,7 @@ static void push_table_cb(void *dsi, dcs_write_gce cb, void *handle, struct LCM_
 			temp[0] = cmd;
 			for (j = 0; j < table[i].count; j++)
 				temp[j+1] = table[i].para_list[j];
-			cb(dsi, handle, temp, table[i].count+1);
+			rm69220_cb_write(dsi, cb, handle, temp, table[i].count + 1);
 		}
 	}
 }
@@ -497,6 +527,10 @@ static struct LCM_setting_table lcm_init_table_a[] = {
 static void lcm_panel_init(struct lcm *ctx)
 {
 	pr_info("[LCM] %s begin\n", __func__);
+#if IS_ENABLED(CONFIG_PXLW_IRIS)
+	if (iris_is_chip_supported())
+		iris_reset();
+#endif
 	ctx->reset_gpio =
 		devm_gpiod_get(ctx->dev, "reset", GPIOD_OUT_LOW);
 	if (IS_ERR(ctx->reset_gpio)) {
@@ -513,7 +547,15 @@ static void lcm_panel_init(struct lcm *ctx)
 	devm_gpiod_put(ctx->dev, ctx->reset_gpio);
 	msleep(35);
 
+#if IS_ENABLED(CONFIG_PXLW_IRIS)
+	if (iris_is_chip_supported())
+		iris_enable(NULL);
+#endif
 	push_init_table_cpu(ctx, lcm_init_table_a, ARRAY_SIZE(lcm_init_table_a));
+#if IS_ENABLED(CONFIG_PXLW_IRIS)
+	if (iris_is_chip_supported())
+		iris_set_valid(4);
+#endif
 
 	pr_info("[LCM] %s end error=%d\n", __func__, ctx->error);
 }
@@ -549,6 +591,13 @@ static int lcm_unprepare(struct drm_panel *panel)
 	msleep(10);
 	lcm_dcs_write_seq_static(ctx, 0x10);
 	msleep(100);
+
+#if IS_ENABLED(CONFIG_PXLW_IRIS)
+	if (iris_is_chip_supported()) {
+		iris_disable(NULL);
+		iris_set_valid(2);
+	}
+#endif
 
 	ctx->error = 0;
 	ctx->prepared = false;
@@ -733,6 +782,10 @@ static int panel_ext_lcm_power_set(struct drm_panel *panel, int on)
 			devm_gpiod_put(ctx->dev, ctx->reset_gpio);
 		}
 		mdelay(5);
+#if IS_ENABLED(CONFIG_PXLW_IRIS)
+		if (iris_is_chip_supported())
+			iris_reset_off();
+#endif
 		ret = regulator_disable(ctx->vci_regulator);
 		if (ret < 0)
 			dev_err(ctx->dev, "<%s:%d>disable lcm vci error!ret[%d]\n", __func__, __LINE__, ret);
@@ -795,8 +848,8 @@ static int panel_set_aod_light_mode(void *dsi, dcs_write_gce cb,
 
 	bl_aod_level[1] = (aod_mapped_level >> 8) & 0x0f;
 	bl_aod_level[2] = aod_mapped_level & 0xff;
-	cb(dsi, handle, page0, ARRAY_SIZE(page0));
-	cb(dsi, handle, bl_aod_level, ARRAY_SIZE(bl_aod_level));
+	rm69220_cb_write(dsi, cb, handle, page0, ARRAY_SIZE(page0));
+	rm69220_cb_write(dsi, cb, handle, bl_aod_level, ARRAY_SIZE(bl_aod_level));
 
 	return 0;
 }
@@ -847,8 +900,8 @@ static int panel_hbm_set_cmdq(struct drm_panel *panel, void *dsi,
 		goto done;
 
 	/* Match stock RM69220: disable dimming before HBM transition, never send 0x39/0x38 */
-	cb(dsi, handle, page0, ARRAY_SIZE(page0));
-	cb(dsi, handle, bl_dim_off, ARRAY_SIZE(bl_dim_off));
+	rm69220_cb_write(dsi, cb, handle, page0, ARRAY_SIZE(page0));
+	rm69220_cb_write(dsi, cb, handle, bl_dim_off, ARRAY_SIZE(bl_dim_off));
 
 	pr_info("%s FPS=%dHz en=%d, mapped_level=%d, aod=%d, map_index=%u\n",
 		__func__, current_fps, en, last_mapped_level, g_aod_enable, map_index);
@@ -861,8 +914,8 @@ static int panel_hbm_set_cmdq(struct drm_panel *panel, void *dsi,
 		push_table_cb(dsi, cb, handle, hbm_mode_exit_setting,
 			ARRAY_SIZE(hbm_mode_exit_setting));
 		if (g_aod_enable == 1 && last_mapped_level >= 0x16B) {
-			cb(dsi, handle, page0, ARRAY_SIZE(page0));
-			cb(dsi, handle, bl_dim_on, ARRAY_SIZE(bl_dim_on));
+			rm69220_cb_write(dsi, cb, handle, page0, ARRAY_SIZE(page0));
+			rm69220_cb_write(dsi, cb, handle, bl_dim_on, ARRAY_SIZE(bl_dim_on));
 		}
 	}
 	g_dim_enable = 0;
@@ -948,17 +1001,17 @@ static int lcm_setbacklight_cmdq(void *dsi, dcs_write_gce cb,
 
 	if ((g_dim_enable == 0) && (g_need_dim_enable == 1)) {
 		bl_dim[1] = 0x28;
-		cb(dsi, handle, bl_dim, ARRAY_SIZE(bl_dim));
+		rm69220_cb_write(dsi, cb, handle, bl_dim, ARRAY_SIZE(bl_dim));
 		g_dim_enable = 1;
 	}
 	g_need_dim_enable = 1;
 	if ((mapped_level == 0) || (panel_driver_status.dimming_status == 0)) {
 		bl_dim[1] = 0x20;
-		cb(dsi, handle, bl_dim, ARRAY_SIZE(bl_dim));
+		rm69220_cb_write(dsi, cb, handle, bl_dim, ARRAY_SIZE(bl_dim));
 		g_dim_enable = 0;
 		g_need_dim_enable = 0;
 	}
-	cb(dsi, handle, bl_tb, ARRAY_SIZE(bl_tb));
+	rm69220_cb_write(dsi, cb, handle, bl_tb, ARRAY_SIZE(bl_tb));
 	pr_info("%s level = %d, mapped_level = %d dimming_status = %d\n", __func__, level,
 		mapped_level, panel_driver_status.dimming_status);
 

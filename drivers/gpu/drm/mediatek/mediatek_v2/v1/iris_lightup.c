@@ -4278,9 +4278,12 @@ void iris_prepare(void)
 	if (!iris_boot) {
 		iris_parse_lut_cmds(LOAD_GOLDEN_ONLY);
 		iris_alloc_seq_space();
+		iris_init_abyp_ops();
 		iris_boot = true;	/* prepare ok */
 	}
 	pcfg->is_prepared = true;
+	if (pcfg->valid == PARAM_PARSED)
+		pcfg->valid = PARAM_LIGHTUP;
 	IRIS_LOGI("%s(), ready: panel=%s chip_ver=%#x dtsi_cmds=%u lut_cmds=%u fw_st=%u abyp_mode=%u",
 		  __func__,
 		  pcfg->panel_name ? (const char *)pcfg->panel_name : "(null)",

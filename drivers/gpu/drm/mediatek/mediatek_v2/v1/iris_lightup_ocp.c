@@ -192,69 +192,112 @@ int iris_destory_conti_cmdq_handle(struct cmdq_pkt **phandle, bool is_frame_mode
 	return 0;
 }
 
+static void iris_vdo_mode_send_cmd_post(struct cmdq_pkt *handle,
+					struct mtk_ddp_comp *comp)
+{
+	struct mtk_drm_crtc *mtk_crtc = comp ? comp->mtk_crtc : NULL;
+
+	if (!mtk_crtc)
+		return;
+
+	cmdq_pkt_clear_event(handle, mtk_crtc->gce_obj.event[EVENT_CMD_EOF]);
+	mtk_ddp_comp_io_cmd(comp, handle, DSI_START_VDO_MODE, NULL);
+	mtk_disp_mutex_trigger(mtk_crtc->mutex[0], handle);
+	mtk_ddp_comp_io_cmd(comp, handle, COMP_REG_START, NULL);
+}
+
 int iris_send_cmdq_cmds(struct iris_cmd_set *pset, int need_lock, struct cmdq_pkt *cmdq_handle)
 {
-	bool is_frame_mode;
+	bool is_frame_mode = true;
 	struct iris_cfg *pcfg = iris_get_cfg();
+	struct iris_mtk_dsi_op *dsi_op = iris_get_mtk_dsi_op();
 	struct cmdq_pkt *temp_handle;
 	int i = 0;
-	int count = pset->count;
+	int count;
 	int div_base = 10;
 	int div_count = div_base;
 	int curr = 0;
 	struct iris_cmd_desc *pdesc = NULL;
 
+	if (!pset || !dsi_op || !pcfg->mtk_comp) {
+		DDPPR_ERR("%s:%d invalid arg (pset=%p dsi_op=%p comp=%p)\n",
+			  __func__, __LINE__, pset, dsi_op, pcfg->mtk_comp);
+		return -EINVAL;
+	}
+
+	count = pset->count;
 	if (!cmdq_handle) {
+		struct mtk_drm_crtc *mtk_crtc = pcfg->mtk_comp->mtk_crtc;
+
 		DDPINFO("%s:%d pset:0x%p, handle:0x%p, need_lock:%d, count:%d\n",
 				__func__, __LINE__,
 				pset, cmdq_handle,
 				need_lock, count);
 
-		if (pset) {
+		if (count > div_base)
+			div_count = div_base;
+		else
+			div_count = count;
+
+		while (div_count) {
+			if (iris_create_cmdq_handle(&temp_handle, &is_frame_mode))
+				return -EINVAL;
+
+			if (!is_frame_mode && dsi_op->transfer_vdo2cmd && mtk_crtc) {
+				cmdq_pkt_wfe(temp_handle,
+					mtk_crtc->gce_obj.event[EVENT_CMD_EOF]);
+				mtk_ddp_comp_io_cmd(pcfg->mtk_comp, temp_handle,
+						    DSI_STOP_VDO_MODE, NULL);
+			}
+
+			for (i = 0; i < div_count; i++) {
+				pdesc = pset->cmds + curr + i;
+
+				if (!is_frame_mode && dsi_op->transfer_vdo2cmd &&
+				    mtk_crtc)
+					dsi_op->transfer_vdo2cmd(temp_handle,
+							pcfg->mtk_comp,
+							pdesc->msg.tx_buf,
+							pdesc->msg.tx_len,
+							pset->state);
+				else
+					dsi_op->transfer(pcfg->mtk_comp,
+							temp_handle,
+							(void *)pdesc->msg.tx_buf,
+							pdesc->msg.tx_len,
+							pset->state);
+			}
+
+			if (!is_frame_mode && dsi_op->transfer_vdo2cmd && mtk_crtc)
+				iris_vdo_mode_send_cmd_post(temp_handle,
+							    pcfg->mtk_comp);
+
+			iris_destory_cmdq_handle(&temp_handle, is_frame_mode);
+
+			count -= div_count;
+			curr += div_count;
 			if (count > div_base)
 				div_count = div_base;
 			else
 				div_count = count;
-
-			while (div_count) {
-				if (iris_create_cmdq_handle(&temp_handle, &is_frame_mode))
-					return -EINVAL;
-
-				for (i = 0; i < div_count; i++) {
-					pdesc = pset->cmds + curr + i;
-
-					iris_get_mtk_dsi_op()->transfer(pcfg->mtk_comp,
-							temp_handle, (void *)pdesc->msg.tx_buf, pdesc->msg.tx_len, pset->state);
-				}
-
-				iris_destory_cmdq_handle(&temp_handle, is_frame_mode);
-
-				count -= div_count;
-				curr += div_count;
-				if (count > div_base)
-					div_count = div_base;
-				else
-					div_count = count;
-			}
-
-			DDPINFO("%s:%d count:%d, curr:%d, div:%d\n",
-					__func__, __LINE__,
-					pset->count,
-					curr, div_count);
 		}
+
+		DDPINFO("%s:%d count:%d, curr:%d, div:%d\n",
+				__func__, __LINE__,
+				pset->count,
+				curr, div_count);
 	} else {
 		DDPINFO("%s:%d pset:0x%p, handle:0x%p, need_lock:%d, count:%d\n",
 				__func__, __LINE__,
 				pset, cmdq_handle,
 				need_lock, count);
 
-		if (pset) {
-			for (i = 0; i < count; i++) {
-				pdesc = pset->cmds + i;
+		for (i = 0; i < count; i++) {
+			pdesc = pset->cmds + i;
 
-				iris_get_mtk_dsi_op()->transfer(pcfg->mtk_comp,
-						cmdq_handle, (void *)pdesc->msg.tx_buf, pdesc->msg.tx_len, pset->state);
-			}
+			dsi_op->transfer(pcfg->mtk_comp,
+					cmdq_handle, (void *)pdesc->msg.tx_buf,
+					pdesc->msg.tx_len, pset->state);
 		}
 	}
 
@@ -286,29 +329,33 @@ void iris_i2c_send_cmds(struct iris_cmd_set *pset)
 	u32 header;
 	int cmd_indx = 0;
 	struct iris_cmd_desc *pdesc = pset->cmds;
-	u32 *tx_buf = (u32 *)pdesc->msg.tx_buf;
-	u32 len = (pdesc->msg.tx_len >> 2);
-
 
 	for (cmd_indx = 0; cmd_indx < pset->count; cmd_indx++) {
-		memcpy(&header, tx_buf, sizeof(*tx_buf) );
-		pr_err("iris_i2c: header = %x, len = %d\n", header, pdesc->msg.tx_len);
+		u32 *tx_buf = (u32 *)pdesc->msg.tx_buf;
+		u32 len = (pdesc->msg.tx_len >> 2);
+
+		if (!tx_buf || len < 2) {
+			pdesc++;
+			continue;
+		}
+		memcpy(&header, tx_buf, sizeof(*tx_buf));
+		IRIS_LOGD("iris_i2c: header = %x, len = %zu",
+			  header, pdesc->msg.tx_len);
 		switch (header & 0x0f) {
 		case OCP_SINGLE_WRITE_BYTEMASK:
-			iris_i2c_ocp_single_write(tx_buf + 1, len -1);
+			iris_i2c_ocp_single_write(tx_buf + 1, len - 1);
 			break;
 		case OCP_BURST_WRITE:
 			iris_i2c_ocp_burst_write(tx_buf + 1, len - 1);
 			break;
 		case PXLW_DIRECTBUS_WRITE:
-			iris_i2c_direct_write(tx_buf + 1, len -1, header);
+			iris_i2c_direct_write(tx_buf + 1, len - 1, header);
 			break;
 		default:
 			break;
 		}
 		pdesc++;
 	}
-
 }
 
 static void _iris_dsi_send_cmds(struct iris_cmd_desc *cmds, u32 cnt,

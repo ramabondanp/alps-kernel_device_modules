@@ -2,8 +2,8 @@
 #define __MSM_DRM_IRIS_H__
 
 #ifdef CONFIG_PXLW_IRIS
-#define DRM_MSM_IRIS_OPERATE_CONF	   0x52
-#define DRM_MSM_IRIS_OPERATE_TOOL	   0x53
+#define DRM_MSM_IRIS_OPERATE_CONF	   0x58
+#define DRM_MSM_IRIS_OPERATE_TOOL	   0x59
 
 enum iris_oprt_type {
 	IRIS_OPRT_TOOL_DSI,
