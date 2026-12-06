@@ -59,6 +59,9 @@
 #include "mtk_disp_recovery.h"
 #include "mtk_drm_arr.h"
 #include "mtk_drm_trace.h"
+#if defined(CONFIG_PXLW_IRIS)
+#include "iris_mtk_api.h"
+#endif
 #include "cmdq-util.h"
 #include "mtk_disp_ccorr.h"
 #include "mtk_disp_pq_helper.h"
@@ -18034,6 +18037,10 @@ static void mtk_drm_crtc_atomic_begin(struct drm_crtc *crtc,
 		comp->hrt_bw = 0;
 		comp->hrt_bw_other = 0;
 	}
+#if defined(CONFIG_PXLW_IRIS)
+	if (iris_is_chip_supported())
+		iris_prepare_for_kickoff(NULL);
+#endif
 	if (!mtk_crtc->is_dual_pipe)
 		goto end;
 
@@ -20680,6 +20687,10 @@ static void mtk_drm_crtc_atomic_flush(struct drm_crtc *crtc,
 					PMQOS_UPDATE_BW, NULL);
 			mtk_ddp_comp_io_cmd(comp, cmdq_handle,
 					FRAME_DIRTY, NULL);
+#if defined(CONFIG_PXLW_IRIS)
+			if (iris_is_chip_supported())
+				iris_kickoff(comp);
+#endif
 		}
 		if (mtk_crtc->is_dual_pipe) {
 			for_each_comp_in_dual_pipe(comp, mtk_crtc, i, j) {
@@ -21404,6 +21415,11 @@ static void mtk_crtc_init_gce_obj(struct drm_device *drm_dev,
 		return;
 	}
 
+#if defined(CONFIG_PXLW_IRIS)
+	if (iris_is_chip_supported())
+		memset(cmdq_buf->va_base, 0, DISP_SLOT_IRIS_SIZE);
+	else
+#endif
 	memset(cmdq_buf->va_base, 0, DISP_SLOT_SIZE);
 
 	/* support DC with color matrix config no more */
@@ -21460,6 +21476,14 @@ unsigned int *mtk_get_gce_backup_slot_va(struct mtk_drm_crtc *mtk_crtc,
 	struct dummy_mapping *table;
 	unsigned int idx, mmsys_id = 0;
 
+#if defined(CONFIG_PXLW_IRIS)
+	if (iris_is_chip_supported()) {
+		if (slot_index > DISP_SLOT_IRIS_SIZE) {
+			DDPPR_ERR("%s invalid slot_index", __func__);
+			return NULL;
+		}
+	} else
+#endif
 	if (slot_index > DISP_SLOT_SIZE) {
 		DDPPR_ERR("%s invalid slot_index", __func__);
 		return NULL;
@@ -21511,6 +21535,14 @@ dma_addr_t mtk_get_gce_backup_slot_pa(struct mtk_drm_crtc *mtk_crtc,
 	struct dummy_mapping *table;
 	unsigned int idx, mmsys_id = 0;
 
+#if defined(CONFIG_PXLW_IRIS)
+	if (iris_is_chip_supported()) {
+		if (slot_index > DISP_SLOT_IRIS_SIZE) {
+			DDPPR_ERR("%s invalid slot_index", __func__);
+			return 0;
+		}
+	} else
+#endif
 	if (slot_index > DISP_SLOT_SIZE) {
 		DDPPR_ERR("%s invalid slot_index", __func__);
 		return 0;
