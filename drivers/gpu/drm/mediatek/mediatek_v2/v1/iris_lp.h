@@ -131,6 +131,8 @@ void iris_abyp_lp(int mode);
 void iris_power_up_mipi(void);
 /* Iris reset MIPI domain*/
 void iris_reset_mipi(void);
+/* Power down non-ABYP domains after video-mode I2C preload */
+void iris_abyp_power_down(void);
 /* Iris metadata set */
 void iris_set_metadata(bool panel_lock);
 

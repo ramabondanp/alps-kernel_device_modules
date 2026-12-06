@@ -78,6 +78,7 @@ static bool iris_driver_unregistered;
 
 static int _iris_dbgfs_cont_splash_init(void);
 static void _iris_send_cont_splash_pkt(uint32_t type);
+static void _iris_i2c_preload_work(struct work_struct *work);
 static int _iris_update_pq_seq(struct iris_update_ipopt *popt, int len);
 
 void iris_esd_init(void)
@@ -188,6 +189,8 @@ void iris_init(struct drm_panel *panel, struct mtk_panel_ext *panel_ext)
 	pcfg->chip_id = 0x00;
 	pcfg->abypss_ctrl.pending_mode = MAX_MODE;
 	pcfg->abypss_ctrl.abypass_mode = ANALOG_BYPASS_MODE;
+	pcfg->i2c_preload = false;
+	INIT_WORK(&pcfg->i2c_preload_work, _iris_i2c_preload_work);
 #if !defined(IRIS_ABYP_LIGHTUP)
 	iris_init_vfr_work(pcfg);
 #endif
@@ -225,11 +228,14 @@ void iris_init(struct drm_panel *panel, struct mtk_panel_ext *panel_ext)
 void iris_deinit(struct drm_panel *panel)
 {
 	int i;
+	struct iris_cfg *pcfg = iris_get_cfg();
 
 	if (!iris_is_chip_supported()){
 		IRIS_LOGI("%s() chip not supported, return.", __func__);
 		return;
 	}
+
+	cancel_work_sync(&pcfg->i2c_preload_work);
 
 	for (i = 0; i < IRIS_PIP_IDX_CNT; i++)
 		iris_free_ipopt_buf(i);
@@ -2539,12 +2545,32 @@ static int32_t _iris_i2c_s_send_ocp_cmds(struct iris_cmd_comp *pcmd_comp)
 {
 	int i = 0;
 	int len = 0;
+	int ret = 0;
 	uint32_t *payload = NULL;
+	uint32_t header = 0;
 
 	for (i = 0; i < pcmd_comp->cnt; i++) {
-		payload = (uint32_t *)(pcmd_comp->cmd[i].msg.tx_buf) + 1;
+		if (!pcmd_comp->cmd[i].msg.tx_buf ||
+		    pcmd_comp->cmd[i].msg.tx_len < 8)
+			continue;
+		payload = (uint32_t *)(pcmd_comp->cmd[i].msg.tx_buf);
+		header = payload[0] & 0x0f;
+		payload++;
 		len = (pcmd_comp->cmd[i].msg.tx_len >> 2) - 1;
-		iris_i2c_single_conver_ocp_write(payload, len/2);
+		if (header == 0x00 || header == 0x0c) {
+			if (len < 2)
+				continue;
+			ret = iris_i2c_burst_conver_ocp_write(payload[0],
+							      payload,
+							      len - 1);
+		} else {
+			ret = iris_i2c_single_conver_ocp_write(payload,
+							       len / 2);
+		}
+		if (ret) {
+			IRIS_LOGE("%s fail, ret=%d", __func__, ret);
+			return ret;
+		}
 	}
 
 	IRIS_LOGD("use %s", __func__);
@@ -2612,7 +2638,9 @@ static int32_t __iris_send_cmds(
 	}
 
 	IRIS_ATRACE_BEGIN("__iris_send_cmds");
-	if (path == PATH_DSI)
+	if (iris_get_cfg()->i2c_preload)
+		ret = _iris_i2c_s_send_ocp_cmds(pcmd_comp);
+	else if (path == PATH_DSI)
 		ret = _iris_dsi_send_ocp_cmds(pcmd_comp, need_lock, cmdq_handle);
 	else if (path == PATH_I2C)
 		ret = _iris_i2c_send_ocp_cmds(pcmd_comp);
@@ -3307,10 +3335,12 @@ int iris_enable(struct iris_cmd_set *on_cmds)
 
 	if (IRIS_IF_LOGI())
 		ktime1 = ktime_get();
-	abyp_status_gpio = iris_exit_abyp(false);
-	if (abyp_status_gpio == 1) {
-		IRIS_LOGE("%s(), failed to exit abyp!", __func__);
-		return rc;
+	if (!pcfg->i2c_preload) {
+		abyp_status_gpio = iris_exit_abyp(false);
+		if (abyp_status_gpio == 1) {
+			IRIS_LOGE("%s(), failed to exit abyp!", __func__);
+			return rc;
+		}
 	}
 
 	if (pcfg->loop_back_mode == 1) {
@@ -3323,6 +3353,14 @@ int iris_enable(struct iris_cmd_set *on_cmds)
 
 	rc = iris_lightup();
 	pcfg->iris_initialized = true;
+
+	if (pcfg->i2c_preload) {
+		if (IRIS_IF_LOGI()) {
+			ktime3 = ktime_get();
+			ktime4 = ktime3;
+		}
+		goto exit_log;
+	}
 
 exit_pt_lightup:
 	pcfg->abypss_ctrl.abypass_mode =
@@ -3346,6 +3384,7 @@ exit_pt_lightup:
 	if (prev_mode != PASS_THROUGH_MODE)
 		iris_abypass_switch_proc(prev_mode, false, true);
 
+exit_log:
 	//SDE_ATRACE_END("iris_enable");
 	if (IRIS_IF_LOGI()) {
 		timeus0 = (u32) ktime_to_us(ktime1) - (u32)ktime_to_us(ktime0);
@@ -3462,6 +3501,17 @@ static void _iris_send_cont_splash_pkt(uint32_t type)
 	kvfree(opt_arr);
 }
 
+static void _iris_i2c_preload_work(struct work_struct *work)
+{
+	struct iris_cfg *pcfg = iris_get_cfg();
+
+	pcfg->i2c_preload = true;
+	iris_reset_mipi();
+	iris_enable(NULL);
+	iris_abyp_power_down();
+	pcfg->i2c_preload = false;
+}
+
 void iris_send_cont_splash(void)
 {
 	struct iris_cfg *pcfg = iris_get_cfg();
@@ -3474,11 +3524,20 @@ void iris_send_cont_splash(void)
 
 		if (lightup_opt & 0x1)
 			type = IRIS_CONT_SPLASH_NONE;
-		iris_ddp_mutex_lock();
-		iris_dsi_pre_cmd(pcfg->mtk_comp, pcfg->crtc);
-		_iris_send_cont_splash_pkt(type);
-		iris_dsi_pos_cmd(pcfg->mtk_comp, pcfg->crtc);
-		iris_ddp_mutex_unlock();
+		if (pcfg->valid < PARAM_PARSED)
+			return;
+		if (pcfg->tx_mode == DSI_OP_VIDEO_MODE) {
+			IRIS_LOGI("%s enter i2c preload", __func__);
+			if (type != IRIS_CONT_SPLASH_BYPASS_PRELOAD)
+				return;
+			schedule_work(&pcfg->i2c_preload_work);
+		} else {
+			iris_ddp_mutex_lock();
+			iris_dsi_pre_cmd(pcfg->mtk_comp, pcfg->crtc);
+			_iris_send_cont_splash_pkt(type);
+			iris_dsi_pos_cmd(pcfg->mtk_comp, pcfg->crtc);
+			iris_ddp_mutex_unlock();
+		}
 		pcfg->valid = PARAM_LIGHTUP;
 		first_enter = true;
 	}
@@ -3493,6 +3552,8 @@ int iris_lightoff(struct iris_cmd_set *off_cmds)
 		IRIS_LOGI("%s(), pcfg->is_prepared = %d.", __func__, pcfg->is_prepared);
 		goto exit;
 	}
+
+	flush_work(&pcfg->i2c_preload_work);
 
 	pcfg->mipi2_pwr_st = false;
 	pcfg->metadata = 0; // clean metadata
