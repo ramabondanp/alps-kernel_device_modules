@@ -44,6 +44,10 @@
 #include "../mml/mtk-mml.h"
 #include <soc/mediatek/smi.h>
 #include "mtk_drm_fb.h"
+#if defined(CONFIG_PXLW_IRIS)
+#include "iris_api.h"
+#include "iris_mtk_api.h"
+#endif
 
 int mtk_dprec_mmp_dump_ovl_layer(struct mtk_plane_state *plane_state);
 
@@ -467,6 +471,19 @@ static s32 identity[CSC_COEF_NUM] = {
 262144,      0,      0,
 0,      262144,      0,
 0,           0, 262144};
+
+#if defined(CONFIG_PXLW_IRIS)
+static s32 hdrYUV[CSC_COEF_NUM] = {
+	0x00010000, 0x00000000, 0x00000000,
+	0x00000000, 0x00010000, 0x00000000,
+	0x00000000, 0x00000000, 0x00010000,
+};
+static s32 hdrRGB10[CSC_COEF_NUM] = {
+	0x00012A15, 0x00000000, 0x0001ADBE,
+	0x00012A15, (s32)0xFFFFD00B, (s32)0xFFFF597E,
+	0x00012A15, 0x0002244B, 0x00000000,
+};
+#endif
 
 
 #define DECLARE_MTK_OVL_COLORSPACE(EXPR)                                       \
@@ -1844,6 +1861,16 @@ static s32 *mtk_get_ovl_csc(enum mtk_ovl_colorspace in,
 	}
 
 done:
+#if defined(CONFIG_PXLW_IRIS)
+	if (iris_is_chip_supported()) {
+		int hdr_en = iris_get_hdr_enable();
+
+		if (hdr_en == 1)
+			return hdrYUV;
+		if (hdr_en == 2)
+			return hdrRGB10;
+	}
+#endif
 	return ovl_csc[ovl_in][ovl_out];
 }
 

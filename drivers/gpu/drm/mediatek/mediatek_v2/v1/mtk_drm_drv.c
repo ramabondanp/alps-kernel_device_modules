@@ -10504,6 +10504,48 @@ int mtk_drm_ioctl_mml_ctrl(struct drm_device *dev, void *data, struct drm_file *
 	return ret;
 }
 
+#if defined(CONFIG_PXLW_IRIS)
+static int mtk_drm_ioctl_iris_operate_conf(struct drm_device *dev, void *data,
+		struct drm_file *file_priv)
+{
+	struct mtk_drm_private *private = dev->dev_private;
+	struct drm_crtc *crtc;
+	struct mtk_drm_crtc *mtk_crtc;
+	int index;
+
+	if (!private) {
+		DDPPR_ERR("%s:%d, invalid private\n", __func__, __LINE__);
+		return -EINVAL;
+	}
+
+	crtc = private->crtc[0];
+	if (!crtc) {
+		DDPPR_ERR("%s:%d, invalid crtc\n", __func__, __LINE__);
+		return -EINVAL;
+	}
+
+	mtk_crtc = to_mtk_crtc(crtc);
+	if (!mtk_crtc) {
+		DDPPR_ERR("%s:%d, invalid mtk_crtc\n", __func__, __LINE__);
+		return -EINVAL;
+	}
+
+	index = drm_crtc_index(crtc);
+	if (index) {
+		DDPPR_ERR("%s:%d, invalid crtc:0x%p, index:%d\n",
+				__func__, __LINE__, crtc, index);
+		return -EINVAL;
+	}
+
+	if (!mtk_crtc->enabled) {
+		DDPINFO("%s:%d, slept\n", __func__, __LINE__);
+		return 0;
+	}
+
+	return iris_operate_conf(data);
+}
+#endif
+
 static const struct drm_ioctl_desc mtk_ioctls[] = {
 	DRM_IOCTL_DEF_DRV(MTK_GEM_CREATE, mtk_gem_create_ioctl,
 			  0 | DRM_AUTH | DRM_RENDER_ALLOW),
@@ -10600,6 +10642,11 @@ static const struct drm_ioctl_desc mtk_ioctls[] = {
 			  0 | DRM_AUTH | DRM_RENDER_ALLOW),
 	DRM_IOCTL_DEF_DRV(MTK_UNMAP_DMA_BUF, mtk_drm_unmap_dma_buf,
 			  0 | DRM_AUTH | DRM_RENDER_ALLOW),
+#if defined(CONFIG_PXLW_IRIS)
+	DRM_IOCTL_DEF_DRV(MSM_IRIS_OPERATE_CONF,
+			  mtk_drm_ioctl_iris_operate_conf,
+			  DRM_RENDER_ALLOW),
+#endif
 };
 
 #if IS_ENABLED(CONFIG_COMPAT)
