@@ -37,13 +37,14 @@ int32_t iris_parse_loopback_info(struct device_node *np, struct iris_cfg *pcfg)
 	int32_t rc = 0;
 	u32 loop_back_mode = 0;
 	u32 loop_back_mode_res = 0;
+	const struct iris_dts_ops *ops = iris_get_dts_ops();
 
-	rc = of_property_read_u32(np, "pxlw,loop-back-mode", &loop_back_mode);
+	rc = ops->read_u32(np, "pxlw,loop-back-mode", &loop_back_mode);
 	if (!rc)
 		IRIS_LOGE("get property: pxlw, loop-back-mode: %d", loop_back_mode);
 	pcfg->loop_back_mode = loop_back_mode;
 
-	rc = of_property_read_u32(np, "pxlw,loop-back-mode-res", &loop_back_mode_res);
+	rc = ops->read_u32(np, "pxlw,loop-back-mode-res", &loop_back_mode_res);
 	if (!rc)
 		IRIS_LOGE("get property: pxlw, loop-back-mode-res: %d", loop_back_mode_res);
 	pcfg->loop_back_mode_res = loop_back_mode_res;

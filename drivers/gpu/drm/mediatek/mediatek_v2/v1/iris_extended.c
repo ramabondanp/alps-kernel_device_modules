@@ -8,7 +8,11 @@
 #include <video/mipi_display.h>
 #include <drm/drm_mipi_dsi.h>
 #include <asm-generic/bug.h>
+#include <linux/of.h>
+#include "mtk_drm_ddp_comp.h"
 #include "iris_api.h"
+#include "iris_mtk_api.h"
+#include "iris_lightup.h"
 #include "iris_uapi.h"
 //#include "iris.h"
 #include "iris_log.h"
@@ -20,37 +24,31 @@ static bool iris_chip_enable = false;
 static bool soft_iris_enable = false;
 static bool iris_dual_enable;
 
+void iris_set_chip_supported(bool enable)
+{
+	iris_chip_enable = enable;
+	soft_iris_enable = enable;
+	IRIS_LOGI("%s(), iris chip enable: %s", __func__,
+		  enable ? "true" : "false");
+}
+
 void iris_query_capability(void)
 {
-	bool chip_enable = true;
-	bool soft_enable = true;
-#if 0
-	struct dsi_parser_utils *utils = NULL;
+	struct iris_cfg *pcfg = iris_get_cfg();
+	u32 pxlw_en = 0;
 
-	if (!panel)
-		return;
-
-	if (!strcmp(panel->type, "secondary")) {
-		IRIS_LOGI("%s(), sencondary panel: %s", __func__, panel->name);
-		iris_dual_enable = true;
+	if (pcfg && pcfg->mtk_comp && pcfg->mtk_comp->dev &&
+	    pcfg->mtk_comp->dev->of_node &&
+	    !of_property_read_u32(pcfg->mtk_comp->dev->of_node,
+				  "pxlw-iris-enable", &pxlw_en)) {
+		iris_chip_enable = (pxlw_en == 1);
+		soft_iris_enable = iris_chip_enable;
 	}
 
-	utils = &panel->utils;
-	if (!utils)
-		return;
-
-	chip_enable = utils->read_bool(utils->data,
-			"pxlw,iris-chip-enable");
-	soft_enable = utils->read_bool(utils->data,
-			"pxlw,soft-iris-enable");
-
 	IRIS_LOGI("%s(), iris chip enable: %s, soft iris enable: %s",
-			__func__,
-			chip_enable ? "true" : "false",
-			soft_enable ? "true" : "false");
-#endif
-	iris_chip_enable = chip_enable;
-	soft_iris_enable = soft_enable;
+		  __func__,
+		  iris_chip_enable ? "true" : "false",
+		  soft_iris_enable ? "true" : "false");
 }
 
 bool iris_is_chip_supported(void)

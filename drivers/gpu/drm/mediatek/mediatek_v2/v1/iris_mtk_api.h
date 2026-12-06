@@ -34,6 +34,7 @@ int iris_kickoff(struct mtk_ddp_comp *comp);
 int iris_prepare_for_kickoff(struct mtk_ddp_comp *comp);
 void iris_send_cont_splash(void);
 void iris_print_cmd_desc(const struct mipi_dsi_msg *msg);
+void iris_set_chip_supported(bool enable);
 bool iris_is_chip_supported(void);
 bool iris_is_softiris_supported(void);
 bool iris_is_dual_supported(void);

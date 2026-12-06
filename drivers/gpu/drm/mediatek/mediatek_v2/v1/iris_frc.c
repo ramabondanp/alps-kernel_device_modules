@@ -149,10 +149,12 @@ int32_t iris_parse_frc_setting(struct device_node *np, struct iris_cfg *pcfg)
 
 	// Move panel timing parse to iris_pq_parameter_init().
 	/* panel_te, ap_te get too late in IrisService, add pxlw,panel-te and pxlw,ap-te in dtsi */
+	const struct iris_dts_ops *ops = iris_get_dts_ops();
+
 	pcfg->panel_te = 60;
-	of_property_read_u32(np, "pxlw,panel-te", &(pcfg->panel_te));
+	ops->read_u32(np, "pxlw,panel-te", &(pcfg->panel_te));
 	pcfg->ap_te = 60;
-	of_property_read_u32(np, "pxlw,ap-te", &(pcfg->ap_te));
+	ops->read_u32(np, "pxlw,ap-te", &(pcfg->ap_te));
 
 	pcfg->frc_enable = true;
 

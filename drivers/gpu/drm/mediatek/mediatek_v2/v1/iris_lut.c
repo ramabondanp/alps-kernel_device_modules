@@ -44,8 +44,8 @@ static u16 fw_calibrated_status;
 static u8 cm_lut_opt_cnt = 21;
 static u8 gamma_lut_opt_cnt = 8;
 
-static struct mutex fw_attach_cmd_lock;
-static struct mutex fw_status_lock;
+static DEFINE_MUTEX(fw_attach_cmd_lock);
+static DEFINE_MUTEX(fw_status_lock);
 
 
 u8 iris_get_fw_load_status(void)
@@ -118,8 +118,7 @@ static void _iris_init_lut_buf(void)
 	_iris_init_maxcll_lut();
 }
 
-static int32_t _iris_request_firmware(const struct firmware **fw,
-		const uint8_t *name)
+int32_t iris_request_firmware(const struct firmware **fw, const char *name)
 {
 	int32_t rc = 0;
 	struct iris_cfg *pcfg = iris_get_cfg();
@@ -128,6 +127,15 @@ static int32_t _iris_request_firmware(const struct firmware **fw,
 	if (name == NULL) {
 		IRIS_LOGE("%s(), firmware is null", __func__);
 		return -EINVAL;
+	}
+
+	if (!dev && pcfg->dsi_dev)
+		dev = &pcfg->dsi_dev->dev;
+	if (!dev && pcfg->drm)
+		dev = pcfg->drm->dev;
+	if (!dev) {
+		IRIS_LOGE("%s(), device is null for firmware: %s", __func__, name);
+		return -ENODEV;
 	}
 
 	rc = request_firmware(fw, name, dev);
@@ -143,12 +151,23 @@ static int32_t _iris_request_firmware(const struct firmware **fw,
 	return rc;
 }
 
-static void _iris_release_firmware(const struct firmware **fw)
+void iris_release_firmware(const struct firmware **fw)
 {
 	if (*fw) {
 		release_firmware(*fw);
 		*fw = NULL;
 	}
+}
+
+static int32_t _iris_request_firmware(const struct firmware **fw,
+		const uint8_t *name)
+{
+	return iris_request_firmware(fw, (const char *)name);
+}
+
+static void _iris_release_firmware(const struct firmware **fw)
+{
+	iris_release_firmware(fw);
 }
 
 static int _iris_change_lut_type_addr(

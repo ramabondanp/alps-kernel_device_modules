@@ -6,6 +6,7 @@
  * These files contain modifications made by Pixelworks, Inc., in 2019-2020.
  */
 #include <linux/gpio.h>
+#include <linux/gpio/consumer.h>
 #include <linux/of_gpio.h>
 #include <linux/debugfs.h>
 #include <linux/delay.h>
@@ -88,32 +89,36 @@ int iris_set_pinctrl_state(void *cfg, bool enable)
 /* init one wired command GPIO */
 int iris_init_one_wired(void)
 {
-	int one_wired_gpio = 0;
-	int one_wired_status_gpio = 0;
 	struct iris_cfg *pcfg = iris_get_cfg();
-
-	one_wired_gpio = pcfg->iris_wakeup_gpio;
+	struct mipi_dsi_device *dsi = pcfg->dsi_dev;
+	struct device *dev;
+	struct gpio_desc *one_wired_gpio;
+	struct gpio_desc *ready_gpio;
 
 	IRIS_LOGI("%s(%d)", __func__, __LINE__);
 
-	if (!gpio_is_valid(one_wired_gpio)) {
+	if (!dsi) {
+		IRIS_LOGE("%s(%d), dsi_dev is null", __func__, __LINE__);
+		return -ENODEV;
+	}
+	dev = &dsi->dev;
+
+	one_wired_gpio = devm_gpiod_get(dev, "irisabyp", GPIOD_OUT_HIGH);
+	if (IS_ERR(one_wired_gpio)) {
 		pcfg->abypss_ctrl.analog_bypass_disable = true;
-
-		IRIS_LOGE("%s(%d), one wired GPIO not configured",
-				__func__, __LINE__);
-		return 0;
+		IRIS_LOGE("%s(%d), one wired GPIO not configured (%ld)",
+				__func__, __LINE__, PTR_ERR(one_wired_gpio));
+		return PTR_ERR(one_wired_gpio);
 	}
+	devm_gpiod_put(dev, one_wired_gpio);
 
-	gpio_direction_output(one_wired_gpio, IRIS_GPIO_LOW);
-
-	one_wired_status_gpio = pcfg->iris_abyp_ready_gpio;
-	if (!gpio_is_valid(one_wired_status_gpio)) {
-		IRIS_LOGE("%s(%d), ABYP status GPIO not configured.",
-				__func__, __LINE__);
-		return 0;
+	ready_gpio = devm_gpiod_get(dev, "irisready", GPIOD_IN);
+	if (IS_ERR(ready_gpio)) {
+		IRIS_LOGE("%s(%d), ABYP status GPIO not configured (%ld)",
+				__func__, __LINE__, PTR_ERR(ready_gpio));
+		return PTR_ERR(ready_gpio);
 	}
-
-	gpio_direction_input(one_wired_status_gpio);
+	devm_gpiod_put(dev, ready_gpio);
 
 	return 0;
 }
@@ -130,9 +135,16 @@ void iris_send_one_wired_cmd(IRIS_ONE_WIRE_TYPE type)
 	};
 	struct iris_cfg *pcfg = iris_get_cfg();
 	struct mipi_dsi_device *dsi = pcfg->dsi_dev;
-	struct device *dev = &dsi->dev;
-	struct gpio_desc *one_wired_gpio =
-		devm_gpiod_get(dev, "irisabyp", GPIOD_OUT_HIGH);
+	struct device *dev;
+	struct gpio_desc *one_wired_gpio;
+
+	if (!dsi || type >= IRIS_ONE_WIRE_CMD_CNT) {
+		IRIS_LOGE("%s(%d), invalid dsi_dev or type %d",
+				__func__, __LINE__, type);
+		return;
+	}
+	dev = &dsi->dev;
+	one_wired_gpio = devm_gpiod_get(dev, "irisabyp", GPIOD_OUT_HIGH);
 
 	if (IS_ERR(one_wired_gpio)) {
 		IRIS_LOGE("%s(%d), one wired GPIO not configured",
@@ -182,12 +194,20 @@ int iris_check_abyp_ready(void)
 {
 	struct iris_cfg *pcfg = iris_get_cfg();
 	struct mipi_dsi_device *dsi = pcfg->dsi_dev;
-	struct device *dev = &dsi->dev;
+	struct device *dev;
 	struct gpio_desc *iris_ready_gpio;
-	u32 value = 0;
+	int value;
 
-	iris_ready_gpio =
-		devm_gpiod_get(dev, "irisready", GPIOD_IN);
+	if (!dsi)
+		return -ENODEV;
+
+	dev = &dsi->dev;
+	iris_ready_gpio = devm_gpiod_get(dev, "irisready", GPIOD_IN);
+	if (IS_ERR(iris_ready_gpio)) {
+		IRIS_LOGE("%s(), ABYP status GPIO not configured (%ld)",
+				__func__, PTR_ERR(iris_ready_gpio));
+		return PTR_ERR(iris_ready_gpio);
+	}
 	value = gpiod_get_value(iris_ready_gpio);
 
 	devm_gpiod_put(dev, iris_ready_gpio);
@@ -317,43 +337,73 @@ bool iris_vdd_valid(void)
 {
 	struct iris_cfg *pcfg = iris_get_cfg();
 
+	if (pcfg->dsi_dev && pcfg->dsi_dev->dev.of_node &&
+	    of_property_present(pcfg->dsi_dev->dev.of_node, "irisvdd-gpios"))
+		return true;
+
 	if (gpio_is_valid(pcfg->iris_vdd_gpio))
 		return true;
 
 	return false;
 }
 
+static void _iris_set_vdd(int val)
+{
+	struct iris_cfg *pcfg = iris_get_cfg();
+	struct mipi_dsi_device *dsi = pcfg->dsi_dev;
+	struct device *dev;
+	struct gpio_desc *iris_vdd_gpio;
+
+	if (!dsi) {
+		IRIS_LOGE("%s(), dsi_dev is null", __func__);
+		return;
+	}
+	dev = &dsi->dev;
+	iris_vdd_gpio = devm_gpiod_get(dev, "irisvdd", GPIOD_OUT_HIGH);
+	if (IS_ERR(iris_vdd_gpio)) {
+		IRIS_LOGE("%s(), irisvdd GPIO not configured (%ld)",
+				__func__, PTR_ERR(iris_vdd_gpio));
+		return;
+	}
+	gpiod_set_value(iris_vdd_gpio, val);
+	usleep_range(1000, 1001);
+	devm_gpiod_put(dev, iris_vdd_gpio);
+}
+
 void iris_enable_vdd(void)
 {
-	int rc = 0;
-	struct iris_cfg *pcfg = iris_get_cfg();
-
 	IRIS_LOGI("%s(), vdd enable", __func__);
-	rc = gpio_direction_output(pcfg->iris_vdd_gpio, IRIS_GPIO_HIGH);
-	if (rc)
-		IRIS_LOGE("%s(), unable to set dir for iris vdd gpio, return: %d",
-				__func__, rc);
-	gpio_set_value(pcfg->iris_vdd_gpio, IRIS_GPIO_HIGH);
+	_iris_set_vdd(IRIS_GPIO_HIGH);
 }
 
 void iris_disable_vdd(void)
 {
-	struct iris_cfg *pcfg = iris_get_cfg();
-
-	gpio_set_value(pcfg->iris_vdd_gpio, IRIS_GPIO_LOW);
+	IRIS_LOGI("%s(), vdd disable", __func__);
+	_iris_set_vdd(IRIS_GPIO_LOW);
 }
+
 void iris_reset_chip(void)
 {
 	struct iris_cfg *pcfg = iris_get_cfg();
 	struct mipi_dsi_device *dsi = pcfg->dsi_dev;
-	struct device *dev = &dsi->dev;
+	struct device *dev;
 	struct gpio_desc *iris_reset_gpio;
 
-	iris_reset_gpio =
-		devm_gpiod_get(dev, "pw-reset", GPIOD_OUT_LOW);
+	if (!dsi) {
+		IRIS_LOGE("%s(), dsi_dev is null", __func__);
+		return;
+	}
+	dev = &dsi->dev;
+	iris_reset_gpio = devm_gpiod_get(dev, "irisreset", GPIOD_OUT_HIGH);
+	if (IS_ERR(iris_reset_gpio)) {
+		IRIS_LOGE("%s(), irisreset GPIO not configured (%ld)",
+				__func__, PTR_ERR(iris_reset_gpio));
+		return;
+	}
 	gpiod_set_value(iris_reset_gpio, IRIS_GPIO_LOW);
 	usleep_range(1000, 1001);
 	gpiod_set_value(iris_reset_gpio, IRIS_GPIO_HIGH);
+	usleep_range(2000, 2001);
 	devm_gpiod_put(dev, iris_reset_gpio);
 }
 EXPORT_SYMBOL(iris_reset_chip);
@@ -361,10 +411,25 @@ EXPORT_SYMBOL(iris_reset_chip);
 void iris_reset_off(void)
 {
 	struct iris_cfg *pcfg = iris_get_cfg();
+	struct mipi_dsi_device *dsi = pcfg->dsi_dev;
+	struct device *dev;
+	struct gpio_desc *iris_reset_gpio;
 
-	if (gpio_is_valid(pcfg->iris_reset_gpio))
-		gpio_set_value(pcfg->iris_reset_gpio, IRIS_GPIO_LOW);
+	if (!dsi) {
+		IRIS_LOGE("%s(), dsi_dev is null", __func__);
+		return;
+	}
+	dev = &dsi->dev;
+	iris_reset_gpio = devm_gpiod_get(dev, "irisreset", GPIOD_OUT_HIGH);
+	if (IS_ERR(iris_reset_gpio)) {
+		IRIS_LOGE("%s(), irisreset GPIO not configured (%ld)",
+				__func__, PTR_ERR(iris_reset_gpio));
+		return;
+	}
+	gpiod_set_value(iris_reset_gpio, IRIS_GPIO_LOW);
+	devm_gpiod_put(dev, iris_reset_gpio);
 }
+EXPORT_SYMBOL(iris_reset_off);
 
 
 int iris_dbg_gpio_init(void)

@@ -13297,7 +13297,7 @@ static int mtk_dsi_io_cmd(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle,
 		mode = (struct drm_display_mode **)params;
 		panel_ext = mtk_dsi_get_panel_ext(comp);
 
-		*mode = list_first_entry(&dsi->conn.modes,
+		*mode = list_first_entry_or_null(&dsi->conn.modes,
 				struct drm_display_mode, head);
 		break;
 
@@ -15511,7 +15511,16 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 		mtk_ddp_comp_create_workqueue(&dsi->ddp_comp);
 
 #if defined(CONFIG_PXLW_IRIS)
-	iris_init(dsi->panel, dsi->ext);
+	{
+		u32 pxlw_en = 0;
+
+		if (!of_property_read_u32(dev->of_node, "pxlw-iris-enable",
+					  &pxlw_en) && pxlw_en == 1 &&
+		    dsi->panel && dsi->ext) {
+			iris_set_chip_supported(true);
+			iris_init(dsi->panel, dsi->ext);
+		}
+	}
 #endif
 	DDPINFO("%s-\n", __func__);
 	return ret;
@@ -15526,7 +15535,8 @@ static void mtk_dsi_remove(struct platform_device *pdev)
 	struct mtk_dsi *dsi = platform_get_drvdata(pdev);
 
 #if defined(CONFIG_PXLW_IRIS)
-	iris_deinit(dsi->panel);
+	if (iris_is_chip_supported() && dsi->panel)
+		iris_deinit(dsi->panel);
 #endif
 #if IS_ENABLED(CONFIG_ENABLE_DSI_HOTPLUG)
 	kthread_stop(dsi->hotplug_task);
