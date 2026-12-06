@@ -88,6 +88,11 @@
 #if IS_ENABLED(CONFIG_DRM_MEDIATEK_EDPTX_AUTO_SUPPORT)
 #include "mtk_drm_edp/mtk_drm_edp_api.h"
 #endif
+#if defined(CONFIG_PXLW_IRIS)
+#include "iris_uapi.h"
+#include "iris_mtk_api.h"
+#include "iris_api.h"
+#endif
 //#include "swpm_me.h"
 //#include "include/pmic_api_buck.h"
 #include <../drivers/gpu/drm/mediatek/mml/mtk-mml.h>
@@ -8166,6 +8171,9 @@ int mtk_drm_get_display_caps_ioctl(struct drm_device *dev, void *data,
 		}
 	}
 #endif
+#if defined(CONFIG_PXLW_IRIS)
+	iris_prepare();
+#endif
 	return ret;
 }
 
@@ -10749,6 +10757,9 @@ static int mtk_drm_bind(struct device *dev)
 		goto err_deinit;
 
 	mtk_layering_rule_init(drm);
+#if defined(CONFIG_PXLW_IRIS)
+	iris_parse_param(drm);
+#endif
 #ifdef DRM_OVL_SELF_PATTERN
 	mtk_drm_disp_test_init(drm);
 	mtk_drm_disp_test_show(test_crtc, 1);

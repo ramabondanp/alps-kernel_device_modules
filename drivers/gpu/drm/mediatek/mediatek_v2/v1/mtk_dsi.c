@@ -65,6 +65,10 @@
 #include "mtk_dsi.h"
 //#include "mtk_reg_disp_bdg.h"
 /* ************end bridge ic ************* */
+#if defined(CONFIG_PXLW_IRIS)
+#include "iris_mtk_api.h"
+#include "iris_api.h"
+#endif
 //#define DSI_SELF_PATTERN
 #define DSI_START 0x00
 #define SKEWCAL_START BIT(4)
@@ -15506,6 +15510,9 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 	if (dsi->driver_data->dsi_irq_ts_debug)
 		mtk_ddp_comp_create_workqueue(&dsi->ddp_comp);
 
+#if defined(CONFIG_PXLW_IRIS)
+	iris_init(dsi->panel, dsi->ext);
+#endif
 	DDPINFO("%s-\n", __func__);
 	return ret;
 
@@ -15518,6 +15525,9 @@ static void mtk_dsi_remove(struct platform_device *pdev)
 {
 	struct mtk_dsi *dsi = platform_get_drvdata(pdev);
 
+#if defined(CONFIG_PXLW_IRIS)
+	iris_deinit(dsi->panel);
+#endif
 #if IS_ENABLED(CONFIG_ENABLE_DSI_HOTPLUG)
 	kthread_stop(dsi->hotplug_task);
 #endif
