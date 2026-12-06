@@ -5,6 +5,7 @@
  */
 #include <linux/time.h>
 #include <linux/delay.h>
+#include <linux/dma-mapping.h>
 #include <linux/vmalloc.h>
 
 #include <media/v4l2-device.h>
@@ -239,9 +240,24 @@ done:
 
 static void m2m_task_signal_irq(struct mml_task *task)
 {
+	struct mml_m2m_ctx *mctx = container_of(task->ctx, struct mml_m2m_ctx, ctx);
 	enum vb2_buffer_state vb_state = VB2_BUF_STATE_DONE;
 
 	mml_msg("[m2m]%s signal user done job id %u", __func__, task->job.jobid);
+	if (!mctx->param.secure && task->buf.dest[0].invalid) {
+		struct device *mmu_dev = mml_get_mmu_dev(task->ctx->mml, false);
+		u8 i;
+
+		if (mmu_dev) {
+			for (i = 0; i < task->buf.dest[0].cnt && i < MML_MAX_PLANES; i++) {
+				if (task->buf.dest[0].dma[i].sgt)
+					dma_sync_sgtable_for_cpu(mmu_dev,
+								 task->buf.dest[0].dma[i].sgt,
+								 DMA_BIDIRECTIONAL);
+			}
+			task->buf.dest[0].invalid = false;
+		}
+	}
 	mml_trace_ex_begin("%s_%u", __func__, task->job.jobid);
 	if (unlikely(!task->pkts[0] || (task->config->dual && !task->pkts[1])))
 		vb_state = VB2_BUF_STATE_ERROR;
