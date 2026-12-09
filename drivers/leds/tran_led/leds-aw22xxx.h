@@ -265,8 +265,10 @@ _Static_assert(offsetof(struct aw22xxx, chip_type) == 0x33c,
 	       "chip_type must stay at +0x33c");
 _Static_assert(offsetof(struct aw22xxx, cmd) == 0x340,
 	       "cmd must stay at +0x340");
-_Static_assert(sizeof(struct aw22xxx) == 0x360,
-	       "sizeof(struct aw22xxx) must be 0x360");
+_Static_assert(offsetof(struct aw22xxx, led_kobj) == 0x360,
+	       "led_kobj must stay at +0x360");
+_Static_assert(sizeof(struct aw22xxx) == 0x368,
+	       "sizeof(struct aw22xxx) must be 0x368");
 
 int aw22xxx_cover_gain(struct aw22xxx *aw22xxx, unsigned int volume_level);
 
