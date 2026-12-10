@@ -6,7 +6,7 @@ load("@mgk_info//:kernel_version.bzl", "kernel_version")
 _target_device = TARGET_DEVICE if TARGET_DEVICE else "x6871"
 _pa_ko_deps = [
     "//kernel_device_modules-{}/sound/soc/transsion/fs1599:snd-soc-fs1599".format(kernel_version),
-] if _target_device == "x6871" else []
+] if _target_device in ("x6871", "cl8") else []
 
 package(
     default_visibility = [
