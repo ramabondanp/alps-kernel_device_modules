@@ -3478,7 +3478,8 @@ int battery_init(struct platform_device *pdev)
 	fg_check_lk_swocv(&pdev->dev, gm);
 	fg_prop_control_init(gm);
 	fg_check_bat_type(pdev, gm);
-	gm->x6871_fg_abi = of_device_is_compatible(pdev->dev.of_node, "mediatek,mt6375-gauge") &&
+	gm->x6871_fg_abi = IS_ENABLED(CONFIG_MTK_BATTERY_TRAN_GAUGE_ABI) &&
+		of_device_is_compatible(pdev->dev.of_node, "mediatek,mt6375-gauge") &&
 		(of_property_present(pdev->dev.of_node, "tran_Q_diff") ||
 		 of_property_present(pdev->dev.of_node, "tran-q-diff"));
 	fg_custom_init_from_header(gm);
