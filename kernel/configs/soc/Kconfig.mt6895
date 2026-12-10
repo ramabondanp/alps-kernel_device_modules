@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Transsion MT6895 (Dimensity 8200) family Kconfig options shared across
+# MT6895 Transsion devices (X6871, CL8, CL9).
+
+config TRAN_FP_DRV_MODE_SPI
+	bool "Use the MediaTek SPI clock API for Transsion fingerprint"
+	depends on SPI
+	help
+	  Use the MediaTek SPI controller's clock helpers in the Transsion
+	  fingerprint driver rather than controlling its clocks directly.
+	  Also use the SPI device reference helper for sensor transfers.
+	  Enable this on MT6895 Transsion boards with SPI fingerprint sensors.
+
+config MTK_GPUFREQ_TRAN_MT6895_ABI
+	bool "Transsion MT6895 GPUEB shared status ABI padding"
+	default n
+	help
+	  Insert the two 4-byte GPUEB firmware reserved fields before
+	  power_count in struct gpufreq_shared_status to match the stock
+	  Transsion MT6895 GPUEB firmware layout (segment_id at 0x11c).
+	  Leave disabled on devices with standard MediaTek GPUEB layout.
+
+config MTK_VCODEC_TRAN_MT6895_ABI
+	bool "Transsion MT6895 VCP video codec ID mapping"
+	default n
+	help
+	  Use the stock Transsion MT6895 VCP firmware enum mtk_codec_type
+	  numbering (VDEC_VP8 = 5, VENC_H264 = 1, VDEC_VENC_MAX = 20).
+	  Leave disabled on devices whose VCP/VCU firmware uses the
+	  standard MediaTek codec ID table.
+
+config MTK_BATTERY_TRAN_GAUGE_ABI
+	bool "Transsion MT6375 gauge daemon ABI"
+	default n
+	help
+	  Enable the Transsion fuel-gauge daemon struct layout detection
+	  for MT6375 gauge nodes carrying tran_Q_diff/tran-q-diff DT
+	  properties. Leave disabled on devices using standard MediaTek
+	  fuel-gauge daemon ABI.

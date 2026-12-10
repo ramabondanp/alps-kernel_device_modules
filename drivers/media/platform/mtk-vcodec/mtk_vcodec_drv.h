@@ -136,7 +136,7 @@ enum mtk_codec_type {
 	VDEC_H264,
 	VDEC_H265,
 	VDEC_HEIF,
-#if IS_ENABLED(CONFIG_MTK_VCODEC_TRAN_X6871_ABI)
+#if IS_ENABLED(CONFIG_MTK_VCODEC_TRAN_MT6895_ABI)
 	/* Slot 4 is unused by stock X6871 VCP firmware; VP8 starts at 5 */
 	VDEC_VP8 = 5,
 #else
@@ -150,7 +150,7 @@ enum mtk_codec_type {
 	VDEC_RV30,
 	VDEC_RV40,
 	VDEC_AV1,
-#if IS_ENABLED(CONFIG_MTK_VCODEC_TRAN_X6871_ABI)
+#if IS_ENABLED(CONFIG_MTK_VCODEC_TRAN_MT6895_ABI)
 	VENC_H264 = 1,
 #else
 	VENC_H264,
@@ -161,7 +161,7 @@ enum mtk_codec_type {
 	VENC_MPEG4,
 	VENC_HYBRID_H264,
 	VENC_H263,
-#if IS_ENABLED(CONFIG_MTK_VCODEC_TRAN_X6871_ABI)
+#if IS_ENABLED(CONFIG_MTK_VCODEC_TRAN_MT6895_ABI)
 	/* Keep table bound above 12-entry stock DTB tables after VENC_H264 = 1 */
 	VDEC_VENC_MAX = 20
 #else

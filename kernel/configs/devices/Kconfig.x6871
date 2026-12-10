@@ -6,8 +6,8 @@ config SND_SOC_FS1599
 	depends on I2C && SND_SOC
 	help
 	  Enable the FourSemi FS1599 amplifier and its speaker controls
-	  in Transsion audio control. Select M for the X6871 module build,
-	  which ships the amplifier as a separate ASoC codec module.
+	  in Transsion audio control. Select M for module builds shipping
+	  the amplifier as a separate ASoC codec module.
 	  Leave this disabled on boards without the amplifier.
 
 config USB_SWITCH_ET7480
@@ -25,17 +25,8 @@ config TOUCHSCREEN_GOODIX_BRL_SPI
 	help
 	  Register the SPI transport instead of the I2C transport for
 	  the Goodix BRL touchscreen driver. Enable this for boards with
-	  a Goodix BRL touchscreen wired to SPI, such as X6871.
+	  a Goodix BRL touchscreen wired to SPI (such as X6871 and CL8).
 	  Leave it disabled for the I2C variant.
-
-config TRAN_FP_DRV_MODE_SPI
-	bool "Use the MediaTek SPI clock API for Transsion fingerprint"
-	depends on SPI
-	help
-	  Use the MediaTek SPI controller's clock helpers in the Transsion
-	  fingerprint driver rather than controlling its clocks directly.
-	  Also use the SPI device reference helper for sensor transfers.
-	  Enable this for the X6871 SPI fingerprint sensor.
 
 config PXLW_IRIS
 	bool "Pixelworks Iris integration in MediaTek DRM v1"
@@ -45,33 +36,6 @@ config PXLW_IRIS
 	  module and enable its DSI command hooks. This supports the
 	  external display processor on X6871. Leave this disabled
 	  on boards that do not use an Iris processor.
-
-config MTK_GPUFREQ_TRAN_X6871_ABI
-	bool "X6871 GPUEB shared status ABI padding"
-	default n
-	help
-	  Insert the two 4-byte GPUEB firmware reserved fields before
-	  power_count in struct gpufreq_shared_status to match the stock
-	  X6871 MT6895 GPUEB firmware layout. Leave disabled on devices
-	  with standard MediaTek GPUEB shared status layout.
-
-config MTK_VCODEC_TRAN_X6871_ABI
-	bool "X6871 VCP video codec ID mapping"
-	default n
-	help
-	  Use the stock X6871 VCP firmware enum mtk_codec_type numbering
-	  (VDEC_VP8 = 5, VENC_H264 = 1, VDEC_VENC_MAX = 20). Leave disabled
-	  on devices whose VCP/VCU firmware uses the standard MediaTek
-	  codec ID table.
-
-config MTK_BATTERY_TRAN_GAUGE_ABI
-	bool "Transsion MT6375 gauge daemon ABI"
-	default n
-	help
-	  Enable the Transsion fuel-gauge daemon struct layout detection
-	  for MT6375 gauge nodes carrying tran_Q_diff/tran-q-diff DT
-	  properties. Leave disabled on devices using standard MediaTek
-	  fuel-gauge daemon ABI.
 
 config TRAN_CAM_CAL_X6871
 	bool "X6871 camera EEPROM and OIS ioctl compatibility"
