@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Common Transsion kernel options shared across MediaTek-based Transsion devices.
+
+config TC_CLASS_SUPPORT
+	tristate "Transsion charger common class"
+	depends on POWER_SUPPLY
+	help
+	  Provide the common device class used by Transsion charger drivers.
+	  It lets charger and USB drivers register charging properties and
+	  exchange notifications. Select M when these drivers are built as
+	  external modules.
+
+config TC_CHARGER
+	tristate "Transsion charging framework"
+	depends on TC_CLASS_SUPPORT
+	help
+	  Enable the Transsion charging framework and the matching charger
+	  paths for charger detection and control. Use M for out-of-tree
+	  module builds so the charger and algorithm classes use their
+	  module initialization paths.
+
+config TRAN_HBM_NOTIFY_FINGERPRINT
+	bool "Notify Transsion fingerprint userspace of display HBM"
+	depends on DRM_MEDIATEK_V2
+	help
+	  Send a uevent to Transsion fingerprint userspace when the panel
+	  signals full high brightness mode. Optical fingerprint HALs on
+	  Transsion AMOLED devices use this event to coordinate sensor
+	  capture with panel illumination.
+
+config TRANSSION_DOZE_BRIGHTNESS_SUPPORT
+	bool "Transsion panel doze brightness control"
+	depends on DRM_MEDIATEK_V2
+	help
+	  Enable doze brightness handling in Transsion AMOLED panel drivers.
+	  This reads doze brightness levels from the device tree and installs
+	  the panel callback used to change brightness while always-on
+	  display is active.
+
+config TRAN_FLASHLIGHT_TELE_SUPPORT
+	bool "Transsion telephoto torch support"
+	depends on MTK_FLASHLIGHT
+	help
+	  Enable the Transsion flashlight core's additional torch channel
+	  and its sysfs controls. This also expands the flashlight type
+	  table to include that channel.
+
+config TRAN_SENSORHUB_SUPPORT
+	bool "Transsion sensorhub brightness sync, NV restore, and CWB"
+	depends on MTK_SENSORHUB
+	help
+	  Enable Transsion sensorhub host extensions, including parsing
+	  /soc/tran_sensor_cust, relaying 13-bit scaled backlight brightness
+	  to SCP (IPI cmd 12), multi-slot NV calibration restore across SCP
+	  recovery (cmd 4), and HWC RGB forwarding (cmd 13).
+
+config TRAN_ELLIPTIC_ULTRASOUND_PROXIMITY
+	bool "Transsion Elliptic Labs ultrasound proximity support"
+	depends on MTK_TINYSYS_SCP_SUPPORT
+	help
+	  Enable the Elliptic Labs ultrasound proximity kernel driver
+	  (elliptic-ultrasound) and register its ALSA mixer controls so
+	  sensors.elliptic and Audio HAL can exchange ultrasound proximity
+	  data with SCP via /dev/elliptic0.
+
+config TRAN_SCHED_INTERFACE
+	bool "Transsion scheduler interface hook table"
+	default n
+	help
+	  Export g_trans_sched_interface from MediaTek scheduler.ko and
+	  invoke its enqueue/dequeue/RT-sync hooks when populated by
+	  Transsion scheduler extensions. Leave disabled on non-Transsion
+	  devices.
