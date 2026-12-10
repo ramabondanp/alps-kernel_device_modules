@@ -1,14 +1,16 @@
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: GPL-2.0-only
 # Authoritative out-of-tree module target allowlist for Infinix GT 20 Pro (X6871 / MT6895).
-# Covers all 412 out-of-tree runtime targets (487 total runtime .ko across vendor_boot,
-# vendor_dlkm, and odm_dlkm together with 16 in-tree GKI modules; 428 unique basenames).
-# mkp.ko (MediaTek Kernel Protection) is intentionally excluded for 6.18.
+# Combines transsion_common_modules with MT6895/X6871 platform and board targets.
+# mkp.ko (MediaTek Kernel Protection) is intentionally excluded.
 
 load("@mgk_info//:kernel_version.bzl",
      "kernel_version",
 )
+load(":kernel/kleaf/transsion_common_modules.bzl",
+     "transsion_common_modules",
+)
 
-x6871_runtime_modules = {
+_x6871_platform_and_board_modules = {
     "//kernel_device_modules-{}/drivers/char/hw_random:sec-rng".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/char/rpmb:rpmb".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/char/rpmb:rpmb-mtk".format(kernel_version): True,
@@ -56,12 +58,10 @@ x6871_runtime_modules = {
     "//kernel_device_modules-{}/drivers/iio/adc:mt6375-adc".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/iio/adc:mt6375-auxadc".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/iio/adc:mtk-spmi-pmic-adc".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/input/fingerprint:tran_fp".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/input/keyboard:mtk-kpd".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/input/keyboard:mtk-pmic-keys".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/input/touchscreen/GT9886:gt9886".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/input/touchscreen/GT9896S:gt9896s".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/input/touchscreen/transsion/core:adaptive-ts".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/input/touchscreen/transsion/vendor/goodix/gt9916_common:gt9916_common".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/input/touchscreen/ts_scp:ts_scp_common".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/input/touchscreen/tui_common:tui-common".format(kernel_version): True,
@@ -70,7 +70,6 @@ x6871_runtime_modules = {
     "//kernel_device_modules-{}/drivers/interconnect/mediatek:mtk-emi".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/iommu:mtk_iommu".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/leds/tran_led:leds-aw22xxx".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/leds/tran_led:tran-led-core".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/leds:leds-mtk".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/leds:leds-mtk-disp".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/leds:leds-mtk-pwm".format(kernel_version): True,
@@ -129,7 +128,6 @@ x6871_runtime_modules = {
     "//kernel_device_modules-{}/drivers/misc/mediatek/eccci/hif:ccci_dpmaif".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/misc/mediatek/eccci:ccci_auxadc".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/misc/mediatek/eccci:ccci_md_all".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/misc/mediatek/extcon:tran_extcon_usb".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/misc/mediatek/flashlight/v4l2:aw36515_v4l2".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/misc/mediatek/flashlight/v4l2:lm3644".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/misc/mediatek/flashlight/v4l2:ocp81375_v4l2".format(kernel_version): True,
@@ -274,8 +272,6 @@ x6871_runtime_modules = {
     "//kernel_device_modules-{}/drivers/misc/mediatek/vmm_spm:mtk_vmm_spm".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/misc/mediatek/vow/ver02:mtk-vow".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/misc/mediatek/widevine_drm:widevine_driver".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/misc/transsion/tkv:tkv".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/misc/transsion/tnek:tnek".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/mmc/host:cqhci".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/mmc/host:mtk-mmc".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/mmc/host:mtk-mmc-dbg".format(kernel_version): True,
@@ -290,38 +286,7 @@ x6871_runtime_modules = {
     "//kernel_device_modules-{}/drivers/power/supply:mt6375-battery".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/power/supply:mt6375-charger".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/power/supply:mtk_battery_manager".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:pca_tfcp_ta".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tc_adapter_class".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tc_algorithm_class".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tc_ambient_temp_det".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tc_audio".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tc_auto_test".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tc_charger_class".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tc_charger_framework".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tc_chg_type_det".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tc_common_class".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tc_gauge".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/power/supply:tc_hl7139a".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tc_hvdcp20_algo".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tc_lcd_notify".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tc_misc_intf".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tc_otg_ctrl".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tc_pd_adapter".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tc_pd_algo".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tc_pe20_algo".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tc_pep50".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tc_phy_insert_det".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tc_pid_chg_algo".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tc_pmic".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tc_port_corrosion_prevention".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tc_ta_class".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tc_tc30_algo".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tc_tcpc".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tc_temp_forecast".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tc_tfcp_ta".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tc_water_detect".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tran_charge_transfer".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tran_usb_ctrl".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/pwm:pwm-mtk-disp".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/regulator:mt6315-regulator".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/regulator:mt6363-regulator".format(kernel_version): True,
@@ -330,7 +295,6 @@ x6871_runtime_modules = {
     "//kernel_device_modules-{}/drivers/regulator:mtk-vmm-isp71-regulator".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/regulator:rt5133-regulator".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/regulator:rt6160-regulator".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/regulator:tran_ldo".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/reset:reset-ti-syscon".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/rpmsg:mtk_rpmsg_mbox".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/rtc:rtc-mt6685".format(kernel_version): True,
@@ -380,10 +344,8 @@ x6871_runtime_modules = {
     "//kernel_device_modules-{}/sound/soc/mediatek/ultrasound/ultra_common:mtk-scp-ultra".format(kernel_version): True,
     "//kernel_device_modules-{}/sound/soc/mediatek/ultrasound/ultra_scp:snd-soc-mtk-scp-ultra".format(kernel_version): True,
     "//kernel_device_modules-{}/sound/soc/mediatek/vow:mtk-scp-vow".format(kernel_version): True,
-    "//kernel_device_modules-{}/sound/soc/transsion/elliptic:elliptic-ultrasound".format(kernel_version): True,
     "//kernel_device_modules-{}/sound/soc/transsion/fs1599:snd-soc-fs1599".format(kernel_version): True,
     "//kernel_device_modules-{}/sound/soc/transsion/splitswitch:splitswitch-gpio".format(kernel_version): True,
-    "//kernel_device_modules-{}/sound/soc/transsion/tran_audio_control:tran_audio_control".format(kernel_version): True,
     "//vendor/mediatek/kernel_modules/connectivity/bt/mt66xx:btif": True,
     "//vendor/mediatek/kernel_modules/connectivity/connfem:connfem": True,
     "//vendor/mediatek/kernel_modules/connectivity/conninfra:conninfra": True,
@@ -423,3 +385,7 @@ x6871_runtime_modules = {
     "//vendor/mediatek/kernel_modules/mtkcam/mtk-hcp/isp71:mtk-hcp-isp71": True,
     "//vendor/mediatek/kernel_modules/mtkcam/mtk-ipesys-me:mtk-ipesys-me": True,
 }
+
+x6871_runtime_modules = {}
+x6871_runtime_modules.update(transsion_common_modules)
+x6871_runtime_modules.update(_x6871_platform_and_board_modules)

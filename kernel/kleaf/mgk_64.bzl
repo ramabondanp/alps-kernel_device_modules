@@ -8,10 +8,11 @@ load("//kernel_device_modules-6.18:kernel/kleaf/mgk_modules.bzl",
 
 load("@mgk_info//:dict.bzl",
     "DEFCONFIG_OVERLAYS",
+    "TARGET_DEVICE",
 )
 
-load(":kernel/kleaf/x6871_modules.bzl",
-     "x6871_runtime_modules",
+load(":kernel/kleaf/devices/registry.bzl",
+     "DEVICE_MODULES",
 )
 
 load("@mgk_info//:kernel_version.bzl",
@@ -4907,16 +4908,23 @@ def get_overlay_modules_list():
 
 get_overlay_modules_list()
 
-def _filter_x6871_modules():
-    kept_kleaf = [m for m in mgk_64_kleaf_modules if m in x6871_runtime_modules]
+def _filter_device_modules():
+    target_device = TARGET_DEVICE if TARGET_DEVICE else "x6871"
+    if target_device not in DEVICE_MODULES:
+        fail("Unknown TARGET_DEVICE '{}' (supported: {})".format(
+            target_device, ", ".join(sorted(DEVICE_MODULES.keys()))
+        ))
+    allowlist = DEVICE_MODULES[target_device]
+
+    kept_kleaf = [m for m in mgk_64_kleaf_modules if m in allowlist]
     mgk_64_kleaf_modules.clear()
     mgk_64_kleaf_modules.extend(kept_kleaf)
 
-    kept_device = [m for m in mgk_64_kleaf_device_modules if m in x6871_runtime_modules]
+    kept_device = [m for m in mgk_64_kleaf_device_modules if m in allowlist]
     mgk_64_kleaf_device_modules.clear()
     mgk_64_kleaf_device_modules.extend(kept_device)
 
-    for k in [k for k in mgk_64_kleaf_platform_modules if k not in x6871_runtime_modules]:
+    for k in [k for k in mgk_64_kleaf_platform_modules if k not in allowlist]:
         mgk_64_kleaf_platform_modules.pop(k)
 
-_filter_x6871_modules()
+_filter_device_modules()

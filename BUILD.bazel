@@ -8,44 +8,44 @@ load("//build/kernel/kleaf:kernel.bzl", "ddk_headers", "kernel_build_config")
 load("//build/bazel_mgk_rules:mgk.bzl", "define_mgk")
 load("@mgk_info//:dict.bzl", "DEFCONFIG_OVERLAYS")
 
-_x6871_overlays = [
+_device_overlays = [
     "kernel/configs/" + o
     for o in DEFCONFIG_OVERLAYS.split(" ")
     if o
 ]
 
 # main-kernel-2026 applies post_defconfig_fragments in an unspecified order.
-# Concatenate the device configs into one file so X6871.config always wins.
+# Concatenate the device configs into one file so later overlays always win.
 kernel_build_config(
-    name = "x6871_fragments_user",
+    name = "device_fragments_user",
     srcs = [
         # do not sort
         "//common:arch/arm64/configs/gki_defconfig",
         "arch/arm64/configs/mgk_64_k618_defconfig",
-    ] + _x6871_overlays + [
+    ] + _device_overlays + [
         "kernel/configs/sign.config",
     ],
 )
 
 kernel_build_config(
-    name = "x6871_fragments_eng",
+    name = "device_fragments_eng",
     srcs = [
         # do not sort
         "//common:arch/arm64/configs/gki_defconfig",
         "arch/arm64/configs/mgk_64_k618_defconfig",
-    ] + _x6871_overlays + [
+    ] + _device_overlays + [
         "kernel/configs/sign.config",
         "kernel/configs/eng.config",
     ],
 )
 
 kernel_build_config(
-    name = "x6871_fragments_userdebug",
+    name = "device_fragments_userdebug",
     srcs = [
         # do not sort
         "//common:arch/arm64/configs/gki_defconfig",
         "arch/arm64/configs/mgk_64_k618_defconfig",
-    ] + _x6871_overlays + [
+    ] + _device_overlays + [
         "kernel/configs/sign.config",
         "kernel/configs/userdebug.config",
     ],
