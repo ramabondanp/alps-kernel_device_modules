@@ -551,6 +551,7 @@ struct gpufreq_shared_status {
 	int opp_num_stack;
 	int signed_opp_num_gpu;
 	int signed_opp_num_stack;
+#if IS_ENABLED(CONFIG_MTK_GPUFREQ_TRAN_X6871_ABI)
 	/*
 	 * The stock X6871 layout has two extra 4-byte fields here, before
 	 * power_count.  Measured from the stock wrapper: power_count at
@@ -561,6 +562,7 @@ struct gpufreq_shared_status {
 	 */
 	unsigned int reserved0;
 	unsigned int reserved1;
+#endif
 	int power_count;
 	int buck_count;
 	int mtcmos_count;
