@@ -8,6 +8,8 @@ load("//kernel_device_modules-6.18:kernel/kleaf/mgk_modules.bzl",
 
 load("@mgk_info//:dict.bzl",
     "DEFCONFIG_OVERLAYS",
+    "KERNEL_BUILD_VARIANT",
+    "SUPPORT_PLATFORM",
     "TARGET_DEVICE",
 )
 
@@ -4915,6 +4917,26 @@ def _filter_device_modules():
             target_device, ", ".join(sorted(DEVICE_MODULES.keys()))
         ))
     allowlist = DEVICE_MODULES[target_device]
+
+    # Verify the common runtime contract before the intersection hides omissions.
+    # Bare GKI/metadata loads have no device build context; build.sh supplies all
+    # four values for module builds. Never count debug-only extras as runtime.
+    if TARGET_DEVICE or SUPPORT_PLATFORM or DEFCONFIG_OVERLAYS or KERNEL_BUILD_VARIANT:
+        platforms = [p for p in SUPPORT_PLATFORM.split(" ") if p]
+        if not platforms:
+            fail("TARGET_DEVICE={}: set SUPPORT_PLATFORM for a device module build".format(target_device))
+        available = {m: True for m in mgk_64_kleaf_modules + mgk_64_kleaf_device_modules}
+        for m, supported in mgk_64_kleaf_platform_modules.items():
+            for platform in supported.split(" "):
+                if platform in platforms:
+                    available[m] = True
+                    break
+        missing = sorted([m for m in allowlist if m not in available])
+        if missing:
+            fail("TARGET_DEVICE={} SUPPORT_PLATFORM={} variant={} overlays='{}': {} required Kleaf runtime target(s) missing after overlay/platform selection: {}".format(
+                target_device, SUPPORT_PLATFORM, KERNEL_BUILD_VARIANT, DEFCONFIG_OVERLAYS,
+                len(missing), ", ".join(missing),
+            ))
 
     kept_kleaf = [m for m in mgk_64_kleaf_modules if m in allowlist]
     mgk_64_kleaf_modules.clear()
