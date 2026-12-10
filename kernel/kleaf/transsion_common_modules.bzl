@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Transsion common out-of-tree module targets shared across Transsion MTK devices.
-# Board-specific IC drivers (PMIC/PA/touch IC/panel/haptic/LED IC) belong in
-# kernel/kleaf/devices/<device>_modules.bzl.
+# SoC targets belong in kernel/kleaf/soc/<soc>_modules.bzl and board/variant IC
+# drivers belong in kernel/kleaf/devices/<device>_modules.bzl.
 
 load("@mgk_info//:kernel_version.bzl",
      "kernel_version",
@@ -33,10 +33,8 @@ transsion_common_modules = {
     "//kernel_device_modules-{}/drivers/power/supply:tc_pd_algo".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/power/supply:tc_pe20_algo".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/power/supply:tc_pep50".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tc_phy_insert_det".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/power/supply:tc_pid_chg_algo".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/power/supply:tc_pmic".format(kernel_version): True,
-    "//kernel_device_modules-{}/drivers/power/supply:tc_port_corrosion_prevention".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/power/supply:tc_ta_class".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/power/supply:tc_tc30_algo".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/power/supply:tc_tcpc".format(kernel_version): True,
