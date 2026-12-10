@@ -728,6 +728,8 @@ struct trans_sched_interface {
 	void *xmu_is_runnable_boost_enabled;	/* 0x108 */
 };
 
+#if IS_ENABLED(CONFIG_TRAN_SCHED_INTERFACE)
 extern struct trans_sched_interface g_trans_sched_interface;
+#endif
 
 #endif /* _SCHED_COMMON_H */

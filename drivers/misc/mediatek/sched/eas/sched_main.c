@@ -204,6 +204,7 @@ static void sched_queue_task_hook(void *data, struct rq *rq, struct task_struct 
 	int type = *(int *)data;
 	struct sugov_rq_data *sugov_data_ptr;
 
+#if IS_ENABLED(CONFIG_TRAN_SCHED_INTERFACE)
 	if (data) {
 		if (type == enqueue) {
 			if (g_trans_sched_interface.enqueue_task)
@@ -214,6 +215,7 @@ static void sched_queue_task_hook(void *data, struct rq *rq, struct task_struct 
 			 g_trans_sched_interface.dequeue_task)(NULL, rq, p, flags);
 		}
 	}
+#endif
 
 	if (!get_eas_hook())
 		return;
@@ -1463,6 +1465,7 @@ static void __exit mtk_scheduler_exit(void)
 	free_cpu_array();
 }
 
+#if IS_ENABLED(CONFIG_TRAN_SCHED_INTERFACE)
 /*
  * Define g_trans_sched_interface in scheduler.ko rather than common.c because
  * common.c is compiled into both cpufreq_sugov_ext.ko and scheduler.ko.
@@ -1471,6 +1474,7 @@ struct trans_sched_interface g_trans_sched_interface;
 EXPORT_SYMBOL(g_trans_sched_interface);
 static_assert(sizeof(g_trans_sched_interface) == 0x110,
 	      "trans_sched_interface ABI mismatch");
+#endif
 
 #if IS_BUILTIN(CONFIG_MTK_CPUFREQ_SUGOV_EXT)
 late_initcall(mtk_scheduler_init);
