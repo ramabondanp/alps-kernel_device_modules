@@ -1,5 +1,12 @@
 load("//build/bazel_mgk_rules:mgk_ddk_ko.bzl", "define_mgk_ddk_ko")
 load("//build/kernel/kleaf:kernel.bzl", "ddk_headers")
+load("@mgk_info//:dict.bzl", "TARGET_DEVICE")
+load("@mgk_info//:kernel_version.bzl", "kernel_version")
+
+_target_device = TARGET_DEVICE if TARGET_DEVICE else "x6871"
+_pa_ko_deps = [
+    "//kernel_device_modules-{}/sound/soc/transsion/fs1599:snd-soc-fs1599".format(kernel_version),
+] if _target_device == "x6871" else []
 
 package(
     default_visibility = [
@@ -28,7 +35,5 @@ define_mgk_ddk_ko(
         "tran_audio_control.h",
     ],
     includes = ["."],
-    ko_deps = [
-        "//kernel_device_modules-6.18/sound/soc/transsion/fs1599:snd-soc-fs1599",
-    ],
+    ko_deps = _pa_ko_deps,
 )
