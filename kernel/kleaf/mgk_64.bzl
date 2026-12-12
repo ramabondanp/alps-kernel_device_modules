@@ -1,4 +1,4 @@
-load("//kernel_device_modules-6.18:kernel/kleaf/mgk_modules.bzl",
+load(":kernel/kleaf/mgk_modules.bzl",
 
      "mgk_module_outs",
      "mgk_module_eng_outs",
@@ -21,7 +21,7 @@ load("@mgk_info//:kernel_version.bzl",
      "kernel_version",
 )
 
-mgk_64_defconfig = "mgk_64_k618_defconfig"
+mgk_64_defconfig = "mgk_64_k73_defconfig"
 
 mgk_64_kleaf_modules = [
     # keep sorted

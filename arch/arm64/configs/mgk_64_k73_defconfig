@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
 CONFIG_BUILD_CONFIG_FILE="build.config.mtk_kernel_device_modules"
 CONFIG_MODULE_SIG_KEY="$(DEVICE_MODULES_REL_DIR)/certs/mtk_signing_key.pem"
 CONFIG_ARCH_MEDIATEK=y

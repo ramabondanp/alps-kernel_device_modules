@@ -7,7 +7,7 @@ import unittest
 
 KLEAF = Path(__file__).resolve().parents[1]
 OVERLAYS = (
-    "entry_level_legacy.config mtk_6.18_oot.config transsion_common.config "
+    "entry_level_legacy.config mtk_7.3_oot.config transsion_common.config "
     "soc/mt6895.config devices/x6871.config"
 )
 
@@ -20,7 +20,7 @@ def run(device="x6871", platform="mt6895", variant="user", overlays=OVERLAYS, ex
     # Only external inputs are modeled. GKI KUnit inventory does not select OOT labels.
     env = dict(
         load=lambda *args: None,
-        kernel_version="6.18",
+        kernel_version="7.3",
         fail=fail,
         get_kunit_modules_superset=lambda arch: [],
         TARGET_DEVICE=device,
@@ -29,7 +29,7 @@ def run(device="x6871", platform="mt6895", variant="user", overlays=OVERLAYS, ex
         DEFCONFIG_OVERLAYS=overlays,
     )
     for name in (
-        "gki_modules_6.18.bzl", "mgk_modules.bzl", "transsion_common_modules.bzl",
+        "gki_modules_7.3.bzl", "mgk_modules.bzl", "transsion_common_modules.bzl",
         "soc/mt6895_modules.bzl", "devices/x6871_modules.bzl", "devices/registry.bzl",
         "mgk_64.bzl",
     ):

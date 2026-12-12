@@ -1,5 +1,5 @@
 load("//common:bazel/modules.bzl", "get_kunit_modules_superset")
-load("//kernel_device_modules-6.18:kernel/kleaf/gki_modules_6.18.bzl",
+load(":kernel/kleaf/gki_modules_7.3.bzl",
      "GKI_MODULES")
 
 COMMON_GKI_MODULES_LIST = GKI_MODULES + get_kunit_modules_superset("arm64")
@@ -38,8 +38,8 @@ mgk_module_ext_outs = [
     m for m in _MGK_MODULE_EXT_OUTS if m not in COMMON_GKI_MODULES_LIST
 ]
 
-# 6.18 get_gki_modules_list() returns a select(), so membership tests are not
-# possible at load time. pstore_blk was removed from gki_defconfig 6.18 and
+# get_gki_modules_list() returns a select(), so membership tests are not
+# possible at load time. pstore_blk was removed from gki_defconfig and
 # pstore_zone is not in the GKI module list.
 _PSTORE_EXTRA_OUTS = [
     "fs/pstore/pstore_zone.ko",
