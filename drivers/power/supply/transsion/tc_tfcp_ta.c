@@ -102,8 +102,11 @@ static void tfcp_ta_gate_i2c(bool high)
 {
 	struct charger_device *dvchg = get_charger_by_name("primary_dvchg");
 
-	if (!IS_ERR_OR_NULL(dvchg))
-		charger_dev_i2c_trans(dvchg, high);
+	if (IS_ERR_OR_NULL(dvchg))
+		return;
+
+	charger_dev_i2c_trans(dvchg, high);
+	put_device(&dvchg->dev);
 }
 
 static int tfcp_ta_read_device(struct tfcp_ta_info *info, u8 reg, u32 len,
