@@ -76,7 +76,7 @@ static void hvdcp20_report_charing_animation(struct tchg_alg_device *alg)
 	}
 
 	tran_dev_set_prop(dev, TRAN_PROP_CHARGING_ANIMATION, &prop);
-
+	put_device(&dev->dev);
 }
 
 static int hvdcp20_plugout_reset(struct tchg_alg_device *alg)
@@ -751,8 +751,6 @@ static int tc_hvdcp20_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, hvdcp20);
 	hvdcp20->pdev = pdev;
 
-	hvdcp20->suspend_lock = wakeup_source_register(NULL, "HVDCP20 suspend wakelock");
-
 	mutex_init(&hvdcp20->access_lock);
 	mutex_init(&hvdcp20->cable_out_lock);
 
@@ -763,8 +761,16 @@ static int tc_hvdcp20_probe(struct platform_device *pdev)
 		return ret;
 	}
 
+	hvdcp20->suspend_lock = wakeup_source_register(NULL, "HVDCP20 suspend wakelock");
+	if (!hvdcp20->suspend_lock)
+		return -ENOMEM;
+
 	hvdcp20->alg = tchg_alg_device_register("hvdcp20", &pdev->dev,
 					hvdcp20, &hvdcp20_alg_ops, NULL);
+	if (IS_ERR(hvdcp20->alg)) {
+		wakeup_source_unregister(hvdcp20->suspend_lock);
+		return PTR_ERR(hvdcp20->alg);
+	}
 
 	pr_err("%s: done\n", __func__);
 
@@ -773,6 +779,13 @@ static int tc_hvdcp20_probe(struct platform_device *pdev)
 
 static void tc_hvdcp20_remove(struct platform_device *dev)
 {
+	struct tc_hvdcp20 *hvdcp20 = platform_get_drvdata(dev);
+
+	tchg_alg_device_unregister(hvdcp20->alg);
+	mutex_lock(&hvdcp20->access_lock);
+	wakeup_source_unregister(hvdcp20->suspend_lock);
+	hvdcp20->suspend_lock = NULL;
+	mutex_unlock(&hvdcp20->access_lock);
 }
 
 static void tc_hvdcp20_shutdown(struct platform_device *dev)

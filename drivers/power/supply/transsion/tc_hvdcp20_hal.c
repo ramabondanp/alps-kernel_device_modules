@@ -35,6 +35,8 @@ int hvdcp20_get_chg_dev_info(struct tchg_alg_device *alg,
 
 	tc_chg_dev = tran_get_by_name("tc_charger");
 	ret = tran_dev_get_prop(tc_chg_dev, prop, &val);
+	if (tc_chg_dev)
+		put_device(&tc_chg_dev->dev);
 	if (ret < 0) {
 		hvdcp20_err("%s: get prop(%d) failed(%d)\n", __func__, prop, ret);
 		return ret;
@@ -254,6 +256,7 @@ int ta_dev_set_usb_ctrl_hvdcp20(struct tchg_alg_device *alg, int value)
 
 	tran_val.intval = value;
 	ret = tran_dev_set_prop(usb_control, TRAN_PROP_USB_CTRL_HVDCP20, &tran_val);
+	put_device(&usb_control->dev);
 	if (ret < 0)
 		hvdcp20_err("%s: usb_control set %d fail, ret:%d\n",
 			__func__, value, ret);
