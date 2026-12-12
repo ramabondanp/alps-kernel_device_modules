@@ -10804,6 +10804,8 @@ static int mtk_drm_bind(struct device *dev)
 	if (ret < 0)
 		goto err_deinit;
 
+	mtk_cwb_proc_register(drm);
+
 	mtk_layering_rule_init(drm);
 #if defined(CONFIG_PXLW_IRIS)
 	if (iris_is_chip_supported())
@@ -10828,6 +10830,7 @@ static void mtk_drm_unbind(struct device *dev)
 {
 	struct mtk_drm_private *private = dev_get_drvdata(dev);
 
+	mtk_cwb_proc_unregister(private->drm);
 	drm_dev_unregister(private->drm);
 	drm_dev_put(private->drm);
 	private->drm = NULL;
@@ -12642,6 +12645,7 @@ static void mtk_drm_remove(struct platform_device *pdev)
 	struct drm_device *drm = private->drm;
 	int i;
 
+	mtk_cwb_proc_unregister(drm);
 	drm_dev_unregister(drm);
 	mtk_drm_kms_deinit(drm);
 	drm_dev_put(drm);

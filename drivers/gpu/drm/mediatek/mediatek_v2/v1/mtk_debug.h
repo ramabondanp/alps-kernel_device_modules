@@ -74,6 +74,8 @@ struct disp_rect {
 void disp_dbg_probe(void);
 void disp_dbg_init(struct drm_device *drm_dev);
 void disp_dbg_deinit(void);
+void mtk_cwb_proc_register(struct drm_device *drm);
+void mtk_cwb_proc_unregister(struct drm_device *drm);
 void mtk_wakeup_pf_wq(unsigned int m_id);
 void mtk_drm_cwb_backup_copy_size(void);
 int mtk_dprec_mmp_dump_ovl_layer(struct mtk_plane_state *plane_state);

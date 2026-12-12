@@ -6,6 +6,7 @@
 #include <linux/string.h>
 #include <linux/time.h>
 #include <linux/delay.h>
+#include <linux/overflow.h>
 #include <linux/wait.h>
 #include <linux/vmalloc.h>
 #if IS_ENABLED(CONFIG_DEBUG_FS)
@@ -92,6 +93,8 @@ static struct dentry *mtkfb_dbgfs;
 #if IS_ENABLED(CONFIG_PROC_FS)
 static struct proc_dir_entry *mtkfb_procfs;
 static struct proc_dir_entry *cwb_procfs;
+static struct drm_device *cwb_proc_owner;
+static DEFINE_MUTEX(cwb_proc_lock);
 static struct proc_dir_entry *disp_lowpower_proc;
 static struct proc_dir_entry *mtkfb_debug_procfs;
 #endif
@@ -136,9 +139,10 @@ int gCapturePriLayerDownY = 20;
 int gCaptureOutLayerDownX = 20;
 int gCaptureOutLayerDownY = 20;
 int gCaptureAssignLayer;
-int cwb_buffer_idx;
+/* The cursor and its generation are protected by tran_cwb_enable_lock. */
+static unsigned int cwb_buffer_idx;
+static u64 cwb_cursor_seq;
 u64 vfp_backup;
-unsigned int cwb_output_index;
 static int hrt_lp_switch;
 
 static struct completion cwb_cmp;
@@ -1520,6 +1524,9 @@ static void set_cwb_info_buffer(struct drm_crtc *crtc, int format)
 	u32 color_format = DRM_FORMAT_RGB888;
 	int i, Bpp;
 
+	/* A reader of the previous ring must not rotate the new one. */
+	cwb_cursor_seq++;
+
 	/*alloc && config two fb if WDMA after PQ, use width height affcted by resolution switch*/
 	mtk_crtc_set_width_height(&mode.width, &mode.height,
 		crtc, (cwb_info->scn == WDMA_WRITE_BACK));
@@ -2338,7 +2345,7 @@ bool mtk_drm_cwb_enable(int en,
 	cwb_info->type = type;
 	cwb_info->enable = en;
 	cwb_buffer_idx = 0;
-	cwb_output_index = 0;
+	cwb_cursor_seq++;
 	ok = true;
 out_unlock:
 	DDP_MUTEX_UNLOCK(&mtk_crtc->cwb_lock, __func__, __LINE__);
@@ -5621,52 +5628,104 @@ static ssize_t debug_write(struct file *file, const char __user *ubuf,
 	return ret;
 }
 
-static ssize_t cwb_debug_read(struct file *file, char __user *ubuf, size_t count,
-			  loff_t *ppos)
+#if IS_ENABLED(CONFIG_PROC_FS)
+struct cwb_debug_reader {
+	struct mutex lock;
+	struct drm_framebuffer *fb;
+	const void *addr;
+	size_t bytes;
+	u64 seq;
+};
+
+static int cwb_debug_open(struct inode *inode, struct file *file)
 {
-	static int n;
-	struct drm_crtc *crtc;
-	struct mtk_drm_crtc *mtk_crtc;
-	struct mtk_cwb_info *cwb_info;
-	unsigned int width, height, ret, cwb_buffer_size;
-	unsigned long addr_va;
-	int Bpp;
+	struct cwb_debug_reader *reader;
 
-	drm_for_each_crtc(crtc, drm_dev)
-		if (drm_crtc_index(crtc) == cwb_output_index)
-			break;
-	if (IS_ERR_OR_NULL(crtc)) {
-		DDPPR_ERR("find crtc fail\n");
-		return -EINVAL;
-	}
-	mtk_crtc = to_mtk_crtc(crtc);
-	cwb_info = mtk_crtc->cwb_info;
-	if (!cwb_info)
-		return -EINVAL;
+	reader = kzalloc(sizeof(*reader), GFP_KERNEL);
+	if (!reader)
+		return -ENOMEM;
+	mutex_init(&reader->lock);
+	file->private_data = reader;
+	return 0;
+}
 
-	width = cwb_info->src_roi.width;
-	height = cwb_info->src_roi.height;
-	Bpp = mtk_get_format_bpp(cwb_info->buffer[0].fb->format->format);
-	cwb_buffer_size = sizeof(u8) * width * height * Bpp;
-	if (cwb_buffer_idx < 0 || cwb_buffer_idx >= CWB_BUFFER_NUM)
-		return -EFAULT;
-	addr_va = cwb_info->buffer[cwb_buffer_idx].addr_va;
-	if (*ppos != 0)
-		goto out;
+static int cwb_debug_pin(struct cwb_debug_reader *reader, struct drm_crtc *crtc)
+{
+	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
+	struct mtk_cwb_buffer_info *slot;
+	struct drm_framebuffer *fb;
+	size_t bytes;
+	int ret = -EINVAL;
 
-	n = cwb_buffer_size;
-out:
-	if (n < 0)
-		return -EINVAL;
-	ret = simple_read_from_buffer(ubuf, count, ppos, (void *)addr_va, n);
-	if (ret == 0) {
-		cwb_buffer_idx += 1;
-		if (cwb_buffer_idx >= CWB_BUFFER_NUM)
-			cwb_buffer_idx = 0;
-	}
+	/* Match the ring replacement lock order. No user copy under DRM locks. */
+	mutex_lock(&tran_cwb_enable_lock);
+	DDP_MUTEX_LOCK(&mtk_crtc->lock, __func__, __LINE__);
+	DDP_MUTEX_LOCK(&mtk_crtc->cwb_lock, __func__, __LINE__);
+	if (!mtk_crtc->cwb_info || cwb_buffer_idx >= CWB_BUFFER_NUM)
+		goto out_unlock;
+
+	slot = &mtk_crtc->cwb_info->buffer[cwb_buffer_idx];
+	fb = slot->fb;
+	if (IS_ERR_OR_NULL(fb) || !slot->addr_va ||
+	    check_mul_overflow((size_t)fb->pitches[0], (size_t)fb->height, &bytes) ||
+	    !bytes || bytes > mtk_fb_get_size(fb))
+		goto out_unlock;
+
+	/* Keep the GEM mapping alive; DMA may still update its contents. */
+	drm_framebuffer_get(fb);
+	reader->fb = fb;
+	reader->addr = (const void *)(unsigned long)slot->addr_va;
+	reader->bytes = bytes;
+	reader->seq = cwb_cursor_seq;
+	ret = 0;
+out_unlock:
+	DDP_MUTEX_UNLOCK(&mtk_crtc->cwb_lock, __func__, __LINE__);
+	DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
+	mutex_unlock(&tran_cwb_enable_lock);
 	return ret;
 }
 
+static ssize_t cwb_debug_read(struct file *file, char __user *ubuf, size_t count,
+			      loff_t *ppos)
+{
+	struct cwb_debug_reader *reader = file->private_data;
+	ssize_t ret;
+
+	if (!count)
+		return 0;
+
+	mutex_lock(&reader->lock);
+	if (!reader->fb) {
+		ret = cwb_debug_pin(reader, pde_data(file_inode(file)));
+		if (ret)
+			goto out_unlock;
+	}
+
+	ret = simple_read_from_buffer(ubuf, count, ppos, reader->addr, reader->bytes);
+	if (!ret) {
+		/* Only the first EOF for the current cursor advances the ring. */
+		mutex_lock(&tran_cwb_enable_lock);
+		if (reader->seq == cwb_cursor_seq) {
+			cwb_buffer_idx = (cwb_buffer_idx + 1) % CWB_BUFFER_NUM;
+			cwb_cursor_seq++;
+		}
+		mutex_unlock(&tran_cwb_enable_lock);
+	}
+out_unlock:
+	mutex_unlock(&reader->lock);
+	return ret;
+}
+
+static int cwb_debug_release(struct inode *inode, struct file *file)
+{
+	struct cwb_debug_reader *reader = file->private_data;
+
+	if (reader->fb)
+		drm_framebuffer_put(reader->fb);
+	kfree(reader);
+	return 0;
+}
+#endif
 
 static const struct file_operations debug_fops = {
 	.read = debug_read, .write = debug_write, .open = debug_open,
@@ -5678,10 +5737,49 @@ static const struct proc_ops debug_proc_fops = {
 	.proc_open = debug_open,
 };
 
+#if IS_ENABLED(CONFIG_PROC_FS)
 static const struct proc_ops cwb_proc_fops = {
+	.proc_open = cwb_debug_open,
 	.proc_read = cwb_debug_read,
-	.proc_open = debug_open,
+	.proc_release = cwb_debug_release,
 };
+#endif
+
+void mtk_cwb_proc_register(struct drm_device *drm)
+{
+#if IS_ENABLED(CONFIG_PROC_FS)
+	struct mtk_drm_private *priv = drm->dev_private;
+	struct drm_crtc *crtc = priv->crtc[0];
+
+	if (IS_ERR_OR_NULL(crtc) || drm_crtc_index(crtc))
+		return;
+
+	mutex_lock(&cwb_proc_lock);
+	if (!cwb_procfs) {
+		cwb_procfs = proc_create_data("cwbfb", S_IFREG | 0440, NULL,
+					      &cwb_proc_fops, crtc);
+		if (cwb_procfs)
+			cwb_proc_owner = drm;
+		else
+			DDPPR_ERR("failed to create /proc/cwbfb\n");
+	}
+	mutex_unlock(&cwb_proc_lock);
+#endif
+}
+
+void mtk_cwb_proc_unregister(struct drm_device *drm)
+{
+#if IS_ENABLED(CONFIG_PROC_FS)
+	/* Drain reads and release pinned FBs before the CRTC is dismantled. */
+	mutex_lock(&cwb_proc_lock);
+	if (cwb_procfs && cwb_proc_owner == drm) {
+		proc_remove(cwb_procfs);
+		cwb_procfs = NULL;
+		cwb_proc_owner = NULL;
+	}
+	mutex_unlock(&cwb_proc_lock);
+#endif
+}
 
 static int idletime_set(void *data, u64 val)
 {
@@ -6253,15 +6351,6 @@ void disp_dbg_probe(void)
 				   &debug_proc_fops);
 	if (!mtkfb_procfs) {
 		DDPPR_ERR("[%s %d]failed to create mtkfb in /proc/disp_ddp\n",
-			__func__, __LINE__);
-		goto out;
-	}
-
-	cwb_procfs = proc_create("cwbfb", S_IFREG | 0440,
-				   NULL,
-				   &cwb_proc_fops);
-	if (!cwb_procfs) {
-		DDPPR_ERR("[%s %d]failed to create cwbfb in /proc/cwb_procfs\n",
 			__func__, __LINE__);
 		goto out;
 	}
