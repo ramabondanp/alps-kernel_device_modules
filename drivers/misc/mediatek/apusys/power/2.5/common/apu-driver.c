@@ -10,7 +10,7 @@
 #include <linux/of_device.h>
 #include <linux/of_platform.h>
 
-#include "governor.h"
+#include <linux/devfreq-governor.h>
 
 #include "apusys_power_user.h"
 #include "apusys_power.h"

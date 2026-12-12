@@ -10,7 +10,7 @@
 #include <linux/mutex.h>
 #include <linux/module.h>
 #include <linux/pm_runtime.h>
-#include "governor.h"
+#include <linux/devfreq-governor.h>
 
 #include "apu_devfreq.h"
 #include "apu_common.h"
