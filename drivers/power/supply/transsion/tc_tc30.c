@@ -76,7 +76,7 @@ static void tc30_report_charing_animation(struct tchg_alg_device *alg)
 	}
 
 	tran_dev_set_prop(dev, TRAN_PROP_CHARGING_ANIMATION, &prop);
-
+	put_device(&dev->dev);
 }
 
 static int tc30_plugout_reset(struct tchg_alg_device *alg)
@@ -751,8 +751,6 @@ static int tc_tc30_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, tc30);
 	tc30->pdev = pdev;
 
-	tc30->suspend_lock = wakeup_source_register(NULL, "TC30 suspend wakelock");
-
 	mutex_init(&tc30->access_lock);
 	mutex_init(&tc30->cable_out_lock);
 
@@ -763,8 +761,16 @@ static int tc_tc30_probe(struct platform_device *pdev)
 		return ret;
 	}
 
+	tc30->suspend_lock = wakeup_source_register(NULL, "TC30 suspend wakelock");
+	if (!tc30->suspend_lock)
+		return -ENOMEM;
+
 	tc30->alg = tchg_alg_device_register("tc30", &pdev->dev,
 					tc30, &tc30_alg_ops, NULL);
+	if (IS_ERR(tc30->alg)) {
+		wakeup_source_unregister(tc30->suspend_lock);
+		return PTR_ERR(tc30->alg);
+	}
 
 	pr_err("%s: done\n", __func__);
 
@@ -773,6 +779,13 @@ static int tc_tc30_probe(struct platform_device *pdev)
 
 static void tc_tc30_remove(struct platform_device *dev)
 {
+	struct tc_tc30 *tc30 = platform_get_drvdata(dev);
+
+	tchg_alg_device_unregister(tc30->alg);
+	mutex_lock(&tc30->access_lock);
+	wakeup_source_unregister(tc30->suspend_lock);
+	tc30->suspend_lock = NULL;
+	mutex_unlock(&tc30->access_lock);
 }
 
 static void tc_tc30_shutdown(struct platform_device *dev)
