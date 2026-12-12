@@ -298,6 +298,7 @@ static int usb_cc_smt_procfs_show(struct seq_file *s, void *unused)
 {
 	struct tran_device *tcpc_dev;
 	union com_propval val;
+	int ret;
 
 	tcpc_dev = tran_get_by_name("tc_tcpc");
 	if (IS_ERR_OR_NULL(tcpc_dev)) {
@@ -307,7 +308,11 @@ static int usb_cc_smt_procfs_show(struct seq_file *s, void *unused)
 	}
 
 	memset(&val, 0, sizeof(val));
-	tran_dev_get_prop(tcpc_dev, TRAN_PROP_TYPE_CC_SMT, &val);
+	ret = tran_dev_get_prop(tcpc_dev, TRAN_PROP_TYPE_CC_SMT, &val);
+	put_device(&tcpc_dev->dev);
+	if (ret < 0)
+		return ret;
+
 	seq_printf(s, "%d\n", val.intval & 0xff);
 
 	return 0;
