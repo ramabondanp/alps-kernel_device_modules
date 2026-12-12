@@ -161,15 +161,17 @@ static int aw8601af_power_on(struct aw8601af_device *aw8601af)
 		return ret;
 
 	ret = regulator_enable(aw8601af->vdd);
-	if (ret < 0)
+	if (ret < 0) {
+		regulator_disable(aw8601af->vin);
 		return ret;
+	}
 
 	if (aw8601af->vcamaf_pinctrl && aw8601af->vcamaf_on)
 		ret = pinctrl_select_state(aw8601af->vcamaf_pinctrl,
 					aw8601af->vcamaf_on);
 
 	if (ret < 0)
-		return ret;
+		goto fail;
 
 	usleep_range(AW8601AF_CTRL_DELAY_US, AW8601AF_CTRL_DELAY_US + 100);
 
