@@ -97,6 +97,14 @@ struct sensor_comm_notify {
 	int32_t value[5] __aligned(4);
 } __packed __aligned(4);
 
+/* Caller-local diagnostics only; never part of the IPI packet. */
+struct sensor_comm_ctrl_trace {
+	unsigned int attempts;
+	const char *outcome;
+};
+
+int sensor_comm_ctrl_send_traced(struct sensor_comm_ctrl *ctrl, unsigned int size,
+				struct sensor_comm_ctrl_trace *trace);
 int sensor_comm_ctrl_send(struct sensor_comm_ctrl *ctrl, unsigned int size);
 int sensor_comm_notify(struct sensor_comm_notify *notify);
 int sensor_comm_notify_bypass(struct sensor_comm_notify *notify);

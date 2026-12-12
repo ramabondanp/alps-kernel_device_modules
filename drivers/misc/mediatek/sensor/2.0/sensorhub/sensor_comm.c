@@ -52,7 +52,7 @@ static void sensor_comm_notify_handler(int id, void *data, unsigned int len)
 }
 
 static int sensor_comm_ctrl_seq_send(struct sensor_comm_ctrl *ctrl,
-		unsigned int size)
+		unsigned int size, struct sensor_comm_ctrl_trace *trace)
 {
 	int ret = 0;
 	uint8_t crc = 0;
@@ -63,6 +63,9 @@ static int sensor_comm_ctrl_seq_send(struct sensor_comm_ctrl *ctrl,
 	ctrl->crc8 = tiny_crc8((uint8_t *)ctrl, offsetof(typeof(*ctrl), crc8));
 	ret = ipi_comm_sync(get_ctrl_id(), (unsigned char *)ctrl, size,
 		(unsigned char *)&ack, sizeof(ack));
+	/* An IPI attempt alone says nothing about remote delivery. */
+	if (trace)
+		trace->outcome = ret < 0 ? "ipi_error" : "invalid_ack";
 	if (ret < 0) {
 		if (ret != -EIO)
 			sensor_comm_sequence++;
@@ -83,13 +86,15 @@ static int sensor_comm_ctrl_seq_send(struct sensor_comm_ctrl *ctrl,
 		return -EPROTO;
 	if (ctrl->command != ack.command)
 		return -EPROTO;
+	if (trace)
+		trace->outcome = ack.ret_val < 0 ? "rejected_ack" : "valid_ack";
 	if (ack.ret_val < 0)
 		return -EREMOTEIO;
 	return 0;
 }
 
 static int sensor_comm_ctrl_send_locked(struct sensor_comm_ctrl *ctrl,
-		unsigned int size)
+		unsigned int size, struct sensor_comm_ctrl_trace *trace)
 {
 	int retry = 0, ret = 0;
 	const int max_retry = 10;
@@ -98,14 +103,20 @@ static int sensor_comm_ctrl_send_locked(struct sensor_comm_ctrl *ctrl,
 
 	start_time = ktime_get_boottime_ns();
 	if (!READ_ONCE(scp_status)) {
+		if (trace) {
+			trace->attempts = 0;
+			trace->outcome = "offline_skip";
+		}
 		pr_err_ratelimited("dropped comm %u %u\n",
 			ctrl->sensor_type, ctrl->command);
 		return 0;
 	}
 
 	do {
-		ret = sensor_comm_ctrl_seq_send(ctrl, size);
+		ret = sensor_comm_ctrl_seq_send(ctrl, size, trace);
 	} while (retry++ < max_retry && ret < 0);
+	if (trace)
+		trace->attempts = retry;
 
 	duration = ktime_get_boottime_ns() - start_time;
 	if (duration > timeout)
@@ -114,14 +125,20 @@ static int sensor_comm_ctrl_send_locked(struct sensor_comm_ctrl *ctrl,
 	return ret;
 }
 
-int sensor_comm_ctrl_send(struct sensor_comm_ctrl *ctrl, unsigned int size)
+int sensor_comm_ctrl_send_traced(struct sensor_comm_ctrl *ctrl, unsigned int size,
+				struct sensor_comm_ctrl_trace *trace)
 {
 	int ret = 0;
 
 	mutex_lock(&sensor_comm_lock);
-	ret = sensor_comm_ctrl_send_locked(ctrl, size);
+	ret = sensor_comm_ctrl_send_locked(ctrl, size, trace);
 	mutex_unlock(&sensor_comm_lock);
 	return ret;
+}
+
+int sensor_comm_ctrl_send(struct sensor_comm_ctrl *ctrl, unsigned int size)
+{
+	return sensor_comm_ctrl_send_traced(ctrl, size, NULL);
 }
 
 static int sensor_comm_notify_locked(struct sensor_comm_notify *notify)

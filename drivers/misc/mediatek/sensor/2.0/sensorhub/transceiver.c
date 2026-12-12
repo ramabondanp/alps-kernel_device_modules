@@ -527,8 +527,8 @@ static int transceiver_thread(void *data)
 	return 0;
 }
 
-static int transceiver_comm_with(int sensor_type, int cmd,
-		void *data, uint8_t length)
+static int transceiver_comm_traced(int sensor_type, int cmd, void *data,
+		uint8_t length, struct sensor_comm_ctrl_trace *trace)
 {
 	int ret = 0;
 	struct sensor_comm_ctrl *ctrl = NULL;
@@ -541,9 +541,15 @@ static int transceiver_comm_with(int sensor_type, int cmd,
 	ctrl->length = length;
 	if (length)
 		memcpy(ctrl->data, data, length);
-	ret = sensor_comm_ctrl_send(ctrl, ctrl_size);
+	ret = sensor_comm_ctrl_send_traced(ctrl, ctrl_size, trace);
 	kfree(ctrl);
 	return ret;
+}
+
+static int transceiver_comm_with(int sensor_type, int cmd,
+		void *data, uint8_t length)
+{
+	return transceiver_comm_traced(sensor_type, cmd, data, length, NULL);
 }
 
 static int transceiver_enable(struct hf_device *hf_dev,
@@ -756,17 +762,48 @@ static int transceiver_custom_data(struct hf_device *hfdev,
 		tx_buf, tx_len, rx_buf, rx_len);
 }
 
+static bool trace_nv_sensor(s64 run, uint8_t type)
+{
+	return run && (type == SENSOR_TYPE_LIGHT || type == SENSOR_TYPE_PROXIMITY);
+}
+
+static int transceiver_restore_comm(s64 run, uint8_t type, int cmd, int slot,
+				    void *data, uint8_t length)
+{
+	struct sensor_comm_ctrl_trace trace;
+	int ret;
+
+	if (!trace_nv_sensor(run, type))
+		return transceiver_comm_with(type, cmd, data, length);
+
+	ret = transceiver_comm_traced(type, cmd, data, length, &trace);
+	/* Report the final transport outcome, not application of calibration. */
+	pr_debug("nv_recovery run=%lld type=%u cmd=%d slot=%d len=%u attempts=%u outcome=%s ret=%d\n",
+		 run, type, cmd, slot, length, trace.attempts, trace.outcome, ret);
+	return ret;
+}
+
 static void transceiver_restore_sensor(struct transceiver_device *dev)
 {
+	static atomic64_t recovery_seq = ATOMIC64_INIT(0);
 	int ret = 0, index = 0, flush = 0;
 	uint8_t sensor_type = 0;
 	struct transceiver_state *state = NULL;
+	s64 run = 0;
+
+	if (IS_ENABLED(CONFIG_DYNAMIC_DEBUG) && IS_ENABLED(CONFIG_TRAN_SENSORHUB_SUPPORT)) {
+		run = atomic64_inc_return(&recovery_seq);
+		pr_debug("nv_recovery run=%lld begin supported=%u\n", run, dev->support_size);
+	}
 
 	/* NOTE: config restore all firstly, don't put in one for loop */
 	mutex_lock(&dev->config_lock);
 	for (index = 0; index < dev->support_size; index++) {
 		sensor_type = dev->support_list[index].sensor_type;
 		state = &dev->state[sensor_type];
+		if (trace_nv_sensor(run, sensor_type))
+			pr_debug("nv_recovery run=%lld type=%u slots=%u generic=%d\n",
+				 run, sensor_type, state->nv_cache.count, !!state->config);
 		if (IS_ENABLED(CONFIG_TRAN_SENSORHUB_SUPPORT) &&
 		    state->nv_cache.count > 0) {
 			unsigned int restored = 0;
@@ -778,8 +815,8 @@ static void transceiver_restore_sensor(struct transceiver_device *dev)
 
 				if (!nv)
 					continue;
-				ret = transceiver_comm_with(sensor_type,
-					SENS_COMM_CTRL_CONFIG_CMD,
+				ret = transceiver_restore_comm(run, sensor_type,
+					SENS_COMM_CTRL_CONFIG_CMD, slot,
 					nv->data, nv->length);
 				if (ret < 0)
 					pr_err("restore nv[%u] %u len %u fail %d\n",
@@ -796,8 +833,8 @@ static void transceiver_restore_sensor(struct transceiver_device *dev)
 		}
 		if (!state->config)
 			continue;
-		ret = transceiver_comm_with(sensor_type,
-			SENS_COMM_CTRL_CONFIG_CMD,
+		ret = transceiver_restore_comm(run, sensor_type,
+			SENS_COMM_CTRL_CONFIG_CMD, -1,
 			state->config->data, state->config->length);
 		if (ret < 0)
 			pr_err("restore config %u fail %d\n",
@@ -812,10 +849,14 @@ static void transceiver_restore_sensor(struct transceiver_device *dev)
 		for (index = 0; index < dev->support_size; index++) {
 			sensor_type = dev->support_list[index].sensor_type;
 			state = &dev->state[sensor_type];
-			if (!state->enable)
+			if (!state->enable) {
+				if (trace_nv_sensor(run, sensor_type))
+					pr_debug("nv_recovery run=%lld type=%u enable=not_requested\n",
+						 run, sensor_type);
 				continue;
-			ret = transceiver_comm_with(sensor_type,
-				SENS_COMM_CTRL_ENABLE_CMD,
+			}
+			ret = transceiver_restore_comm(run, sensor_type,
+				SENS_COMM_CTRL_ENABLE_CMD, -1,
 				&state->batch, sizeof(state->batch));
 			if (ret < 0)
 				pr_err("restore enable %u fail %d\n",
@@ -842,6 +883,8 @@ static void transceiver_restore_sensor(struct transceiver_device *dev)
 		}
 	}
 	mutex_unlock(&dev->flush_lock);
+	if (run)
+		pr_debug("nv_recovery run=%lld end\n", run);
 }
 
 static int transceiver_create_manager(struct transceiver_device *dev)
