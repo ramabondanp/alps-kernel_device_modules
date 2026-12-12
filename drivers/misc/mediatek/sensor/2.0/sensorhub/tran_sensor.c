@@ -494,18 +494,17 @@ static ssize_t tran_rgb_proc_write(struct file *file,
 				   const char __user *ubuf,
 				   size_t count, loff_t *ppos)
 {
-	char kbuf[16];
-	int mode;
-	size_t len = min(count, sizeof(kbuf) - 1);
+	char mode;
 
-	if (copy_from_user(kbuf, ubuf, len))
+	/* SP20 reads only the first byte, even for a two-byte write. */
+	if (!count || count > 2)
+		return -EINVAL;
+	if (get_user(mode, ubuf))
 		return -EFAULT;
-	kbuf[len] = '\0';
-
-	if (kstrtoint(strim(kbuf), 10, &mode) < 0)
+	if (mode < '0' || mode > '5')
 		return -EINVAL;
 
-	WRITE_ONCE(g_tran_ctx.debug_mode, mode);
+	WRITE_ONCE(g_tran_ctx.debug_mode, mode - '0');
 	return count;
 }
 
