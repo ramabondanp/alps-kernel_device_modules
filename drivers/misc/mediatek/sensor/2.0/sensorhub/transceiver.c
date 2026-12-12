@@ -762,6 +762,16 @@ static int transceiver_custom_data(struct hf_device *hfdev,
 		tx_buf, tx_len, rx_buf, rx_len);
 }
 
+static bool nv_recovery_trace_enabled(void)
+{
+#if defined(CONFIG_DYNAMIC_DEBUG) || \
+	(defined(CONFIG_DYNAMIC_DEBUG_CORE) && defined(DYNAMIC_DEBUG_MODULE))
+	return IS_ENABLED(CONFIG_TRAN_SENSORHUB_SUPPORT);
+#else
+	return false;
+#endif
+}
+
 static bool trace_nv_sensor(s64 run, uint8_t type)
 {
 	return run && (type == SENSOR_TYPE_LIGHT || type == SENSOR_TYPE_PROXIMITY);
@@ -770,7 +780,9 @@ static bool trace_nv_sensor(s64 run, uint8_t type)
 static int transceiver_restore_comm(s64 run, uint8_t type, int cmd, int slot,
 				    void *data, uint8_t length)
 {
-	struct sensor_comm_ctrl_trace trace;
+	struct sensor_comm_ctrl_trace trace = {
+		.outcome = "alloc_error",
+	};
 	int ret;
 
 	if (!trace_nv_sensor(run, type))
@@ -791,7 +803,7 @@ static void transceiver_restore_sensor(struct transceiver_device *dev)
 	struct transceiver_state *state = NULL;
 	s64 run = 0;
 
-	if (IS_ENABLED(CONFIG_DYNAMIC_DEBUG) && IS_ENABLED(CONFIG_TRAN_SENSORHUB_SUPPORT)) {
+	if (nv_recovery_trace_enabled()) {
 		run = atomic64_inc_return(&recovery_seq);
 		pr_debug("nv_recovery run=%lld begin supported=%u\n", run, dev->support_size);
 	}

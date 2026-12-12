@@ -28,6 +28,7 @@ define_mgk_ddk_ko(
     ],
     hdrs = glob(["**/*.h"]),
     copts = [
+	"-DDYNAMIC_DEBUG_MODULE",
 	"-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/scp/include",
 	"-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/scp/rv",
 	"-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/sensor/2.0/sensorhub",
