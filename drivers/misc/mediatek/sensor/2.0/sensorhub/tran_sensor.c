@@ -67,6 +67,7 @@ struct tran_sensor_ctx {
 	struct work_struct brightness_work;
 
 	atomic_t cwb_active;
+	bool cwb_draining;
 	int cwb_retries;
 	bool last_rgb_valid;
 	struct tran_cwb_rgb_info last_rgb;
@@ -84,6 +85,7 @@ struct tran_sensor_ctx {
 	atomic64_t cwb_rgb_tx_fail;
 	atomic64_t cwb_enable_ok;
 	atomic64_t cwb_enable_fail;
+	atomic64_t cwb_disable_fail;
 	atomic64_t hwc_cwb_ok;
 	atomic64_t hwc_cwb_fail;
 	atomic64_t nv_store_count;
@@ -221,14 +223,41 @@ static enum hrtimer_restart tran_brightness_timer_cb(struct hrtimer *timer)
 	return HRTIMER_RESTART;
 }
 
+/* Called after draining CWB work, or by the ordered CWB worker itself. */
+static int tran_cwb_disable(struct tran_sensor_ctx *ctx)
+{
+	int ret;
+
+	if (!atomic_read(&ctx->cwb_active))
+		return 0;
+
+	ret = transsion_cwb_enable(0, 0);
+	if (ret) {
+		atomic64_inc(&ctx->cwb_disable_fail);
+		pr_warn_ratelimited("cwb disable failed: %d\n", ret);
+	} else {
+		atomic_set(&ctx->cwb_active, 0);
+		ctx->cwb_retries = 0;
+	}
+	return ret;
+}
+
 static void tran_cwb_work_func(struct work_struct *work)
 {
 	struct tran_sensor_ctx *ctx =
 		container_of(work, struct tran_sensor_ctx, cwb_work);
+	bool enable = atomic_read(&ctx->als_enabled);
 	int ret;
 
-	if (!atomic_read(&ctx->als_enabled) || atomic_read(&ctx->cwb_active))
+	if (!READ_ONCE(ctx->probed) || enable == atomic_read(&ctx->cwb_active))
 		return;
+
+	if (!enable) {
+		ret = tran_cwb_disable(ctx);
+		if (!ret)
+			return;
+		goto retry;
+	}
 
 	ret = transsion_cwb_enable(1, 0);
 	if (ret == 0) {
@@ -239,14 +268,16 @@ static void tran_cwb_work_func(struct work_struct *work)
 	}
 
 	atomic64_inc(&ctx->cwb_enable_fail);
-	if (++ctx->cwb_retries < TRAN_CWB_MAX_RETRY &&
-	    atomic_read(&ctx->als_enabled)) {
+retry:
+	if (!READ_ONCE(ctx->probed) || enable != atomic_read(&ctx->als_enabled))
+		return;
+	if (++ctx->cwb_retries < TRAN_CWB_MAX_RETRY) {
 		hrtimer_start(&ctx->cwb_timer,
 			      ms_to_ktime(TRAN_CWB_RETRY_MS),
 			      HRTIMER_MODE_REL);
 	} else {
-		pr_warn_ratelimited("cwb enable failed after %d retries (%d)\n",
-				    ctx->cwb_retries, ret);
+		pr_warn_ratelimited("cwb target=%d failed after %d retries (%d)\n",
+				    enable, ctx->cwb_retries, ret);
 	}
 }
 
@@ -255,13 +286,25 @@ static enum hrtimer_restart tran_cwb_timer_cb(struct hrtimer *timer)
 	struct tran_sensor_ctx *ctx =
 		container_of(timer, struct tran_sensor_ctx, cwb_timer);
 
-	if (!atomic_read(&ctx->als_enabled) || atomic_read(&ctx->cwb_active))
+	if (READ_ONCE(ctx->cwb_draining) || !READ_ONCE(ctx->probed) ||
+	    atomic_read(&ctx->als_enabled) == atomic_read(&ctx->cwb_active))
 		return HRTIMER_NORESTART;
 
 	if (ctx->cwb_wq)
 		queue_work(ctx->cwb_wq, &ctx->cwb_work);
 
 	return HRTIMER_NORESTART;
+}
+
+/* Block timer -> work while draining work -> timer under tran_state_lock. */
+static void tran_cwb_drain(struct tran_sensor_ctx *ctx)
+{
+	WRITE_ONCE(ctx->cwb_draining, true);
+	hrtimer_cancel(&ctx->cwb_timer);
+	cancel_work_sync(&ctx->cwb_work);
+	hrtimer_cancel(&ctx->cwb_timer);
+	WRITE_ONCE(ctx->cwb_draining, false);
+	ctx->cwb_retries = 0;
 }
 
 void tran_sensor_handle_als_enable(bool en)
@@ -281,9 +324,7 @@ void tran_sensor_handle_als_enable(bool en)
 		atomic_set(&ctx->als_enabled, 1);
 
 		if (ctx->cwb_support && ctx->ml_als_support) {
-			hrtimer_cancel(&ctx->cwb_timer);
-			cancel_work_sync(&ctx->cwb_work);
-			ctx->cwb_retries = 0;
+			tran_cwb_drain(ctx);
 			if (!atomic_read(&ctx->cwb_active))
 				hrtimer_start(&ctx->cwb_timer,
 					      ms_to_ktime(TRAN_CWB_RETRY_MS),
@@ -300,11 +341,11 @@ void tran_sensor_handle_als_enable(bool en)
 		hrtimer_cancel(&ctx->brightness_timer);
 		cancel_work_sync(&ctx->brightness_work);
 		if (ctx->cwb_support && ctx->ml_als_support) {
-			hrtimer_cancel(&ctx->cwb_timer);
-			cancel_work_sync(&ctx->cwb_work);
-			hrtimer_cancel(&ctx->cwb_timer);
-			if (atomic_xchg(&ctx->cwb_active, 0))
-				transsion_cwb_enable(0, 0);
+			tran_cwb_drain(ctx);
+			if (tran_cwb_disable(ctx))
+				hrtimer_start(&ctx->cwb_timer,
+					      ms_to_ktime(TRAN_CWB_RETRY_MS),
+					      HRTIMER_MODE_REL);
 		}
 	}
 	mutex_unlock(&tran_state_lock);
@@ -498,7 +539,9 @@ static int tran_stats_proc_show(struct seq_file *m, void *v)
 	seq_printf(m, "cwb_enable ok=%lld fail=%lld active=%d retries=%d\n",
 		   atomic64_read(&ctx->cwb_enable_ok),
 		   atomic64_read(&ctx->cwb_enable_fail),
-		   atomic_read(&ctx->cwb_active), ctx->cwb_retries);
+		   atomic_read(&ctx->cwb_active), READ_ONCE(ctx->cwb_retries));
+	seq_printf(m, "cwb_disable fail=%lld\n",
+		   atomic64_read(&ctx->cwb_disable_fail));
 	seq_printf(m, "hwc_cwb ok=%lld fail=%lld\n",
 		   atomic64_read(&ctx->hwc_cwb_ok),
 		   atomic64_read(&ctx->hwc_cwb_fail));
@@ -551,7 +594,13 @@ static int tran_sensor_probe(struct platform_device *pdev)
 		INIT_WORK(&ctx->cwb_work, tran_cwb_work_func);
 		hrtimer_setup(&ctx->cwb_timer, tran_cwb_timer_cb,
 			      CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-		transsion_cwb_init();
+		ret = transsion_cwb_init();
+		if (ret) {
+			destroy_workqueue(ctx->cwb_wq);
+			ctx->cwb_wq = NULL;
+			ret = -EPROBE_DEFER;
+			goto err_destroy_bwq;
+		}
 		ret = transsion_cwb_registor(0, ctx->ml_roi.x, ctx->ml_roi.y,
 					     ctx->ml_roi.w, ctx->ml_roi.h);
 		if (ret < 0) {
@@ -603,11 +652,9 @@ static void tran_sensor_remove(struct platform_device *pdev)
 	hrtimer_cancel(&ctx->brightness_timer);
 	cancel_work_sync(&ctx->brightness_work);
 	if (ctx->cwb_support && ctx->ml_als_support) {
-		hrtimer_cancel(&ctx->cwb_timer);
-		cancel_work_sync(&ctx->cwb_work);
-		hrtimer_cancel(&ctx->cwb_timer);
-		if (atomic_xchg(&ctx->cwb_active, 0))
-			transsion_cwb_enable(0, 0);
+		tran_cwb_drain(ctx);
+		/* No retry timer on removal; DRM retains the slot for reprobe. */
+		tran_cwb_disable(ctx);
 	}
 	mutex_unlock(&tran_state_lock);
 

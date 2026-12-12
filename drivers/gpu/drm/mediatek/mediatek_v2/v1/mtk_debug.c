@@ -2206,18 +2206,29 @@ static const struct mtk_cwb_funcs user_cwb_funcs = {
 	.copy_done = user_copy_done_function,
 };
 
-static void mtk_drm_cwb_info_init(struct drm_crtc *crtc)
+/* Serialized by tran_cwb_enable_lock, including debug one-shot requests. */
+static bool user_cwb_pending;
+
+static bool mtk_cwb_buffers_ready(const struct mtk_cwb_info *info)
+{
+	int i;
+
+	for (i = 0; i < CWB_BUFFER_NUM; i++)
+		if (IS_ERR_OR_NULL(info->buffer[i].fb))
+			return false;
+
+	return true;
+}
+
+static bool mtk_drm_cwb_info_init(struct drm_crtc *crtc)
 {
 	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
 	int crtc_idx = drm_crtc_index(&mtk_crtc->base), i;
 	struct mtk_drm_private *priv = mtk_crtc->base.dev->dev_private;
 	struct mtk_cwb_info *cwb_info = mtk_crtc->cwb_info;
 
-	if (!cwb_info) {
-		DDPPR_ERR("%s: cwb_info not found\n", __func__);
-		return;
-	} else if (!cwb_info->enable)
-		return;
+	if (!cwb_info)
+		return false;
 
 	cwb_info->count = 0;
 
@@ -2228,6 +2239,7 @@ static void mtk_drm_cwb_info_init(struct drm_crtc *crtc)
 	mtk_crtc_set_width_height(&(cwb_info->src_roi.width), &(cwb_info->src_roi.height),
 		crtc, (cwb_info->scn == WDMA_WRITE_BACK));
 
+	cwb_info->comp = NULL;
 	if (crtc_idx == 0) {
 		if (cwb_info->scn == WDMA_WRITE_BACK) {
 			cwb_info->comp = priv->ddp_comp[DDP_COMPONENT_WDMA0];
@@ -2250,6 +2262,9 @@ static void mtk_drm_cwb_info_init(struct drm_crtc *crtc)
 			cwb_info->comp = priv->ddp_comp[DDP_COMPONENT_WDMA1];
 	}
 
+	if (IS_ERR_OR_NULL(cwb_info->comp))
+		return false;
+
 	if (!cwb_info->buffer[0].dst_roi.width ||
 		!cwb_info->buffer[0].dst_roi.height) {
 		for (i = 0; i < CWB_BUFFER_NUM; i++) {
@@ -2258,15 +2273,19 @@ static void mtk_drm_cwb_info_init(struct drm_crtc *crtc)
 		}
 	}
 
-	/*alloc && config two fb*/
+	/* Allocate the framebuffer ring on first use. */
 	if (!cwb_info->buffer[0].fb)
 		set_cwb_info_buffer(crtc, 0);
+
+	if (!mtk_cwb_buffers_ready(cwb_info))
+		return false;
 
 	DDPMSG("[capture] enable capture, roi:(%d,%d,%d,%d)\n",
 		cwb_info->buffer[0].dst_roi.x,
 		cwb_info->buffer[0].dst_roi.y,
 		cwb_info->buffer[0].dst_roi.width,
 		cwb_info->buffer[0].dst_roi.height);
+	return true;
 }
 
 bool mtk_drm_cwb_enable(int en,
@@ -2276,6 +2295,7 @@ bool mtk_drm_cwb_enable(int en,
 	struct drm_crtc *crtc;
 	struct mtk_drm_crtc *mtk_crtc;
 	struct mtk_cwb_info *cwb_info;
+	bool ok = false;
 
 	if (IS_ERR_OR_NULL(drm_dev)) {
 		DDPPR_ERR("%s, invalid drm dev\n", __func__);
@@ -2290,38 +2310,44 @@ bool mtk_drm_cwb_enable(int en,
 	}
 	mtk_crtc = to_mtk_crtc(crtc);
 
-	if (!mtk_crtc->cwb_info) {
-		mtk_crtc->cwb_info = kzalloc(sizeof(struct mtk_cwb_info),
-			GFP_KERNEL);
-		DDPMSG("%s: need allocate memory\n", __func__);
+	/* Serialize owner publication with both CRTC setup and frame copy. */
+	DDP_MUTEX_LOCK(&mtk_crtc->lock, __func__, __LINE__);
+	DDP_MUTEX_LOCK(&mtk_crtc->cwb_lock, __func__, __LINE__);
+	if (!mtk_crtc->cwb_info && !en) {
+		ok = true;
+		goto out_unlock;
 	}
-	if (!mtk_crtc->cwb_info) {
-		DDPPR_ERR("%s: allocate memory fail\n", __func__);
-		return false;
-	}
-
+	if (!mtk_crtc->cwb_info)
+		mtk_crtc->cwb_info = kzalloc(sizeof(*cwb_info), GFP_KERNEL);
 	cwb_info = mtk_crtc->cwb_info;
+	if (!cwb_info)
+		goto out_unlock;
+
+	/* Never claim or tear down another capture client's session. */
+	if (user_cwb_pending || (cwb_info->enable && cwb_info->funcs != funcs))
+		goto out_unlock;
 	if (cwb_info->enable == en) {
-		DDPMSG("[capture] en:%d already effective\n", en);
-		return true;
+		ok = !en || mtk_cwb_buffers_ready(cwb_info);
+		goto out_unlock;
 	}
+	/* The allocator rolls back the full ring on failure. Publish last. */
+	if (en && !mtk_drm_cwb_info_init(crtc))
+		goto out_unlock;
+
 	cwb_info->funcs = funcs;
 	cwb_info->type = type;
-
-	DDP_MUTEX_LOCK(&mtk_crtc->lock, __func__, __LINE__);
 	cwb_info->enable = en;
-	if (en)
-		mtk_drm_cwb_info_init(crtc);
-	else
-		DDPMSG("[capture] disable capture");
 	cwb_buffer_idx = 0;
 	cwb_output_index = 0;
+	ok = true;
+out_unlock:
+	DDP_MUTEX_UNLOCK(&mtk_crtc->cwb_lock, __func__, __LINE__);
 	DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
-
-	return true;
+	return ok;
 }
 
-bool mtk_drm_set_cwb_roi(struct mtk_rect rect)
+static bool mtk_drm_set_cwb_roi(struct mtk_rect rect,
+				const struct mtk_cwb_funcs *funcs)
 {
 	struct drm_crtc *crtc;
 	struct mtk_drm_crtc *mtk_crtc;
@@ -2353,6 +2379,10 @@ bool mtk_drm_set_cwb_roi(struct mtk_rect rect)
 		return false;
 	}
 	cwb_info = mtk_crtc->cwb_info;
+	if (user_cwb_pending || (cwb_info->enable && cwb_info->funcs != funcs)) {
+		DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
+		return false;
+	}
 
 	if (cwb_info->scn == NONE)
 		cwb_info->scn = WDMA_WRITE_BACK;
@@ -2375,6 +2405,11 @@ bool mtk_drm_set_cwb_roi(struct mtk_rect rect)
 
 	if (!cwb_info->buffer[0].fb)
 		set_cwb_info_buffer(crtc, 0);
+
+	if (!mtk_cwb_buffers_ready(cwb_info)) {
+		DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
+		return false;
+	}
 
 	/* update roi */
 	for (i = 0; i < CWB_BUFFER_NUM; i++) {
@@ -2585,10 +2620,24 @@ static const struct mtk_cwb_funcs tran_cwb_funcs = {
 
 int transsion_cwb_init(void)
 {
+	bool stopped;
+
+	mutex_lock(&tran_cwb_enable_lock);
+	/* A failed remove must not silently discard a still-active slot. */
+	if (tran_cwb_active_lcm >= 0) {
+		mtk_vidle_user_power_keep(DISP_VIDLE_USER_CRTC);
+		stopped = mtk_drm_cwb_enable(0, &tran_cwb_funcs, IMAGE_ONLY);
+		mtk_vidle_user_power_release(DISP_VIDLE_USER_CRTC);
+		if (!stopped) {
+			mutex_unlock(&tran_cwb_enable_lock);
+			return -EAGAIN;
+		}
+	}
 	mutex_lock(&tran_cwb_rgb_mutex);
+	WRITE_ONCE(tran_cwb_active_lcm, -1);
 	memset(tran_cwb_slots, 0, sizeof(tran_cwb_slots));
-	tran_cwb_active_lcm = -1;
 	mutex_unlock(&tran_cwb_rgb_mutex);
+	mutex_unlock(&tran_cwb_enable_lock);
 	return 0;
 }
 EXPORT_SYMBOL_GPL(transsion_cwb_init);
@@ -2631,31 +2680,24 @@ int transsion_cwb_enable(int en, int lcm_id)
 	roi = tran_cwb_slots[lcm_id].roi;
 	mutex_unlock(&tran_cwb_rgb_mutex);
 
+	if (tran_cwb_active_lcm >= 0 && tran_cwb_active_lcm != lcm_id) {
+		ret = -EBUSY;
+		goto out_unlock;
+	}
+	if (!en && tran_cwb_active_lcm < 0)
+		goto out_unlock;
+
 	/*
-	 * Keep display power voted over the complete CWB setup, matching the
-	 * stock Transsion wrapper. The MTK CWB helpers only vote around their
-	 * individual lock windows.
+	 * The CRTC obtains tran_cwb_buffer via get_buffer. The one-shot
+	 * user_buffer path belongs to clients without that callback.
+	 * Publish the new slot only after the complete transition succeeds.
 	 */
 	mtk_vidle_user_power_keep(DISP_VIDLE_USER_CRTC);
-
-	if (en) {
-		WRITE_ONCE(tran_cwb_active_lcm, lcm_id);
-		if (!mtk_drm_set_cwb_roi(roi) ||
-		    !mtk_drm_cwb_enable(1, &tran_cwb_funcs, IMAGE_ONLY)) {
-			WRITE_ONCE(tran_cwb_active_lcm, -1);
-			ret = -EAGAIN;
-			goto out_power;
-		}
-		mtk_drm_set_cwb_user_buf(tran_cwb_buffer, IMAGE_ONLY);
-	} else {
-		if (!mtk_drm_cwb_enable(0, &tran_cwb_funcs, IMAGE_ONLY)) {
-			ret = -EAGAIN;
-			goto out_power;
-		}
-		WRITE_ONCE(tran_cwb_active_lcm, -1);
-	}
-
-out_power:
+	if ((en && !mtk_drm_set_cwb_roi(roi, &tran_cwb_funcs)) ||
+	    !mtk_drm_cwb_enable(!!en, &tran_cwb_funcs, IMAGE_ONLY))
+		ret = -EAGAIN;
+	else
+		WRITE_ONCE(tran_cwb_active_lcm, en ? lcm_id : -1);
 	mtk_vidle_user_power_release(DISP_VIDLE_USER_CRTC);
 out_unlock:
 	mutex_unlock(&tran_cwb_enable_lock);
@@ -4512,7 +4554,9 @@ static void process_dbg_opt(const char *opt)
 			return;
 		}
 
+		mutex_lock(&tran_cwb_enable_lock);
 		mtk_drm_cwb_enable(enable, &user_cwb_funcs, IMAGE_ONLY);
+		mutex_unlock(&tran_cwb_enable_lock);
 	} else if (strncmp(opt, "cwb_roi:", 8) == 0) {
 		unsigned int ret, offset_x, offset_y, clip_w, clip_h;
 		struct mtk_rect rect;
@@ -4529,7 +4573,9 @@ static void process_dbg_opt(const char *opt)
 		rect.width = clip_w;
 		rect.height = clip_h;
 
-		mtk_drm_set_cwb_roi(rect);
+		mutex_lock(&tran_cwb_enable_lock);
+		mtk_drm_set_cwb_roi(rect, &user_cwb_funcs);
+		mutex_unlock(&tran_cwb_enable_lock);
 	} else if (strncmp(opt, "cwb:", 4) == 0) {
 		unsigned int ret, enable, offset_x, offset_y;
 		unsigned int clip_w, clip_h;
@@ -4548,8 +4594,10 @@ static void process_dbg_opt(const char *opt)
 		rect.width = clip_w;
 		rect.height = clip_h;
 
-		mtk_drm_set_cwb_roi(rect);
-		mtk_drm_cwb_enable(enable, &user_cwb_funcs, IMAGE_ONLY);
+		mutex_lock(&tran_cwb_enable_lock);
+		if (mtk_drm_set_cwb_roi(rect, &user_cwb_funcs) || !enable)
+			mtk_drm_cwb_enable(enable, &user_cwb_funcs, IMAGE_ONLY);
+		mutex_unlock(&tran_cwb_enable_lock);
 	} else if (strncmp(opt, "cwb_get_buffer", 14) == 0) {
 		u8 *user_buffer;
 		struct drm_crtc *crtc;
@@ -4567,21 +4615,33 @@ static void process_dbg_opt(const char *opt)
 		}
 
 		mtk_crtc = to_mtk_crtc(crtc);
-		cwb_info = mtk_crtc->cwb_info;
-		if (!cwb_info)
-			return;
-
+		mutex_lock(&tran_cwb_enable_lock);
 		DDP_MUTEX_LOCK(&mtk_crtc->lock, __func__, __LINE__);
+		cwb_info = mtk_crtc->cwb_info;
+		if (user_cwb_pending || !cwb_info || !cwb_info->enable ||
+		    cwb_info->funcs != &user_cwb_funcs || !mtk_cwb_buffers_ready(cwb_info)) {
+			DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
+			mutex_unlock(&tran_cwb_enable_lock);
+			return;
+		}
 		width = cwb_info->src_roi.width;
 		height = cwb_info->src_roi.height;
 		Bpp = mtk_get_format_bpp(cwb_info->buffer[0].fb->format->format);
 		size = sizeof(u8) * width * height * Bpp;
 		user_buffer = vmalloc(size);
-		mtk_drm_set_cwb_user_buf((void *)user_buffer, IMAGE_ONLY);
+		if (!user_buffer || !mtk_drm_set_cwb_user_buf(user_buffer, IMAGE_ONLY)) {
+			DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
+			mutex_unlock(&tran_cwb_enable_lock);
+			vfree(user_buffer);
+			return;
+		}
+		user_cwb_pending = true;
 		DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
+		mutex_unlock(&tran_cwb_enable_lock);
 		DDPMSG("[capture] wait frame complete\n");
 		ret = wait_for_completion_interruptible_timeout(&cwb_cmp,
 			msecs_to_jiffies(3000));
+		mutex_lock(&tran_cwb_enable_lock);
 		if (ret > 0)
 			DDPMSG("[capture] frame complete done\n");
 		else {
@@ -4592,6 +4652,8 @@ static void process_dbg_opt(const char *opt)
 		}
 		vfree(user_buffer);
 		reinit_completion(&cwb_cmp);
+		user_cwb_pending = false;
+		mutex_unlock(&tran_cwb_enable_lock);
 	} else if (strncmp(opt, "cwb_change_path:", 16) == 0) {
 		int path, ret;
 		struct drm_crtc *crtc;
@@ -4611,13 +4673,13 @@ static void process_dbg_opt(const char *opt)
 			return;
 		}
 		mtk_crtc = to_mtk_crtc(crtc);
-		if (!mtk_crtc->cwb_info) {
-			mtk_crtc->cwb_info = kzalloc(sizeof(struct mtk_cwb_info),
-				GFP_KERNEL);
-			DDPMSG("%s: need allocate memory\n", __func__);
-		}
-		cwb_info = mtk_crtc->cwb_info;
+		mutex_lock(&tran_cwb_enable_lock);
 		DDP_MUTEX_LOCK(&mtk_crtc->lock, __func__, __LINE__);
+		if (!mtk_crtc->cwb_info)
+			mtk_crtc->cwb_info = kzalloc(sizeof(*cwb_info), GFP_KERNEL);
+		cwb_info = mtk_crtc->cwb_info;
+		if (!cwb_info || cwb_info->enable)
+			goto out_cwb_path;
 
 		if (path == 0)
 			cwb_info->scn = WDMA_WRITE_BACK;
@@ -4626,10 +4688,13 @@ static void process_dbg_opt(const char *opt)
 		else if (path == 3)
 			cwb_info->scn = WDMA_WRITE_BACK_EXDMA_DL;
 
+out_cwb_path:
 		DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
+		mutex_unlock(&tran_cwb_enable_lock);
 
 	} else if (strncmp(opt, "cwb_change_color_format:", 24) == 0) {
-		int ret, color;
+		int ret, color, i;
+		struct mtk_cwb_info *cwb_info;
 		struct drm_crtc *crtc;
 		struct mtk_drm_crtc *mtk_crtc;
 
@@ -4647,17 +4712,26 @@ static void process_dbg_opt(const char *opt)
 			return;
 		}
 		mtk_crtc = to_mtk_crtc(crtc);
+		mutex_lock(&tran_cwb_enable_lock);
 		DDP_MUTEX_LOCK(&mtk_crtc->lock, __func__, __LINE__);
+		if (!mtk_crtc->cwb_info)
+			mtk_crtc->cwb_info = kzalloc(sizeof(*cwb_info), GFP_KERNEL);
+		cwb_info = mtk_crtc->cwb_info;
+		if (!cwb_info || cwb_info->enable)
+			goto out_cwb_format;
 
-		if (!mtk_crtc->cwb_info) {
-			mtk_crtc->cwb_info = kzalloc(sizeof(struct mtk_cwb_info), GFP_KERNEL);
-		} else if (mtk_crtc->cwb_info && mtk_crtc->cwb_info->buffer[0].fb != NULL) {
-			drm_framebuffer_put(mtk_crtc->cwb_info->buffer[0].fb);
-			drm_framebuffer_put(mtk_crtc->cwb_info->buffer[1].fb);
+		DDP_MUTEX_LOCK(&mtk_crtc->cwb_lock, __func__, __LINE__);
+		for (i = 0; i < CWB_BUFFER_NUM; i++) {
+			if (cwb_info->buffer[i].fb) {
+				drm_framebuffer_put(cwb_info->buffer[i].fb);
+				cwb_info->buffer[i].fb = NULL;
+			}
 		}
 		set_cwb_info_buffer(crtc, color);
-
+		DDP_MUTEX_UNLOCK(&mtk_crtc->cwb_lock, __func__, __LINE__);
+out_cwb_format:
 		DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
+		mutex_unlock(&tran_cwb_enable_lock);
 
 	} else if (strncmp(opt, "fake_wcg", 8) == 0) {
 		unsigned int fake_hdr_en = 0;

@@ -21730,7 +21730,7 @@ static void mtk_drm_cwb_give_buf(struct drm_crtc *crtc)
 	int ubuf_px = 0, write_done_px = 0, copy_ret;
 
 	DDP_MUTEX_LOCK(&mtk_crtc->lock, __func__, __LINE__);
-	if (!mtk_crtc->enabled) {
+	if (!mtk_crtc->enabled || !mtk_crtc->cwb_info || !mtk_crtc->cwb_info->enable) {
 		DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
 		return;
 	}
@@ -21800,20 +21800,25 @@ static void mtk_drm_cwb_give_buf(struct drm_crtc *crtc)
 
 	//2. idx change
 	cwb_info->buf_idx = next_idx;
+
+	/*
+	 * Hand off the owner and buffer snapshot without a gap. Writers take
+	 * CRTC then CWB; neither copy_done callback takes the CRTC lock.
+	 */
+	DDP_MUTEX_LOCK(&mtk_crtc->cwb_lock, __func__, __LINE__);
 	DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
 
 	//3. copy target_buf_idx context
-	DDP_MUTEX_LOCK(&mtk_crtc->cwb_lock, __func__, __LINE__);
 	copy_ret = mtk_drm_cwb_copy_buf(crtc, cwb_info, user_buffer, target_idx);
 	if (!copy_ret)
 		mtk_dprec_mmp_dump_cwb_buffer(crtc, user_buffer, target_idx);
-	DDP_MUTEX_UNLOCK(&mtk_crtc->cwb_lock, __func__, __LINE__);
 
 	//4. notify user
 	if (!copy_ret && funcs && funcs->copy_done)
 		funcs->copy_done(user_buffer, cwb_info->type);
 	else if (!funcs || !funcs->copy_done)
 		DDPPR_ERR("User has no notify callback funciton/n");
+	DDP_MUTEX_UNLOCK(&mtk_crtc->cwb_lock, __func__, __LINE__);
 }
 
 static int mtk_drm_cwb_monitor_thread(void *data)
