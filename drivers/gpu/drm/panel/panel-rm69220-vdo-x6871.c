@@ -524,7 +524,7 @@ static struct LCM_setting_table lcm_init_table_a[] = {
 	{0xfffc, 20, {}},
 };
 
-static void lcm_panel_init(struct lcm *ctx)
+static int lcm_panel_init(struct lcm *ctx)
 {
 	pr_info("[LCM] %s begin\n", __func__);
 #if IS_ENABLED(CONFIG_PXLW_IRIS)
@@ -536,7 +536,7 @@ static void lcm_panel_init(struct lcm *ctx)
 	if (IS_ERR(ctx->reset_gpio)) {
 		dev_err(ctx->dev, "%s: cannot get reset_gpio %ld\n",
 			__func__, PTR_ERR(ctx->reset_gpio));
-		return;
+		return PTR_ERR(ctx->reset_gpio);
 	}
 	/* Urutan reset mengikuti driver panel vendor revisi A. */
 	gpiod_set_value(ctx->reset_gpio, 1);
@@ -553,11 +553,18 @@ static void lcm_panel_init(struct lcm *ctx)
 #endif
 	push_init_table_cpu(ctx, lcm_init_table_a, ARRAY_SIZE(lcm_init_table_a));
 #if IS_ENABLED(CONFIG_PXLW_IRIS)
-	if (iris_is_chip_supported())
-		iris_set_valid(4);
+	if (iris_is_chip_supported()) {
+		if (ctx->error < 0) {
+			iris_disable(NULL);
+			iris_set_valid(2);
+		} else {
+			iris_set_valid(4);
+		}
+	}
 #endif
 
 	pr_info("[LCM] %s end error=%d\n", __func__, ctx->error);
+	return ctx->error;
 }
 
 static int panel_ext_lcm_power_set(struct drm_panel *panel, int on);
@@ -621,12 +628,16 @@ static int lcm_prepare(struct drm_panel *panel)
 	 * vendor, jadi rail vddi/dvdd/vci dinyalakan di sini sebelum panel
 	 * di-reset (urutan sama dengan log vendor: power_set 1 -> prepare).
 	 */
-	panel_ext_lcm_power_set(panel, 1);
-	lcm_panel_init(ctx);
-
-	ret = ctx->error;
+	ret = panel_ext_lcm_power_set(panel, 1);
 	if (ret < 0)
-		lcm_unprepare(panel);
+		return ret;
+
+	ret = lcm_panel_init(ctx);
+	if (ret < 0) {
+		panel_ext_lcm_power_set(panel, 0);
+		ctx->error = 0;
+		return ret;
+	}
 
 	ctx->prepared = true;
 
@@ -733,20 +744,20 @@ static int panel_ext_lcm_power_set(struct drm_panel *panel, int on)
 
 	if (IS_ERR_OR_NULL(ctx->dvdd_regulator)) {
 		ctx->dvdd_regulator = devm_regulator_get(ctx->dev, "dvdd");
-		if (IS_ERR_OR_NULL(ctx->dvdd_regulator)) {
+		if (IS_ERR(ctx->dvdd_regulator)) {
 			ret = PTR_ERR(ctx->dvdd_regulator);
 			dev_err(ctx->dev, "<%s,%d> lcm dvdd get fail!ret[%d].\n", __func__, __LINE__, ret);
-			return 0;
+			return ret;
 		}
 	}
 
 	if (IS_ERR_OR_NULL(ctx->vci_regulator)) {
 		ctx->vci_regulator = devm_regulator_get(ctx->dev, "vci");
 
-		if (IS_ERR_OR_NULL(ctx->vci_regulator)) {
+		if (IS_ERR(ctx->vci_regulator)) {
 			ret = PTR_ERR(ctx->vci_regulator);
 			dev_err(ctx->dev, "<%s,%d> lcm vci get fail!ret[%d].\n", __func__, __LINE__, ret);
-			return 0;
+			return ret;
 		}
 	}
 
@@ -759,22 +770,24 @@ static int panel_ext_lcm_power_set(struct drm_panel *panel, int on)
 			mdelay(101 - time_diff);
 
 		ctx->vddi_gpio = devm_gpiod_get(ctx->dev, "vddi", GPIOD_OUT_HIGH);
+		if (IS_ERR(ctx->vddi_gpio))
+			return PTR_ERR(ctx->vddi_gpio);
 		gpiod_set_value(ctx->vddi_gpio, 1);
 		devm_gpiod_put(ctx->dev, ctx->vddi_gpio);
 		mdelay(2);
 		ret = regulator_set_voltage(ctx->dvdd_regulator, 1254000, 1254000);
 		if (ret < 0)
-			dev_err(ctx->dev, "<%s:%d>set lcm dvdd vol error!ret[%d]\n", __func__, __LINE__, ret);
+			return ret;
 		ret = regulator_enable(ctx->dvdd_regulator);
 		if (ret < 0)
-			dev_err(ctx->dev, "<%s:%d>enable lcm dvdd error!ret[%d]\n", __func__, __LINE__, ret);
+			return ret;
 		mdelay(2);
 		ret = regulator_set_voltage(ctx->vci_regulator, 3000000, 3000000);
 		if (ret < 0)
-			dev_err(ctx->dev, "<%s:%d>set lcm vci vol error!ret[%d]\n", __func__, __LINE__, ret);
+			goto err_disable_dvdd;
 		ret = regulator_enable(ctx->vci_regulator);
 		if (ret < 0)
-			dev_err(ctx->dev, "<%s:%d>enable lcm vci error!ret[%d]\n", __func__, __LINE__, ret);
+			goto err_disable_dvdd;
 	} else {
 		ctx->reset_gpio = devm_gpiod_get(ctx->dev, "reset", GPIOD_OUT_LOW);
 		if (!IS_ERR(ctx->reset_gpio)) {
@@ -802,6 +815,11 @@ static int panel_ext_lcm_power_set(struct drm_panel *panel, int on)
 		lcm_unprepare_time = jiffies_to_msecs(jiffies);
 	}
 	return 0;
+
+err_disable_dvdd:
+	if (regulator_disable(ctx->dvdd_regulator))
+		dev_warn(ctx->dev, "cannot roll back dvdd after vci failure\n");
+	return ret;
 }
 static int panel_doze_enable(struct drm_panel *panel,
 			void *dsi, dcs_write_gce cb, void *handle)
@@ -1485,9 +1503,9 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 
 	ctx->reset_gpio = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
 	if (IS_ERR(ctx->reset_gpio)) {
-		dev_err(dev, "%s: cannot get reset-gpios %ld\n",
-			__func__, PTR_ERR(ctx->reset_gpio));
-		return PTR_ERR(ctx->reset_gpio);
+		ret = PTR_ERR(ctx->reset_gpio);
+		dev_err(dev, "%s: cannot get reset-gpios %d\n", __func__, ret);
+		goto err_disable_regulators;
 	}
 	devm_gpiod_put(dev, ctx->reset_gpio);
 
@@ -1501,17 +1519,26 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 
 	ret = mipi_dsi_attach(dsi);
 	if (ret < 0)
-		drm_panel_remove(&ctx->panel);
+		goto err_remove_panel;
 
 	ret = mtk_panel_ext_create(dev, &ext_params, &ext_funcs, &ctx->panel);
 	if (ret < 0)
-		return ret;
+		goto err_detach_dsi;
 #if LCM_MIPISWITCH_TE_DELAY
 	ctx->lcm_dst_datarate = ext_params_120hz.data_rate;
 #endif
 
 	pr_info("%s-\n", __func__);
 
+	return 0;
+
+err_detach_dsi:
+	mipi_dsi_detach(dsi);
+err_remove_panel:
+	drm_panel_remove(&ctx->panel);
+err_disable_regulators:
+	regulator_disable(ctx->vci_regulator);
+	regulator_disable(ctx->dvdd_regulator);
 	return ret;
 }
 
