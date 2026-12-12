@@ -23,6 +23,7 @@
 #include <drm/drm_framebuffer.h>
 #include "mtk_dump.h"
 #include "mtk_debug.h"
+#include "mtk_panel_hbm.h"
 #include "tran_cwb.h"
 #include "mtk_drm_crtc.h"
 #include "mtk_drm_mmp.h"
@@ -846,6 +847,22 @@ int mtkfb_set_aod_backlight_level(unsigned int level)
 	return ret;
 }
 EXPORT_SYMBOL(mtkfb_set_aod_backlight_level);
+
+int mtkfb_set_panel_hbm(bool en)
+{
+	struct drm_crtc *crtc;
+
+	if (IS_ERR_OR_NULL(drm_dev))
+		return -ENODEV;
+
+	/* The built-in panel is on the first CRTC. */
+	crtc = drm_crtc_from_index(drm_dev, 0);
+	if (!crtc)
+		return -ENODEV;
+
+	return mtk_drm_crtc_request_panel_hbm(crtc, en);
+}
+EXPORT_SYMBOL_GPL(mtkfb_set_panel_hbm);
 
 void mtkfb_set_partial_roi_highlight(int en)
 {

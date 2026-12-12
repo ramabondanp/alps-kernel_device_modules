@@ -3820,6 +3820,41 @@ int mtk_drm_crtc_hbm_wait(struct drm_crtc *crtc, bool en)
 	return 0;
 }
 
+static bool mtk_drm_crtc_panel_hbm_wanted(struct mtk_drm_crtc *mtk_crtc)
+{
+	struct drm_crtc_state *state = mtk_crtc->base.state;
+
+	lockdep_assert_held(&mtk_crtc->lock);
+
+	return mtk_crtc->panel_hbm_req ||
+	       (state && to_mtk_crtc_state(state)->prop_val[CRTC_PROP_HBM_ENABLE]);
+}
+
+/*
+ * Hold the panel in HBM on top of the HBM_ENABLE property. The request
+ * survives atomic commits and ends when released or when the CRTC turns off.
+ */
+int mtk_drm_crtc_request_panel_hbm(struct drm_crtc *crtc, bool en)
+{
+	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
+	bool hbm_en;
+	int ret;
+
+	DDP_MUTEX_LOCK(&mtk_crtc->lock, __func__, __LINE__);
+
+	mtk_crtc->panel_hbm_req = en;
+	hbm_en = mtk_drm_crtc_panel_hbm_wanted(mtk_crtc);
+	ret = mtk_drm_crtc_set_panel_hbm(crtc, hbm_en);
+	if (!ret)
+		ret = mtk_drm_crtc_hbm_wait(crtc, hbm_en);
+	if (ret)
+		mtk_crtc->panel_hbm_req = false;
+
+	DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
+
+	return ret;
+}
+
 void mtk_drm_crtc_disable_vblank(struct drm_crtc *crtc)
 {
 	struct drm_device *drm = crtc->dev;
@@ -16430,6 +16465,7 @@ void mtk_drm_crtc_disable(struct drm_crtc *crtc, bool need_wait)
 	mtk_dbi_count_timer_disable(crtc);
 
 	/* 11. set CRTC SW status */
+	mtk_crtc->panel_hbm_req = false;
 	mtk_crtc_set_status(crtc, false);
 
 end:
@@ -20672,9 +20708,8 @@ static void mtk_drm_crtc_atomic_flush(struct drm_crtc *crtc,
 		mtk_crtc->pending_planes = true;
 
 	if (mtk_drm_helper_get_opt(priv->helper_opt, MTK_DRM_OPT_HBM)) {
-		bool hbm_en = false;
+		bool hbm_en = mtk_drm_crtc_panel_hbm_wanted(mtk_crtc);
 
-		hbm_en = (bool)mtk_crtc_state->prop_val[CRTC_PROP_HBM_ENABLE];
 		mtk_drm_crtc_set_panel_hbm(crtc, hbm_en);
 		mtk_drm_crtc_hbm_wait(crtc, hbm_en);
 

@@ -1104,6 +1104,7 @@ struct dbi_count_data {
 struct mtk_drm_crtc {
 	struct drm_crtc base;
 	bool enabled;
+	bool panel_hbm_req;	/* protected by lock */
 	unsigned int bpc;
 	bool pending_needs_vblank;
 	struct mutex lock;
@@ -1620,6 +1621,7 @@ unsigned int dual_pipe_comp_mapping(unsigned int mmsys_id, unsigned int comp_id)
 
 int mtk_drm_crtc_set_panel_hbm(struct drm_crtc *crtc, bool en);
 int mtk_drm_crtc_hbm_wait(struct drm_crtc *crtc, bool en);
+int mtk_drm_crtc_request_panel_hbm(struct drm_crtc *crtc, bool en);
 
 unsigned int mtk_get_mmsys_id(struct drm_crtc *crtc);
 int mtk_crtc_ability_chk(struct mtk_drm_crtc *mtk_crtc, enum MTK_CRTC_ABILITY ability);
