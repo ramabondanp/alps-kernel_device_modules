@@ -1267,7 +1267,7 @@ void ccci_md_mem_reserve(void)
 #ifdef CONFIG_OF_RESERVED_MEM
 #define CCCI_MD1_MEM_RESERVED_KEY "mediatek,reserve-memory-ccci_md1"
 
-int ccci_reserve_mem_of_init(struct reserved_mem *rmem)
+static int ccci_reserve_mem_of_init(unsigned long node, struct reserved_mem *rmem)
 {
 	phys_addr_t rptr = 0;
 	unsigned int rsize = 0;
@@ -1283,8 +1283,12 @@ int ccci_reserve_mem_of_init(struct reserved_mem *rmem)
 	return 0;
 }
 
+static struct reserved_mem_ops ccci_rmem_ops = {
+	.node_init = ccci_reserve_mem_of_init,
+};
+
 RESERVEDMEM_OF_DECLARE(ccci_reserve_mem_md1_init,
-	CCCI_MD1_MEM_RESERVED_KEY, ccci_reserve_mem_of_init);
+	CCCI_MD1_MEM_RESERVED_KEY, &ccci_rmem_ops);
 
 #endif
 

@@ -2106,7 +2106,7 @@ struct device *vcp_get_io_device(enum VCP_IOMMU_DEV io_num)
 
 #if VCP_RESERVED_MEM && defined(CONFIG_OF_RESERVED_MEM)
 #define VCP_MEM_RESERVED_KEY "mediatek,reserve-memory-vcp_share"
-int vcp_reserve_mem_of_init(struct reserved_mem *rmem)
+static int vcp_reserve_mem_of_init(unsigned long node, struct reserved_mem *rmem)
 {
 	pr_notice("[VCP]%s %pa %pa\n", __func__, &rmem->base, &rmem->size);
 	vcp_mem_base_phys = (phys_addr_t) rmem->base;
@@ -2115,8 +2115,12 @@ int vcp_reserve_mem_of_init(struct reserved_mem *rmem)
 	return 0;
 }
 
+static struct reserved_mem_ops vcp_rmem_ops = {
+	.node_init = vcp_reserve_mem_of_init,
+};
+
 RESERVEDMEM_OF_DECLARE(vcp_reserve_mem_init
-			, VCP_MEM_RESERVED_KEY, vcp_reserve_mem_of_init);
+			, VCP_MEM_RESERVED_KEY, &vcp_rmem_ops);
 #endif  // VCP_RESERVED_MEM && defined(CONFIG_OF_RESERVED_MEM)
 
 phys_addr_t vcp_get_reserve_mem_phys(enum vcp_reserve_mem_id_t id)

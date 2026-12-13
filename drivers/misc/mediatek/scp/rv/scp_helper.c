@@ -1645,7 +1645,7 @@ static int create_files(void)
 
 #if SCP_RESERVED_MEM && defined(CONFIG_OF_RESERVED_MEM)
 #define SCP_MEM_RESERVED_KEY "mediatek,reserve-memory-scp_share"
-int scp_reserve_mem_of_init(struct reserved_mem *rmem)
+static int scp_reserve_mem_of_init(unsigned long node, struct reserved_mem *rmem)
 {
 	pr_usrdebug("[SCP]%s %pa %pa\n", __func__, &rmem->base, &rmem->size);
 	scp_mem_base_phys = (phys_addr_t) rmem->base;
@@ -1654,8 +1654,12 @@ int scp_reserve_mem_of_init(struct reserved_mem *rmem)
 	return 0;
 }
 
+static struct reserved_mem_ops scp_rmem_ops = {
+	.node_init = scp_reserve_mem_of_init,
+};
+
 RESERVEDMEM_OF_DECLARE(scp_reserve_mem_init
-			, SCP_MEM_RESERVED_KEY, scp_reserve_mem_of_init);
+			, SCP_MEM_RESERVED_KEY, &scp_rmem_ops);
 #endif  // SCP_RESERVED_MEM && defined(CONFIG_OF_RESERVED_MEM)
 
 phys_addr_t scp_get_reserve_mem_phys(enum scp_reserve_mem_id_t id)

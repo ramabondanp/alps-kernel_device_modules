@@ -35,7 +35,7 @@ int gpueb_mem_num;
 struct gpueb_reserve_mblock *gpueb_reserve_mblock_ary;
 const char *gpueb_reserve_mblock_ary_name[20];
 
-int gpueb_reserve_mem_of_init(struct reserved_mem *rmem)
+static int gpueb_reserve_mem_of_init(unsigned long node, struct reserved_mem *rmem)
 {
 	gpueb_log_d(GPUEB_TAG, "%pa %pa", &rmem->base, &rmem->size);
 	gpueb_mem_base_phys = (phys_addr_t) rmem->base;
@@ -43,8 +43,12 @@ int gpueb_reserve_mem_of_init(struct reserved_mem *rmem)
 
 	return 0;
 }
+static struct reserved_mem_ops gpueb_rmem_ops = {
+	.node_init = gpueb_reserve_mem_of_init,
+};
+
 RESERVEDMEM_OF_DECLARE(gpueb_reserve_mem_init,
-		GPUEB_MEM_RESERVED_KEY, gpueb_reserve_mem_of_init);
+		GPUEB_MEM_RESERVED_KEY, &gpueb_rmem_ops);
 
 phys_addr_t gpueb_get_reserve_mem_phys(unsigned int id)
 {

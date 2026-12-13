@@ -101,7 +101,9 @@ static unsigned int vcp_A_logger_wakeup_ap;
 static struct log_ctrl_s *VCP_A_log_ctl;
 static struct buffer_info_s *VCP_A_buf_info;
 /*static struct timer_list vcp_log_timer;*/
+#if IS_ENABLED(CONFIG_MTK_TINYSYS_VCP_DEBUG_SUPPORT)
 static DEFINE_MUTEX(vcp_A_log_mutex);
+#endif
 static DEFINE_SPINLOCK(vcp_A_log_buf_spinlock);
 static struct vcp_work_struct vcp_logger_notify_work[VCP_CORE_TOTAL];
 

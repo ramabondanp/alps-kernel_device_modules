@@ -96,7 +96,9 @@ static unsigned int scp_A_logger_enable;
 static struct log_ctrl_s *SCP_A_log_ctl;
 static struct buffer_info_s *SCP_A_buf_info;
 /*static struct timer_list scp_log_timer;*/
+#if IS_ENABLED(CONFIG_MTK_TINYSYS_SCP_DEBUG_SUPPORT)
 static DEFINE_MUTEX(scp_A_log_mutex);
+#endif
 static DEFINE_SPINLOCK(scp_A_log_buf_spinlock);
 static struct scp_work_struct scp_logger_notify_work[SCP_CORE_TOTAL];
 
