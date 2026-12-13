@@ -1229,8 +1229,7 @@ bool mtk_register_ged_event_change(const char *name,
 
 	entry->callback = callback;
 	entry->private_data = private_data;
-	strncpy(entry->name, name, sizeof(entry->name) - 1);
-	entry->name[sizeof(entry->name) - 1] = 0;
+	strscpy(entry->name, name, sizeof(entry->name));
 	INIT_LIST_HEAD(&entry->sList);
 
 	mutex_lock(&g_ged_event_change.lock);

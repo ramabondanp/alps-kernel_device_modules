@@ -386,7 +386,7 @@ bool mtk_register_gpu_power_change(const char *name,
 		return false;
 
 	entry->callback = callback;
-	strncpy(entry->name, name, sizeof(entry->name) - 1);
+	strscpy_pad(entry->name, name, sizeof(entry->name));
 	entry->name[sizeof(entry->name) - 1] = 0;
 	INIT_LIST_HEAD(&entry->sList);
 
