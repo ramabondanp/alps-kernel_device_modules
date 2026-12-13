@@ -56,9 +56,8 @@ struct pmic_adc_device {
 	int imix_r;
 	int imp_curr;
 	int pre_uisoc;
+	struct syscore syscore;
 };
-
-static struct pmic_adc_device *imix_r_dev;
 
 /*
  * @ch_name:	HW channel name
@@ -817,19 +816,18 @@ static int auxadc_init_imix_r(struct pmic_adc_device *adc_dev,
 		return PTR_ERR(adc_dev->isink_load);
 	}
 
-	imix_r_dev = adc_dev;
-	if (imix_r_dev->imix_r)
+	if (adc_dev->imix_r)
 		return 0;
 
 	ret = of_property_read_u32(imix_r_node, "val", &val);
 	if (ret)
-		dev_notice(imix_r_dev->dev, "no imix_r, ret=%d\n", ret);
-	imix_r_dev->imix_r = (int)val;
-	imix_r_dev->pre_uisoc = 101;
+		dev_notice(adc_dev->dev, "no imix_r, ret=%d\n", ret);
+	adc_dev->imix_r = (int)val;
+	adc_dev->pre_uisoc = 101;
 	return 0;
 }
 
-static int auxadc_cali_imix_r(void)
+static int auxadc_cali_imix_r(struct pmic_adc_device *imix_r_dev)
 {
 	struct power_supply *psy;
 	int cur_uisoc = auxadc_get_uisoc();
@@ -872,15 +870,20 @@ static int auxadc_cali_imix_r(void)
 	return 0;
 }
 
-static int auxadc_suspend_enter(void)
+static int auxadc_suspend_enter(void *data)
 {
-	auxadc_cali_imix_r();
+	auxadc_cali_imix_r(data);
 	return 0;
 }
 
-static struct syscore_ops auxadc_syscore_ops = {
+static const struct syscore_ops auxadc_syscore_ops = {
 	.suspend = auxadc_suspend_enter,
 };
+
+static void auxadc_unregister_syscore(void *data)
+{
+	unregister_syscore(data);
+}
 
 static int auxadc_get_data_from_dt(struct pmic_adc_device *adc_dev,
 				   struct iio_chan_spec *iio_chan,
@@ -1026,8 +1029,15 @@ static int pmic_adc_probe(struct platform_device *pdev)
 		dev_notice(&pdev->dev, "failed to register iio device!\n");
 		return ret;
 	}
-	if (adc_dev->imix_r)
-		register_syscore_ops(&auxadc_syscore_ops);
+	if (adc_dev->imix_r) {
+		adc_dev->syscore.ops = &auxadc_syscore_ops;
+		adc_dev->syscore.data = adc_dev;
+		register_syscore(&adc_dev->syscore);
+		ret = devm_add_action_or_reset(&pdev->dev, auxadc_unregister_syscore,
+					       &adc_dev->syscore);
+		if (ret)
+			return ret;
+	}
 	dev_info(&pdev->dev, "probe done\n");
 
 	return 0;
