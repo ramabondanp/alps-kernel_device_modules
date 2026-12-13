@@ -482,7 +482,7 @@ static struct miscdevice atf_raw_buf_dev = {
 	.mode       = 0440,
 };
 
-static int __init atf_logger_probe(struct platform_device *pdev)
+static int atf_logger_probe(struct platform_device *pdev)
 {
 	/* register module driver */
 	int err;
