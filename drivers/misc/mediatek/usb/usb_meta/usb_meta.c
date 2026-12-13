@@ -1069,9 +1069,9 @@ static int android_bind(struct usb_composite_dev *cdev)
 	device_desc.iProduct = id;
 
 	/* Default strings - should be updated by userspace */
-	strncpy(manufacturer_string, "Android", sizeof(manufacturer_string)-1);
-	strncpy(product_string, "Android", sizeof(product_string) - 1);
-	strncpy(serial_str, "0123456789ABCDEF", sizeof(serial_str) - 1);
+	strscpy_pad(manufacturer_string, "Android", sizeof(manufacturer_string));
+	strscpy_pad(product_string, "Android", sizeof(product_string));
+	strscpy_pad(serial_str, "0123456789ABCDEF", sizeof(serial_str));
 
 	id = usb_string_id(cdev);
 	if (id < 0)
@@ -1244,7 +1244,7 @@ void enable_meta_vcom(int mode)
 	enable_store(pdev, NULL, "0", 1);
 
 	if (mode == 1) {
-		strncpy(serial_str, "", sizeof(serial_str) - 1);
+		strscpy_pad(serial_str, "", sizeof(serial_str));
 		device_desc.idVendor = 0x0e8d;
 		device_desc.idProduct = 0x2007;
 		device_desc.bDeviceClass = 0x02;
@@ -1256,7 +1256,7 @@ void enable_meta_vcom(int mode)
 	} else if (mode == 2) {
 
 
-		strncpy(serial_str, "", sizeof(serial_str) - 1);
+		strscpy_pad(serial_str, "", sizeof(serial_str));
 		device_desc.idVendor = 0x0e8d;
 		device_desc.idProduct = 0x202d;
 

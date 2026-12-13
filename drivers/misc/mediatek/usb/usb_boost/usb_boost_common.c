@@ -19,7 +19,7 @@
 #include <linux/pm_wakeup.h>
 
 #include "usb_boost.h"
-#include "xhci-trace.h"
+#include "../usb_xhci/xhci-trace.h"
 #if IS_ENABLED(CONFIG_DEVICE_MODULES_USB_MTU3)
 #include "mtu3.h"
 #include "mtu3_trace.h"
