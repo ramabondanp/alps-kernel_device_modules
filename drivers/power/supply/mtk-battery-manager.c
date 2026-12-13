@@ -2102,4 +2102,5 @@ module_platform_driver(mtk_battery_manager_driver);
 
 MODULE_AUTHOR("Wy Chuang<Wy.Chuang@mediatek.com>");
 MODULE_DESCRIPTION("MTK Battery Manager");
+MODULE_IMPORT_NS("IIO_CONSUMER");
 MODULE_LICENSE("GPL");

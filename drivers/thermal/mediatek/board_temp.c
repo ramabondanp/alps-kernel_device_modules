@@ -438,4 +438,5 @@ module_platform_driver(board_ntc_driver);
 
 MODULE_AUTHOR("Shun-Yao Yang <brian-sy.yang@mediatek.com>");
 MODULE_DESCRIPTION("Mediatek on board NTC driver via TIA HW");
+MODULE_IMPORT_NS("IIO_CONSUMER");
 MODULE_LICENSE("GPL v2");

@@ -232,4 +232,5 @@ static struct platform_driver tc_pmic_driver = {
 module_platform_driver(tc_pmic_driver);
 
 MODULE_DESCRIPTION("TC Pmic Hal Device Driver");
+MODULE_IMPORT_NS("IIO_CONSUMER");
 MODULE_LICENSE("GPL");

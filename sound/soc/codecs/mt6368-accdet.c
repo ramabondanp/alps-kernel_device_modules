@@ -3364,4 +3364,5 @@ module_exit(accdet_soc_exit);
 /* Module information */
 MODULE_DESCRIPTION("MT6368 ALSA SoC accdet driver");
 MODULE_AUTHOR("Argus Lin <argus.lin@mediatek.com>");
+MODULE_IMPORT_NS("IIO_CONSUMER");
 MODULE_LICENSE("GPL v2");

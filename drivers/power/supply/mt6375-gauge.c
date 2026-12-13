@@ -4246,4 +4246,5 @@ module_platform_driver(mt6375_gauge_driver);
 
 MODULE_AUTHOR("ChiYuan Huang <cy_huang@richtek.com>");
 MODULE_DESCRIPTION("MediaTek MT6375 Fuel Gauge Driver");
+MODULE_IMPORT_NS("IIO_CONSUMER");
 MODULE_LICENSE("GPL");

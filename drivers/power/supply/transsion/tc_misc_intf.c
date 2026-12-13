@@ -1515,4 +1515,5 @@ subsys_initcall(tran_class_init);
 module_exit(tran_class_exit);
 
 MODULE_DESCRIPTION("TC Driver");
+MODULE_IMPORT_NS("IIO_CONSUMER");
 MODULE_LICENSE("GPL");
