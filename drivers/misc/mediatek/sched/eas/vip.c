@@ -1178,6 +1178,16 @@ void vip_replace_next_task_fair(void *unused, struct rq *rq, struct task_struct 
 		return;
 	}
 
+	/* Keep the fair picker result for delayed or blocked donors. */
+	if (vip->sched_class != &fair_sched_class ||
+	    !task_on_rq_queued(vip) || !vip->se.on_rq ||
+	    vip->se.sched_delayed || task_is_blocked(vip))
+		return;
+
+#ifdef CONFIG_CFS_BANDWIDTH
+	if (vip->throttled || vip->se.cfs_rq->throttle_count)
+		return;
+#endif
 	*p = vip;
 }
 
@@ -1425,6 +1435,11 @@ void register_vip_hooks(void)
 	ret = register_trace_android_rvh_check_preempt_wakeup_fair(vip_check_preempt_wakeup, NULL);
 	if (ret)
 		pr_info("register check_preempt_wakeup hooks failed, returned %d\n", ret);
+
+	ret = register_trace_android_rvh_replace_next_task_fair(
+		vip_replace_next_task_fair, NULL);
+	if (ret)
+		pr_warn("failed to register replace_next_task_fair: %d\n", ret);
 
 	ret = register_trace_android_vh_scheduler_tick(vip_scheduler_tick, NULL);
 	if (ret)

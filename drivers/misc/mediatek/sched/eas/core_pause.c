@@ -650,6 +650,8 @@ void sched_pause_init(void)
 				hook_rvh_set_cpus_allowed_by_task, NULL);
 	register_trace_android_rvh_rto_next_cpu(
 				hook_rvh_rto_next_cpu, NULL);
+	if (register_trace_android_rvh_find_new_ilb(hook_rvh_find_new_ilb, NULL))
+		pr_warn("failed to register find_new_ilb\n");
 	register_trace_android_rvh_get_nohz_timer_target(
 				hook_rvh_get_nohz_timer_target,	NULL);
 	register_trace_android_rvh_can_migrate_task(hook_rvh_can_migrate_task, NULL);
