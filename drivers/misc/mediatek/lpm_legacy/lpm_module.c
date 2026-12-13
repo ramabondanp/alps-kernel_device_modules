@@ -418,7 +418,7 @@ static int lpm_state_enter(int type, struct cpuidle_device *dev,
 	return ret;
 }
 
-static int lpm_suspend_enter(void)
+static int lpm_suspend_enter(void *data)
 {
 	int ret = 0;
 	unsigned long flags;
@@ -435,7 +435,7 @@ static int lpm_suspend_enter(void)
 	return ret;
 }
 
-static void lpm_suspend_resume(void)
+static void lpm_suspend_resume(void *data)
 {
 	unsigned long flags;
 	const int cpuid = smp_processor_id();
@@ -446,9 +446,13 @@ static void lpm_suspend_resume(void)
 	spin_unlock_irqrestore(&lpm_mod_locker, flags);
 }
 
-struct syscore_ops lpm_suspend = {
+static const struct syscore_ops lpm_suspend = {
 	.suspend = lpm_suspend_enter,
 	.resume = lpm_suspend_resume,
+};
+
+static struct syscore lpm_syscore = {
+	.ops = &lpm_suspend,
 };
 
 int lpm_suspend_registry(const char *name, struct lpm_model *suspend)
@@ -659,10 +663,6 @@ static int __init lpm_init(void)
 		pr_info("[name:mtk_lpm][P] - device not support kernel suspend\n");
 	}
 
-	if (!(lpm_system.suspend.flag &
-		LPM_REQ_NOSYSCORE_CB))
-		register_syscore_ops(&lpm_suspend);
-
 	sys_sync_ongoing = SYS_SYNC_DONE;
 	ret = register_pm_notifier(&lpm_pm_early_notifier_func);
 	if (ret) {
@@ -673,9 +673,14 @@ static int __init lpm_init(void)
 
 	ret = register_pm_notifier(&lpm_pm_notifier_func);
 	if (ret) {
+		unregister_pm_notifier(&lpm_pm_early_notifier_func);
 		pr_debug("Failed to register PM notifier.\n");
 		return ret;
 	}
+
+	if (!(lpm_system.suspend.flag &
+		LPM_REQ_NOSYSCORE_CB))
+		register_syscore(&lpm_syscore);
 
 	lpm_platform_init();
 	return 0;
@@ -684,6 +689,10 @@ static int __init lpm_init(void)
 #ifdef MTK_LPM_MODE_MODULE
 static void __exit lpm_deinit(void)
 {
+	if (!(lpm_system.suspend.flag & LPM_REQ_NOSYSCORE_CB))
+		unregister_syscore(&lpm_syscore);
+	unregister_pm_notifier(&lpm_pm_notifier_func);
+	unregister_pm_notifier(&lpm_pm_early_notifier_func);
 }
 
 module_init(lpm_init);
