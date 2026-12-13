@@ -1419,7 +1419,7 @@ static int goodix_fw_update_init(struct goodix_ts_core *core_data,
 	else {
 		if (gt9886_find_touch_node == 1) {
 			strncat(panel_firmware_buf, ".bin", 4);
-			strncpy(fwu_ctrl->fw_name,
+			strscpy_pad(fwu_ctrl->fw_name,
 				panel_firmware_buf,
 				sizeof(fwu_ctrl->fw_name));
 		} else {

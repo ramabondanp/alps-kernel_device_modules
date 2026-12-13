@@ -561,7 +561,7 @@ int goodix_read_cfg_bin(struct device *dev, struct goodix_cfg_bin *cfg_bin)
 	/*get cfg_bin_name*/
 	if (gt9886_find_touch_node == 1) {
 		strncat(panel_config_buf, ".bin", 4);
-		strncpy(cfg_bin_name, panel_config_buf, sizeof(cfg_bin_name));
+		strscpy_pad(cfg_bin_name, panel_config_buf, sizeof(cfg_bin_name));
 	} else {
 		r = snprintf(cfg_bin_name, sizeof(cfg_bin_name), "%s%s.bin",
 			TS_DEFAULT_CFG_BIN, gt9886_config_buf);
