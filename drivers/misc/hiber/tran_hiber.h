@@ -5,12 +5,10 @@
 #include <linux/cgroup.h>
 #include <linux/version.h>
 #include <uapi/linux/android/binder.h>
-#include <trace/hooks/binder.h>
+#include <trace/hooks/rust_binder.h>
 #include <trace/hooks/signal.h>
 #include <linux/sched/cputime.h>
 #include <kernel/sched/sched.h>
-#include <drivers/android/binder_internal.h>
-#include <drivers/android/binder_alloc.h>
 
 #define HIBER_NOERROR             (0)
 #define HIBER_ERROR               (-1)
@@ -92,19 +90,12 @@ void hiber_check_frozen_transcation(uid_t uid, enum message_type type);
 void hiber_check_frozen_sync_transcation(uid_t uid, enum message_type type);
 int hiber_netfilter_init(void);
 void hiber_netfilter_deinit(void);
-void hiber_check_async_binder_buffer(bool is_async, int free_async_space,
-				    int size, int binder_buffer_size, int alloc_buffer_size, int pid);
-void hiber_check_signal(struct task_struct *p, int sig);
-
-void binder_preset_handler(void *data, struct hlist_head *hhead,
-			   struct mutex *lock, struct binder_proc *proc);
-void binder_trans_handler(void *data, struct binder_proc *target_proc,
-			  struct binder_proc *proc, struct binder_thread *thread,
-			  struct binder_transaction_data *tr);
-void binder_reply_handler(void *data, struct binder_proc *target_proc,
-			  struct binder_proc *proc, struct binder_thread *thread,
-			  struct binder_transaction_data *tr);
-void binder_alloc_handler(void *data, size_t size, size_t *free_async_space, int is_async, bool *should_fail);
+void binder_pending_handler(void *data, struct task_struct *to, bool sync_only,
+			    bool stack, bool local_work);
+void binder_trans_handler(void *data, struct task_struct *from, struct task_struct *to,
+			  bool oneway, u32 code, const void __user *buffer, size_t size);
+void binder_reply_handler(void *data, struct task_struct *from, struct task_struct *to, u32 code);
+void binder_alloc_handler(void *data, struct task_struct *to, size_t size, size_t remaining);
 void send_signal_handler(void *data, int sig, struct task_struct *killer,
 			 struct task_struct *dst);
 

@@ -19,9 +19,10 @@ bool g_hiber_debug = false;
 static void dump_message(char* dumpTag, struct hiber_message *msg)
 {
     pr_err("%s [%s] type=%d, port=%d, caller_uid=%d, caller_pid=%d, target_pid=%d" \
-            ", target_uid=%d, pkg_cmd=%d, code=%d, rpc_name=%s.\n",
+            ", target_uid=%d, pkg_cmd=%d, code=%d, rpc_name=%.*s.\n",
             TAG, dumpTag, msg->type, msg->port, msg->caller_uid, msg->caller_pid,
-            msg->target_pid, msg->target_uid, msg->pkg_cmd, msg->code, msg->rpc_name);
+            msg->target_pid, msg->target_uid, msg->pkg_cmd, msg->code,
+            (int)sizeof(msg->rpc_name), msg->rpc_name);
 }
 
 int hiber_report(enum message_type type, int caller_pid, int caller_uid,
@@ -67,6 +68,7 @@ int hiber_report(enum message_type type, int caller_pid, int caller_uid,
         pr_err("%s: type =%d, nlmsg_data failed!\n", __func__, type);
         return HIBER_ERROR;
     }
+    memset(data, 0, sizeof(*data));
     data->type = type;
     data->port = NETLINK_PORT;
     data->caller_pid = caller_pid;
@@ -95,29 +97,27 @@ static void hiber_handler(struct sk_buff *skb)
     struct hiber_message *data = NULL;
     struct nlmsghdr *nlh = NULL;
     unsigned int len  = 0;
-    int uid = -1;
 
     if (!skb) {
         pr_err("%s %s: recv skb NULL!\n", TAG, __func__);
         return;
     }
 
-    uid = (*NETLINK_CREDS(skb)).uid.val;
-
     if (skb->len >= NLMSG_SPACE(0)) {
         nlh = nlmsg_hdr(skb);
-        len = NLMSG_PAYLOAD(nlh, 0);
+        if (!nlmsg_ok(nlh, skb->len))
+            return;
+        len = nlmsg_len(nlh);
         data = (struct hiber_message *)NLMSG_DATA(nlh);
-
-        if (g_hiber_debug) {
-            dump_message("hiber_handler", data);
-        }
 
         if (len < sizeof(struct hiber_message)) {
             pr_err("%s %s: hiber_message len check faied! len = %d	min_expected_len = %lu!\n",
                     TAG, __func__, len, sizeof(struct hiber_message));
             return;
         }
+
+        if (READ_ONCE(g_hiber_debug))
+            dump_message("hiber_handler", data);
 
         if (data->port < 0) {
             pr_err("%s %s: portid = %d invalid!\n", TAG, __func__, data->port);
@@ -164,51 +164,47 @@ static void hiber_handler(struct sk_buff *skb)
     }
 }
 
-int register_hiber_vendor_hooks(void)
+static int register_hiber_vendor_hooks(void)
 {
-    int rc = 0;
+	int rc;
 
-    rc = register_trace_android_vh_binder_preset(binder_preset_handler, NULL);
-    if (rc != 0) {
-        pr_err("%s register_trace_android_vh_binder_preset failed, rc=%d\n", TAG, rc);
-        return rc;
-    }
-
-    rc = register_trace_android_vh_binder_trans(binder_trans_handler, NULL);
-    if (rc != 0) {
-        pr_err("%s register_trace_android_vh_binder_trans failed, rc=%d\n", TAG, rc);
-        return rc;
-    }
-
-    rc = register_trace_android_vh_binder_reply(binder_reply_handler, NULL);
-    if (rc != 0) {
-        pr_err("%s register_trace_android_vh_binder_reply failed, rc=%d\n", TAG, rc);
-        return rc;
-    }
-
-    rc = register_trace_android_vh_binder_alloc_new_buf_locked(binder_alloc_handler, NULL);
-	if (rc != 0) {
-		pr_err("register_trace_android_vh_binder_alloc_new_buf_locked failed, rc=%d\n",
-		       rc);
+	rc = register_trace_android_vh_rust_binder_pending(binder_pending_handler, NULL);
+	if (rc)
 		return rc;
-	}
+	rc = register_trace_android_vh_rust_binder_trans(binder_trans_handler, NULL);
+	if (rc)
+		goto undo_binder_pending;
+	rc = register_trace_android_vh_rust_binder_reply(binder_reply_handler, NULL);
+	if (rc)
+		goto undo_binder_trans;
+	rc = register_trace_android_vh_rust_binder_alloc(binder_alloc_handler, NULL);
+	if (rc)
+		goto undo_binder_reply;
+	rc = register_trace_android_vh_do_send_sig_info(send_signal_handler, NULL);
+	if (rc)
+		goto undo_binder_alloc;
+	return 0;
 
-    rc = register_trace_android_vh_do_send_sig_info(send_signal_handler, NULL);
-    if (rc != 0) {
-        pr_err("%s register_trace_android_vh_do_send_sig_info failed, rc=%d\n", TAG, rc);
-        return rc;
-    }
-
-    return rc;
+undo_binder_alloc:
+	unregister_trace_android_vh_rust_binder_alloc(binder_alloc_handler, NULL);
+undo_binder_reply:
+	unregister_trace_android_vh_rust_binder_reply(binder_reply_handler, NULL);
+undo_binder_trans:
+	unregister_trace_android_vh_rust_binder_trans(binder_trans_handler, NULL);
+undo_binder_pending:
+	unregister_trace_android_vh_rust_binder_pending(binder_pending_handler, NULL);
+	tracepoint_synchronize_unregister();
+	return rc;
 }
 
-void unregister_hiber_vendor_hooks(void)
+static void unregister_hiber_vendor_hooks(void)
 {
-    unregister_trace_android_vh_binder_preset(binder_preset_handler, NULL);
-    unregister_trace_android_vh_binder_trans(binder_trans_handler, NULL);
-    unregister_trace_android_vh_binder_reply(binder_reply_handler, NULL);
-    unregister_trace_android_vh_binder_alloc_new_buf_locked(binder_alloc_handler, NULL);
-    unregister_trace_android_vh_do_send_sig_info(send_signal_handler, NULL);
+	unregister_trace_android_vh_do_send_sig_info(send_signal_handler, NULL);
+	unregister_trace_android_vh_rust_binder_alloc(binder_alloc_handler, NULL);
+	unregister_trace_android_vh_rust_binder_reply(binder_reply_handler, NULL);
+	unregister_trace_android_vh_rust_binder_trans(binder_trans_handler, NULL);
+	unregister_trace_android_vh_rust_binder_pending(binder_pending_handler, NULL);
+	tracepoint_synchronize_unregister();
 }
 
 static int __init hiber_core_init(void)
@@ -235,6 +231,7 @@ static int __init hiber_core_init(void)
 
     if (hiber_netfilter_init() == HIBER_ERROR) {
         pr_err("%s %s: netfilter init failed!\n", TAG, __func__);
+        unregister_hiber_vendor_hooks();
         netlink_kernel_release(sock_handle);
         return HIBER_ERROR;
     }
@@ -245,11 +242,10 @@ static int __init hiber_core_init(void)
 
 static void __exit hiber_core_exit(void)
 {
-    if (sock_handle)
-        netlink_kernel_release(sock_handle);
-
     unregister_hiber_vendor_hooks();
     hiber_netfilter_deinit();
+    if (sock_handle)
+        netlink_kernel_release(sock_handle);
     printk(KERN_INFO "%s: exit hiber on port (%d)-\n", TAG, NETLINK_TRAN_FREEZE);
 }
 
