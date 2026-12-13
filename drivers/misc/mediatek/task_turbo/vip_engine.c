@@ -1422,6 +1422,8 @@ bool is_task_exiting(struct task_struct *task)
 	return task->exit_state == EXIT_ZOMBIE || task->exit_state == EXIT_DEAD;
 }
 
+static bool vip_ready;
+
 /*
  * tt_input_event - Handles touch input events for VIP management
  * @handle: input handle associated with the event
@@ -1449,6 +1451,9 @@ static void tt_input_event(struct input_handle *handle, unsigned int type,
 {
 	struct task_struct *p;
 	ktime_t diff = 0;
+
+	if (!smp_load_acquire(&vip_ready))
+		return;
 
 	cur_touch_time = ktime_get();
 	if (tt_vip_enable && type == EV_KEY && code == BTN_TOUCH && value == TOUCH_DOWN) {
@@ -1541,6 +1546,9 @@ static struct input_handler tt_input_handler = {
 
 static void probe_android_rvh_prepare_prio_fork(void *ignore, struct task_struct *p)
 {
+	if (!smp_load_acquire(&vip_ready))
+		return;
+
 	init_turbo_attr(p);
 }
 
@@ -1702,6 +1710,9 @@ void binder_start_set_vipServer(struct task_struct *from,
 static void vip_set_priority(void *ignore, struct task_struct *from,
 			     struct task_struct *to, u32 *state)
 {
+	if (!smp_load_acquire(&vip_ready))
+		return;
+
 #if IS_ENABLED(CONFIG_MTK_SCHED_VIP_TASK)
 	if (binder_vip_inheritance_enable && tt_vip_enable &&
 	    binder_start_vip_inherit_hook && binder_stop_vip_inherit_hook &&
@@ -1717,6 +1728,9 @@ static void vip_set_priority(void *ignore, struct task_struct *from,
 
 static void vip_restore_priority(void *ignore, struct task_struct *to, u32 state)
 {
+	if (!smp_load_acquire(&vip_ready))
+		return;
+
 #if IS_ENABLED(CONFIG_MTK_SCHED_VIP_TASK)
 	if ((state & MTK_BINDER_VIP) && binder_stop_vip_inherit_hook)
 		binder_stop_vip_inherit(to);
@@ -1739,48 +1753,32 @@ static void init_turbo_attr(struct task_struct *p)
 	turbo_data->is_binder_vip_server_done = 0;
 }
 
+static void free_cpu_time(void)
+{
+	kfree(prev_idle_time);
+	kfree(prev_wall_time);
+	kfree(cur_idle_time);
+	kfree(cur_wall_time);
+	kfree(ci.cpu_loading);
+}
+
 int init_cpu_time(void)
 {
-	int i;
-
 	mutex_lock(&cpu_lock);
 	max_cpus = num_possible_cpus();
-
-	ci.cpu_loading = kmalloc_array(max_cpus, sizeof(int), GFP_KERNEL);
-
-	cur_wall_time = kcalloc(max_cpus, sizeof(struct cpu_time), GFP_KERNEL);
-	if (ZERO_OR_NULL_PTR(cur_wall_time))
-		goto err_cur_wall_time;
-
-	cur_idle_time = kcalloc(max_cpus, sizeof(struct cpu_time), GFP_KERNEL);
-	if (ZERO_OR_NULL_PTR(cur_idle_time))
-		goto err_cur_idle_time;
-
-	prev_wall_time = kcalloc(max_cpus, sizeof(struct cpu_time), GFP_KERNEL);
-	if (ZERO_OR_NULL_PTR(prev_wall_time))
-		goto err_prev_wall_time;
-
-	prev_idle_time = kcalloc(max_cpus, sizeof(struct cpu_time), GFP_KERNEL);
-	if (ZERO_OR_NULL_PTR(prev_idle_time))
-		goto err_prev_idle_time;
-
-	for_each_possible_cpu(i) {
-		prev_wall_time[i].time = cur_wall_time[i].time = 0;
-		prev_idle_time[i].time = cur_idle_time[i].time = 0;
+	ci.cpu_loading = kcalloc(max_cpus, sizeof(*ci.cpu_loading), GFP_KERNEL);
+	cur_wall_time = kcalloc(max_cpus, sizeof(*cur_wall_time), GFP_KERNEL);
+	cur_idle_time = kcalloc(max_cpus, sizeof(*cur_idle_time), GFP_KERNEL);
+	prev_wall_time = kcalloc(max_cpus, sizeof(*prev_wall_time), GFP_KERNEL);
+	prev_idle_time = kcalloc(max_cpus, sizeof(*prev_idle_time), GFP_KERNEL);
+	if (!ci.cpu_loading || !cur_wall_time || !cur_idle_time ||
+	    !prev_wall_time || !prev_idle_time) {
+		free_cpu_time();
+		mutex_unlock(&cpu_lock);
+		return -ENOMEM;
 	}
 	mutex_unlock(&cpu_lock);
 	return 0;
-
-err_prev_idle_time:
-	kfree(prev_wall_time);
-err_prev_wall_time:
-	kfree(cur_idle_time);
-err_cur_idle_time:
-	kfree(cur_wall_time);
-err_cur_wall_time:
-	pr_debug(TAG "%s failed to alloc cpu time", __func__);
-	mutex_unlock(&cpu_lock);
-	return -ENOMEM;
 }
 
 int init_tt_input_handler(void)
@@ -1810,6 +1808,9 @@ static inline bool tt_vip_do_check(u64 wallclock)
 static void tt_tick(void *data, struct rq *rq)
 {
 	u64 wallclock;
+
+	if (!smp_load_acquire(&vip_ready))
+		return;
 
 	if (tt_vip_enable) {
 		wallclock = ktime_get_ns();
@@ -2009,51 +2010,44 @@ EXPORT_SYMBOL(vip_loom_flt_cfg_apply);
 
 static int __init init_vip_engine(void)
 {
-	int ret, ret_erri_line;
+	int ret;
 
-	pr_info("%s called, register platform driver\n", __func__);
-	ret = platform_driver_register(&mtk_platform_vip_engine_driver);
+	ret = init_cpu_time();
 	if (ret)
 		return ret;
+	uclamp_wq = create_singlethread_workqueue("uclamp_singlethread_wq");
+	if (!uclamp_wq) {
+		ret = -ENOMEM;
+		goto free_time;
+	}
+	ret = platform_driver_register(&mtk_platform_vip_engine_driver);
+	if (ret)
+		goto destroy_queue;
+	ret = register_trace_android_vh_rust_binder_restore_priority(
+			vip_restore_priority, NULL);
+	if (ret)
+		goto unregister_driver;
+	ret = register_trace_android_vh_rust_binder_set_priority(
+			vip_set_priority, NULL);
+	if (ret)
+		goto unregister_restore;
+	ret = register_trace_android_vh_scheduler_tick(tt_tick, NULL);
+	if (ret)
+		goto unregister_set;
+	ret = init_tt_input_handler();
+	if (ret)
+		goto unregister_tick;
 
+	/* The restricted fork hook cannot be removed. Register it last. */
 	ret = register_trace_android_rvh_prepare_prio_fork(
 			probe_android_rvh_prepare_prio_fork, NULL);
 	if (ret) {
-		ret_erri_line = __LINE__;
-		goto failed;
+		if (ret > 0)
+			ret = -ret;
+		goto unregister_input;
 	}
 
-	ret = register_trace_android_vh_rust_binder_restore_priority(
-			vip_restore_priority, NULL);
-	if (ret) {
-		ret_erri_line = __LINE__;
-		goto failed;
-	}
-
-	ret = register_trace_android_vh_rust_binder_set_priority(
-			vip_set_priority, NULL);
-	if (ret) {
-		ret_erri_line = __LINE__;
-		goto failed;
-	}
-
-	/* register tracepoint of scheduler_tick */
-	ret = register_trace_android_vh_scheduler_tick(tt_tick, NULL);
-	if (ret) {
-		pr_info("%s: register hooks failed, returned %d\n", TAG, ret);
-		goto register_failed;
-	}
-
-	ret = init_cpu_time();
-	if (ret) {
-		pr_info("%s: init cpu time failed, returned %d\n", TAG, ret);
-		goto register_failed;
-	}
-
-	ret = init_tt_input_handler();
-	if (ret)
-		pr_info("%s: init input handler failed, returned %d\n", TAG, ret);
-	ret = 0;
+	smp_store_release(&vip_ready, true);
 #if IS_ENABLED(CONFIG_MTK_TASK_TURBO)
 	tt_vip_enable_p = &tt_vip_enable;
 #endif
@@ -2069,27 +2063,30 @@ static int __init init_vip_engine(void)
 	vip_engine_unset_vip_ctrl_node_cs = unset_vip_ctrl_node;
 	vip_engine_set_vip_ctrl_node_sbe = set_vip_ctrl_node;
 	vip_engine_unset_vip_ctrl_node_sbe = unset_vip_ctrl_node;
-	uclamp_wq = create_singlethread_workqueue("uclamp_singlethread_wq");
 	vip_loom_select_task_rq_fair_hook = vip_loom_select_task_rq_fair;
+	return 0;
 
-failed:
-	if (ret)
-		pr_info("register hooks failed, ret %d line %d\n", ret, ret_erri_line);
-	return ret;
-
-register_failed:
+unregister_input:
+	input_unregister_handler(&tt_input_handler);
+unregister_tick:
 	unregister_trace_android_vh_scheduler_tick(tt_tick, NULL);
+unregister_set:
+	unregister_trace_android_vh_rust_binder_set_priority(vip_set_priority, NULL);
+unregister_restore:
+	unregister_trace_android_vh_rust_binder_restore_priority(vip_restore_priority, NULL);
+	/* All reversible hooks above are non-faultable tracepoints. */
+	synchronize_srcu(&tracepoint_srcu);
+unregister_driver:
+	platform_driver_unregister(&mtk_platform_vip_engine_driver);
+destroy_queue:
+	destroy_workqueue(uclamp_wq);
+free_time:
+	free_cpu_time();
 	return ret;
 }
 
-static void  __exit exit_vip_engine(void)
-{
-	uclamp_list_clear();
-	if (uclamp_wq)
-		destroy_workqueue(uclamp_wq);
-}
+/* Restricted hooks require this module to remain resident. */
 module_init(init_vip_engine);
-module_exit(exit_vip_engine);
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("MediaTek Inc.");
