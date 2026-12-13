@@ -80,7 +80,7 @@ unsigned long long mmevent_log(unsigned int length, unsigned long long flag,
 
 		if (log_type == LOG_TYPE_CPU_ID) {
 			cpu_id = raw_smp_processor_id() & 0xF;
-			is_irq = (bool)in_irq();
+			is_irq = (bool)in_hardirq();
 			p_ring_buffer[index + 1].data |= (((unsigned long long)is_irq<<FLAG_IRQ_TOKEN_OFFSET) |
 								((unsigned long long)cpu_id<<FLAG_CPU_ID_OFFSET));
 		}
