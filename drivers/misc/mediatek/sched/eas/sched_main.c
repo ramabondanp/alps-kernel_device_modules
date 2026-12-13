@@ -2,6 +2,7 @@
 /*
  * Copyright (c) 2021 MediaTek Inc.
  */
+#include <asm/android_task.h>
 #include <linux/init.h>
 #include <linux/module.h>
 #include <linux/sched.h>
@@ -51,7 +52,6 @@
 #include "eas_trace.h"
 
 #define TAG "EAS_IOCTL"
-#define AOSP_TASK_DATA_SIZE "android_arch_task_struct_size="
 
 int mtk_sched_asym_cpucapacity  =  1;
 unsigned int dn_pct = -1;
@@ -1168,51 +1168,18 @@ void exit_flt_platform(void)
 }
 #endif
 
-#if IS_ENABLED(CONFIG_GKI_DYNAMIC_TASK_STRUCT_SIZE)
-/*  for kernel6.12 later, run time checks for vendor data size*/
-static int mtk_check_task_vendor_size(void)
+static int __init mtk_check_task_vendor_size(void)
 {
-	int ret = -ENOMEM;
-	u32 val = 0;
-	const char *bootargs = NULL, *substr = NULL;
-	struct device_node *of_chosen;
-	char extracted_str[64] = {0};
-	int len;
+	size_t available = android_task_vendor_data_size();
 
-	of_chosen = of_find_node_by_path("/chosen");
-	if (of_chosen) {
-		bootargs = (char *)of_get_property(of_chosen, "bootargs", NULL);
-		substr = strstr(bootargs, AOSP_TASK_DATA_SIZE);
-		if (!substr) {
-			pr_info("%s not found in command line\n", AOSP_TASK_DATA_SIZE);
-			return -EINVAL;
-		}
-		substr += strlen(AOSP_TASK_DATA_SIZE);
-		len = strcspn(substr, " ");
-		snprintf(extracted_str, sizeof(extracted_str), "%s%.*s", AOSP_TASK_DATA_SIZE, len, substr);
+	if (available < sizeof(struct mtk_task)) {
+		pr_err("task vendor data too small (%zu bytes, need %zu)\n",
+		       available, sizeof(struct mtk_task));
+		return -ENOMEM;
+	}
 
-		substr = strstr(extracted_str, AOSP_TASK_DATA_SIZE);
-		substr += strlen(AOSP_TASK_DATA_SIZE);
-
-		if (kstrtouint(substr, 10, &val))
-			return -EINVAL;
-
-		/* santiy check max range*/
-		if (val > CONFIG_GKI_TASK_STRUCT_VENDOR_SIZE_MAX)
-			return -EINVAL;
-
-		if (val >= sizeof(struct mtk_task)) {
-			pr_info("[Size check ok] boot_arg=%u, mtk_task=%lu\n",
-				val, sizeof(struct mtk_task));
-			ret = 0;
-		} else
-			pr_info("[Size check fail] boot_arg=%u, mtk_task=%lu\n",
-				val, sizeof(struct mtk_task));
-	} else
-				pr_info("no chosen\n");
-	return ret;
+	return 0;
 }
-#endif
 
 static int __init mtk_scheduler_init(void)
 {
@@ -1223,11 +1190,10 @@ static int __init mtk_scheduler_init(void)
 	MTK_VENDOR_DATA_SIZE_TEST(struct mtk_static_vendor_task, struct task_struct);
 	MTK_VENDOR_DATA_SIZE_TEST(struct mtk_tg, struct task_group);
 
-#if IS_ENABLED(CONFIG_GKI_DYNAMIC_TASK_STRUCT_SIZE)
 	ret = mtk_check_task_vendor_size();
 	if (ret)
 		return ret;
-#endif
+
 	/* build cpu_array for hints-based gear search*/
 	init_cpu_array();
 	build_cpu_array();
