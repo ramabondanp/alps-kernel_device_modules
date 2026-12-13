@@ -6,6 +6,7 @@
 #undef pr_fmt
 #define pr_fmt(fmt) "Task-Turbo: " fmt
 
+#include <linux/android_rvh.h>
 #include <linux/sched/cputime.h>
 #include <linux/sched.h>
 #include <linux/pid.h>
@@ -132,7 +133,7 @@ static inline void unset_scheduler_tuning(struct task_struct *task);
 static bool test_turbo_cnt(struct task_struct *task);
 static int select_turbo_cpu(struct task_struct *p);
 static int find_best_turbo_cpu(struct task_struct *p);
-static void init_hmp_domains(void);
+static int init_hmp_domains(void);
 static void hmp_cpu_mask_setup(void);
 static int arch_get_nr_clusters(void);
 static void arch_get_cluster_cpus(struct cpumask *cpus, int cluster_id);
@@ -146,9 +147,14 @@ static unsigned long cpu_util(int cpu, struct task_struct *p, int dst_cpu, int b
 static inline unsigned long task_util(struct task_struct *p);
 static inline unsigned long _task_util_est(struct task_struct *p);
 
+static bool turbo_ready;
+
 static void probe_android_rvh_prepare_prio_fork(void *ignore, struct task_struct *p)
 {
 	struct task_turbo_t *turbo_data;
+
+	if (!smp_load_acquire(&turbo_ready))
+		return;
 
 	init_turbo_attr(p);
 	if (unlikely(is_turbo_task(current))) {
@@ -166,6 +172,9 @@ static void probe_android_rvh_prepare_prio_fork(void *ignore, struct task_struct
 
 static void probe_android_rvh_finish_prio_fork(void *ignore, struct task_struct *p)
 {
+	if (!smp_load_acquire(&turbo_ready))
+		return;
+
 	if (!dl_prio(p->prio) && !rt_prio(p->prio)) {
 		struct task_turbo_t *turbo_data;
 
@@ -181,6 +190,9 @@ static void probe_android_rvh_rtmutex_prepare_setprio(void *ignore, struct task_
 	int queued, running;
 	struct rq_flags rf;
 	struct rq *rq;
+
+	if (!smp_load_acquire(&turbo_ready))
+		return;
 
 	/* if rt boost, recover prio with backup */
 	if (unlikely(is_turbo_task(p))) {
@@ -236,6 +248,9 @@ static void probe_android_rvh_set_user_nice(void *ignore, struct task_struct *p,
 	struct task_turbo_t *turbo_data;
 	bool p_turbo;
 
+	if (!smp_load_acquire(&turbo_ready))
+		return;
+
 	if ((*nice < MIN_NICE || *nice > MAX_NICE) && !task_turbo_nice(*nice))
 		return;
 
@@ -263,6 +278,9 @@ static void probe_android_rvh_setscheduler(void *ignore, struct task_struct *p)
 {
 	struct task_turbo_t *turbo_data;
 
+	if (!smp_load_acquire(&turbo_ready))
+		return;
+
 	if (!dl_prio(p->prio) && !rt_prio(p->prio)) {
 		turbo_data = get_task_turbo_t(p);
 		turbo_data->nice_backup = PRIO_TO_NICE(p->prio);
@@ -271,11 +289,17 @@ static void probe_android_rvh_setscheduler(void *ignore, struct task_struct *p)
 
 static void probe_android_vh_rwsem_wait_finish(void *ignore, struct rw_semaphore *sem)
 {
+	if (!smp_load_acquire(&turbo_ready))
+		return;
+
 	rwsem_stop_turbo_inherit(sem);
 }
 
 static void probe_android_vh_rwsem_init(void *ignore, struct rw_semaphore *sem)
 {
+	if (!smp_load_acquire(&turbo_ready))
+		return;
+
 	WRITE_ONCE(sem->android_vendor_data1, 0);
 }
 
@@ -285,6 +309,9 @@ static void probe_android_vh_alter_rwsem_list_add(void *ignore, struct rwsem_wai
 {
 	struct rwsem_waiter *first = sem->first_waiter;
 	struct rwsem_waiter *pos;
+
+	if (!smp_load_acquire(&turbo_ready))
+		return;
 
 	/* wait_lock held. Keep the head and any pending handoff intact. */
 	if (*already_on_list || !first || !sub_feat_enable(SUB_FEAT_LOCK) ||
@@ -303,23 +330,35 @@ static void probe_android_vh_alter_rwsem_list_add(void *ignore, struct rwsem_wai
 
 static void probe_android_vh_rwsem_wait_start(void *ignore, struct rw_semaphore *sem)
 {
+	if (!smp_load_acquire(&turbo_ready))
+		return;
+
 	rwsem_start_turbo_inherit(sem);
 }
 
 static void turbo_transaction_init(void *ignore, u32 *state)
 {
+	if (!smp_load_acquire(&turbo_ready))
+		return;
+
 	*state &= ~MTK_BINDER_TURBO;
 }
 
 static void turbo_set_priority(void *ignore, struct task_struct *from,
 			       struct task_struct *to, u32 *state)
 {
+	if (!smp_load_acquire(&turbo_ready))
+		return;
+
 	if (binder_start_turbo_inherit(from, to))
 		*state |= MTK_BINDER_TURBO;
 }
 
 static void turbo_restore_priority(void *ignore, struct task_struct *to, u32 state)
 {
+	if (!smp_load_acquire(&turbo_ready))
+		return;
+
 	if (state & MTK_BINDER_TURBO)
 		binder_stop_turbo_inherit(to);
 }
@@ -330,6 +369,9 @@ static void probe_android_vh_alter_futex_plist_add(void *ignore, struct plist_no
 	struct futex_q *q = container_of(q_list, struct futex_q, list);
 	struct futex_q *pos;
 	int prev_pid = 0;
+
+	if (!smp_load_acquire(&turbo_ready))
+		return;
 
 	/* The bucket lock protects both the FIFO and priority lists. */
 	if (*already_on_hb || !sub_feat_enable(SUB_FEAT_LOCK) ||
@@ -1292,6 +1334,9 @@ static void probe_android_vh_cgroup_set_task(void *ignore, int ret, struct cgrou
 {
 	struct task_turbo_t *turbo_data;
 
+	if (!smp_load_acquire(&turbo_ready))
+		return;
+
 	if (ret)
 		return;
 
@@ -1308,6 +1353,9 @@ static void probe_android_vh_cgroup_set_task(void *ignore, int ret, struct cgrou
 
 static void probe_android_rvh_set_task_comm(void *ignore, struct task_struct *p, bool exec)
 {
+	if (!smp_load_acquire(&turbo_ready))
+		return;
+
 	sys_set_turbo_task(p);
 }
 
@@ -1348,7 +1396,9 @@ int hmp_compare(void *priv, const struct list_head *a,
 	return (cpumask_bits(&hmpda->possible_cpus)[0] > cpumask_bits(&hmpdb->possible_cpus)[0]) ? -1 : 1;
 }
 
-void init_hmp_domains(void)
+static struct hmp_domain *domains;
+
+static int init_hmp_domains(void)
 {
 	struct hmp_domain *domain;
 	struct cpumask cpu_mask;
@@ -1356,6 +1406,11 @@ void init_hmp_domains(void)
 
 	cpumask_clear(&cpu_mask);
 	maxid = arch_get_nr_clusters();
+	if (maxid <= 0)
+		return -EINVAL;
+	domains = kcalloc(maxid, sizeof(*domains), GFP_KERNEL);
+	if (!domains)
+		return -ENOMEM;
 
 	/*
 	 * Initialize hmp_domains
@@ -1364,14 +1419,10 @@ void init_hmp_domains(void)
 	 */
 	for (id = 0; id < maxid; id++) {
 		arch_get_cluster_cpus(&cpu_mask, id);
-		domain = (struct hmp_domain *)
-			kmalloc(sizeof(struct hmp_domain), GFP_KERNEL);
-		if (domain) {
-			cpumask_copy(&domain->possible_cpus, &cpu_mask);
-			cpumask_and(&domain->cpus, cpu_online_mask,
-				&domain->possible_cpus);
-			list_add(&domain->hmp_domains, &hmp_domains);
-		}
+		domain = &domains[id];
+		cpumask_copy(&domain->possible_cpus, &cpu_mask);
+		cpumask_and(&domain->cpus, cpu_online_mask, &domain->possible_cpus);
+		list_add(&domain->hmp_domains, &hmp_domains);
 	}
 
 	/*
@@ -1384,6 +1435,7 @@ void init_hmp_domains(void)
 				*cpumask_bits(&domain->possible_cpus));
 	}
 	hmp_cpu_mask_setup();
+	return 0;
 }
 
 static void init_top_app_css(void)
@@ -1472,147 +1524,129 @@ static void sys_set_turbo_task(struct task_struct *p)
 	add_turbo_list(p);
 }
 
+/* Keep the type check provided by each generated registration wrapper. */
+#define TURBO_RVH(name) ({						\
+	static_assert(__same_type(typeof(&register_trace_android_rvh_##name), \
+		      int (*)(typeof(&probe_android_rvh_##name), void *))); \
+	(struct android_rvh_probe) {					\
+		.tp = &__tracepoint_android_rvh_##name,			\
+		.probe = probe_android_rvh_##name,			\
+	};								\
+})
+
 static int __init init_task_turbo(void)
 {
-	int ret, ret_erri_line;
+	const struct android_rvh_probe hooks[] = {
+		TURBO_RVH(rtmutex_prepare_setprio),
+		TURBO_RVH(prepare_prio_fork),
+		TURBO_RVH(finish_prio_fork),
+		TURBO_RVH(set_user_nice),
+		TURBO_RVH(setscheduler),
+		TURBO_RVH(set_task_comm),
+	};
+	int ret;
 
-	ret = register_trace_android_rvh_rtmutex_prepare_setprio(
-			probe_android_rvh_rtmutex_prepare_setprio, NULL);
-	if (ret) {
-		ret_erri_line = __LINE__;
-		goto failed;
-	}
-
-	ret = register_trace_android_rvh_prepare_prio_fork(
-			probe_android_rvh_prepare_prio_fork, NULL);
-	if (ret) {
-		ret_erri_line = __LINE__;
-		goto failed;
-	}
-
-	ret = register_trace_android_rvh_finish_prio_fork(
-			probe_android_rvh_finish_prio_fork, NULL);
-	if (ret) {
-		ret_erri_line = __LINE__;
-		goto failed;
-	}
-
-	ret = register_trace_android_rvh_set_user_nice(
-			probe_android_rvh_set_user_nice, NULL);
-	if (ret) {
-		ret_erri_line = __LINE__;
-		goto failed;
-	}
-
-	ret = register_trace_android_rvh_setscheduler(
-			probe_android_rvh_setscheduler, NULL);
-	if (ret) {
-		ret_erri_line = __LINE__;
-		goto failed;
-	}
+	ret = init_hmp_domains();
+	if (ret)
+		return ret;
+	init_top_app_css();
 
 	ret = register_trace_android_vh_rust_binder_transaction_init(
 			turbo_transaction_init, NULL);
-	if (ret) {
-		ret_erri_line = __LINE__;
-		goto failed;
-	}
-
+	if (ret)
+		goto free_domains;
 	ret = register_trace_android_vh_rust_binder_restore_priority(
 			turbo_restore_priority, NULL);
-	if (ret) {
-		ret_erri_line = __LINE__;
-		goto failed;
-	}
-
+	if (ret)
+		goto undo_rust_binder_transaction_init;
 	ret = register_trace_android_vh_rust_binder_set_priority(
 			turbo_set_priority, NULL);
-	if (ret) {
-		ret_erri_line = __LINE__;
-		goto failed;
-	}
-
+	if (ret)
+		goto undo_rust_binder_restore_priority;
 	ret = register_trace_android_vh_rwsem_init(
 			probe_android_vh_rwsem_init, NULL);
-	if (ret) {
-		ret_erri_line = __LINE__;
-		goto failed;
-	}
-
+	if (ret)
+		goto undo_rust_binder_set_priority;
 	ret = register_trace_android_vh_rwsem_read_wait_finish(
 			probe_android_vh_rwsem_wait_finish, NULL);
-	if (ret) {
-		ret_erri_line = __LINE__;
-		goto failed;
-	}
-
+	if (ret)
+		goto undo_rwsem_init;
 	ret = register_trace_android_vh_rwsem_write_wait_finish(
 			probe_android_vh_rwsem_wait_finish, NULL);
-	if (ret) {
-		ret_erri_line = __LINE__;
-		goto failed;
-	}
-
+	if (ret)
+		goto undo_rwsem_read_wait_finish;
 	ret = register_trace_android_vh_rwsem_read_wait_start(
 			probe_android_vh_rwsem_wait_start, NULL);
-	if (ret) {
-		ret_erri_line = __LINE__;
-		goto failed;
-	}
-
+	if (ret)
+		goto undo_rwsem_write_wait_finish;
 	ret = register_trace_android_vh_rwsem_write_wait_start(
 			probe_android_vh_rwsem_wait_start, NULL);
-	if (ret) {
-		ret_erri_line = __LINE__;
-		goto failed;
-	}
-
+	if (ret)
+		goto undo_rwsem_read_wait_start;
 	ret = register_trace_android_vh_alter_rwsem_list_add(
 			probe_android_vh_alter_rwsem_list_add, NULL);
-	if (ret) {
-		ret_erri_line = __LINE__;
-		goto failed;
-	}
-
+	if (ret)
+		goto undo_rwsem_write_wait_start;
 	ret = register_trace_android_vh_alter_futex_plist_add(
 			probe_android_vh_alter_futex_plist_add, NULL);
-	if (ret) {
-		ret_erri_line = __LINE__;
-		goto failed;
-	}
-
+	if (ret)
+		goto undo_alter_rwsem_list_add;
 	ret = register_trace_android_vh_cgroup_set_task(
 			probe_android_vh_cgroup_set_task, NULL);
-	if (ret) {
-		ret_erri_line = __LINE__;
-		goto failed;
-	}
-
-	ret = register_trace_android_rvh_set_task_comm(
-			probe_android_rvh_set_task_comm, NULL);
-	if (ret) {
-		ret_erri_line = __LINE__;
-		goto failed;
-	}
-
-	init_hmp_domains();
-	init_top_app_css();
-	task_turbo_select_task_rq_fair_hook = task_turbo_select_task_rq_fair;
-
-failed:
 	if (ret)
-		pr_err("register hooks failed, ret %d line %d\n", ret, ret_erri_line);
+		goto undo_alter_futex_plist_add;
+
+	/* No fallible steps after the permanent hooks become visible. */
+	ret = android_rvh_probe_register_batch(hooks, ARRAY_SIZE(hooks));
+	if (ret)
+		goto undo_cgroup_set_task;
+
+	smp_store_release(&turbo_ready, true);
+	task_turbo_select_task_rq_fair_hook = task_turbo_select_task_rq_fair;
+	return 0;
+
+undo_cgroup_set_task:
+	unregister_trace_android_vh_cgroup_set_task(
+			probe_android_vh_cgroup_set_task, NULL);
+undo_alter_futex_plist_add:
+	unregister_trace_android_vh_alter_futex_plist_add(
+			probe_android_vh_alter_futex_plist_add, NULL);
+undo_alter_rwsem_list_add:
+	unregister_trace_android_vh_alter_rwsem_list_add(
+			probe_android_vh_alter_rwsem_list_add, NULL);
+undo_rwsem_write_wait_start:
+	unregister_trace_android_vh_rwsem_write_wait_start(
+			probe_android_vh_rwsem_wait_start, NULL);
+undo_rwsem_read_wait_start:
+	unregister_trace_android_vh_rwsem_read_wait_start(
+			probe_android_vh_rwsem_wait_start, NULL);
+undo_rwsem_write_wait_finish:
+	unregister_trace_android_vh_rwsem_write_wait_finish(
+			probe_android_vh_rwsem_wait_finish, NULL);
+undo_rwsem_read_wait_finish:
+	unregister_trace_android_vh_rwsem_read_wait_finish(
+			probe_android_vh_rwsem_wait_finish, NULL);
+undo_rwsem_init:
+	unregister_trace_android_vh_rwsem_init(
+			probe_android_vh_rwsem_init, NULL);
+undo_rust_binder_set_priority:
+	unregister_trace_android_vh_rust_binder_set_priority(
+			turbo_set_priority, NULL);
+undo_rust_binder_restore_priority:
+	unregister_trace_android_vh_rust_binder_restore_priority(
+			turbo_restore_priority, NULL);
+undo_rust_binder_transaction_init:
+	unregister_trace_android_vh_rust_binder_transaction_init(
+			turbo_transaction_init, NULL);
+	/* All reversible hooks above are non-faultable tracepoints. */
+	synchronize_srcu(&tracepoint_srcu);
+free_domains:
+	kfree(domains);
 	return ret;
 }
 
-static void  __exit exit_task_turbo(void)
-{
-	/*
-	 * vendor hook cannot unregister, please check vendor_hook.h
-	 */
-}
+/* Restricted hooks require this module to remain resident. */
 module_init(init_task_turbo);
-module_exit(exit_task_turbo);
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("MediaTek Inc.");
