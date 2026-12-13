@@ -1215,51 +1215,39 @@ static int goodix_parse_dt(struct device_node *node,
         return -EINVAL;
     }
 
-    memset(board_data->avdd_name, 0, sizeof(board_data->avdd_name));
-    r = of_property_read_string(node, "goodix,avdd-name", &name_tmp);
-    if (!r) {
-        ts_info("avdd name from dt: %s", name_tmp);
-        if (strlen(name_tmp) < sizeof(board_data->avdd_name))
-            strscpy_pad(board_data->avdd_name,
-                    name_tmp, sizeof(board_data->avdd_name));
-        else
-            ts_info("invalied avdd name length: %ld > %ld",
-                    strlen(name_tmp),
-                    sizeof(board_data->avdd_name));
-    }
+	memset(board_data->avdd_name, 0, sizeof(board_data->avdd_name));
+	r = of_property_read_string(node, "goodix,avdd-name", &name_tmp);
+	if (!r) {
+		ts_info("avdd name from dt: %s", name_tmp);
+		if (strscpy_pad(board_data->avdd_name, name_tmp) < 0) {
+			memset(board_data->avdd_name, 0, sizeof(board_data->avdd_name));
+			ts_info("invalid avdd_name length %zu", strlen(name_tmp));
+		}
+	}
 
-    memset(board_data->iovdd_name, 0, sizeof(board_data->iovdd_name));
-    r = of_property_read_string(node, "goodix,iovdd-name", &name_tmp);
-    if (!r) {
-        ts_info("iovdd name from dt: %s", name_tmp);
-        if (strlen(name_tmp) < sizeof(board_data->iovdd_name))
-            strscpy_pad(board_data->iovdd_name,
-                    name_tmp, sizeof(board_data->iovdd_name));
-        else
-            ts_info("invalied iovdd name length: %ld > %ld",
-                    strlen(name_tmp),
-                    sizeof(board_data->iovdd_name));
-    }
+	memset(board_data->iovdd_name, 0, sizeof(board_data->iovdd_name));
+	r = of_property_read_string(node, "goodix,iovdd-name", &name_tmp);
+	if (!r) {
+		ts_info("iovdd name from dt: %s", name_tmp);
+		if (strscpy_pad(board_data->iovdd_name, name_tmp) < 0) {
+			memset(board_data->iovdd_name, 0, sizeof(board_data->iovdd_name));
+			ts_info("invalid iovdd_name length %zu", strlen(name_tmp));
+		}
+	}
 
-    /* get firmware file name */
-    r = of_property_read_string(node, "goodix,firmware-name", &name_tmp);
-    if (!r) {
-        ts_info("firmware name from dt: %s", name_tmp);
-        strscpy_pad(board_data->fw_name, name_tmp, sizeof(board_data->fw_name));
-    } else {
-        ts_info("can't find firmware name, use default: %s", TS_DEFAULT_FIRMWARE);
-        strscpy_pad(board_data->fw_name, TS_DEFAULT_FIRMWARE, sizeof(board_data->fw_name));
-    }
+	/* get firmware file name */
+	r = of_property_read_string(node, "goodix,firmware-name", &name_tmp);
+	if (r)
+		name_tmp = TS_DEFAULT_FIRMWARE;
+	ts_info("firmware name %s", name_tmp);
+	strscpy_pad(board_data->fw_name, name_tmp);
 
-    /* get config file name */
-    r = of_property_read_string(node, "goodix,config-name", &name_tmp);
-    if (!r) {
-        ts_info("config name from dt: %s", name_tmp);
-        strscpy_pad(board_data->cfg_bin_name, name_tmp, sizeof(board_data->cfg_bin_name));
-    } else {
-        ts_info("can't find config name, use default: %s", TS_DEFAULT_CFG_BIN);
-        strscpy_pad(board_data->cfg_bin_name, TS_DEFAULT_CFG_BIN, sizeof(board_data->cfg_bin_name));
-    }
+	/* get config file name */
+	r = of_property_read_string(node, "goodix,config-name", &name_tmp);
+	if (r)
+		name_tmp = TS_DEFAULT_CFG_BIN;
+	ts_info("config name %s", name_tmp);
+	strscpy_pad(board_data->cfg_bin_name, name_tmp);
 
     /* get xyz resolutions */
     r = goodix_parse_dt_resolution(node, board_data);
