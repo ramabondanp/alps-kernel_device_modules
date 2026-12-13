@@ -83,18 +83,8 @@ struct tran_led_properties {
 };
 
 /*
- * Offset dev to +0x220 and let the compiler place driver_data at +0x2b8 and
- * class at +0x538, exactly as the firmware does.
- *
- * Measured from tran_led_device_register, which stores
- *   parent   at +0x280  (dev+0x60)
- *   devdata  at +0x2b8  (dev+0x98, i.e. dev.driver_data)
- *   class    at +0x538  (dev+0x318, i.e. dev.class)
- * and from get_leddev_by_name, which converts a struct device * back with
- * `sub x8, x0, #0x220`.
- *
- * This matters at runtime: leds-aw22xxx reads its private data straight from
- * [led_dev + 0x2b8], so a struct that put dev at +0x28 would corrupt it.
+ * Keep the stock device embedding. Both modules access driver_data via
+ * the device helpers, so the offset inside struct device follows the GKI.
  */
 struct tran_led_device {
 	struct tran_led_properties props;	/* +0x00 */
@@ -110,8 +100,8 @@ _Static_assert(offsetof(struct tran_led_device, ops) == 0x08,
 	       "ops must stay at +0x08");
 _Static_assert(offsetof(struct tran_led_device, dev) == 0x220,
 	       "dev must stay at +0x220");
-_Static_assert(offsetof(struct tran_led_device, dev.driver_data) == 0x2b8,
-	       "dev.driver_data must stay at +0x2b8");
+_Static_assert(offsetof(struct tran_led_device, dev.driver_data) == 0x298,
+	       "unexpected 7.3 dev.driver_data offset");
 
 struct tran_led_device *tran_led_device_register(const char *name,
 						 struct device *parent,

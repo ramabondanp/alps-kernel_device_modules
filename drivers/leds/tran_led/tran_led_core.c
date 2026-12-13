@@ -80,7 +80,9 @@
 struct tran_led_core {
 	struct platform_device *pdev;		/* +0x000 */
 	struct cdev cmd_cdev;			/* +0x008 */
+	u8 __cmd_pad[0x88 - sizeof(struct cdev)];
 	struct cdev buff_cdev;			/* +0x090 */
+	u8 __buff_pad[0x88 - sizeof(struct cdev)];
 	dev_t devno;				/* +0x118 */
 	struct class *class;			/* +0x120 */
 	bool support_pdlc;			/* +0x128 */

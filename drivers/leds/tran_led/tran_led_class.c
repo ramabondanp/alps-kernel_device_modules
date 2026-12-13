@@ -172,9 +172,8 @@ struct tran_led_device *tran_led_device_register(const char *name,
 		return ERR_PTR(-ENOMEM);
 
 	/*
-	 * Order matters and matches the firmware: parent (+0x280), the class
-	 * (+0x538, so device_register can attach to it), the name, the driver
-	 * data (+0x2b8) and the properties (+0x00), all before
+	 * Preserve the firmware ordering. Initialize the parent, class,
+	 * name, driver data and properties before
 	 * device_register(). dev->ops (+0x08) is published only afterwards.
 	 */
 	led_dev->dev.parent = parent;
