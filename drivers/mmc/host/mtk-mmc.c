@@ -2331,7 +2331,7 @@ static irqreturn_t msdc_cmdq_irq(struct msdc_host *host, u32 intsts)
 		msdc_dump_info(NULL, 0, NULL, host);
 	}
 
-	return cqhci_irq(mmc, 0, cmd_err, dat_err);
+	return cqhci_irq(mmc, cmd_err, dat_err);
 }
 
 static irqreturn_t msdc_thread_irq(int irq, void *dev_id)
@@ -2942,14 +2942,14 @@ static int autok_simple_score64(char *res_str64, u64 result64)
 	unsigned int old = 0;
 
 	if (result64 == 0xFFFFFFFFFFFFFFFF) {
-		strncpy(res_str64,
+		strscpy_pad(res_str64,
 	"OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOO",
 			65);
 		return 64;
 	}
 	if (result64 == 0) {
 		/* maybe result is 0 */
-		strncpy(res_str64,
+		strscpy_pad(res_str64,
 	"XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
 			65);
 		return 0;
