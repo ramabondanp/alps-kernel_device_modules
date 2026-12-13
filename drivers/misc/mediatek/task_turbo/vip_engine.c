@@ -13,10 +13,9 @@
 #include <linux/platform_device.h>
 #include <linux/cpumask.h>
 #include <kernel/sched/sched.h>
-#include <drivers/android/binder_internal.h>
 
 #include <trace/hooks/sched.h>
-#include <trace/hooks/binder.h>
+#include "binder_inherit.h"
 
 #include "vip_engine.h"
 #include "eas/eas_plus.h"
@@ -1598,6 +1597,7 @@ bool binder_start_vip_inherit(struct task_struct *from,
 	to_turbo_data->vip_prio_backup = inherited_vip_prio + VIP_PRIO_OFFSET;
 	trace_binder_vip_set(from->pid, to_pid, inherited_vip_prio, vts_from->throttle_time,
 					get_vip_task_prio(to), vts_to->throttle_time);
+	to_turbo_data->throttle_time_backup = vts_to->throttle_time;
 	binder_start_vip_inherit_hook(to_pid, inherited_vip_prio);
 	vts_to->throttle_time = vts_from->throttle_time;
 	return true;
@@ -1619,11 +1619,12 @@ void binder_stop_vip_inherit(struct task_struct *p)
 	pid = p->pid;
 	trace_binder_vip_restore(pid, inherited_vip_prio);
 	binder_stop_vip_inherit_hook(pid, inherited_vip_prio);
+	get_vip_t(p)->throttle_time = turbo_data->throttle_time_backup;
 	turbo_data->vip_prio_backup = 0;
 }
 #endif
 
-void binder_start_uclamp_inherit(struct task_struct *from,
+static bool binder_start_uclamp_inherit(struct task_struct *from,
 					struct task_struct *to)
 {
 	struct task_turbo_t *from_turbo_data;
@@ -1631,28 +1632,28 @@ void binder_start_uclamp_inherit(struct task_struct *from,
 	int from_min, from_max;
 
 	if (!from || !to)
-		return;
+		return false;
 
 	from_turbo_data = get_task_turbo_t(from);
 	if (from_turbo_data->uclamp_binder_cnt == 0)
-		return;
+		return false;
 	from_min = from_turbo_data->uclamp_value_min;
 	from_max = from_turbo_data->uclamp_value_max;
 	trace_binder_start_uclamp_inherit(from->pid, to->pid, from_max, from_min);
 
 	if (from_min<UCLAMP_MIN_VALUE || from_min>UCLAMP_MAX_VALUE ||
 		from_max<UCLAMP_MIN_VALUE || from_max>UCLAMP_MAX_VALUE)
-		return;
+		return false;
 
 	to_turbo_data = get_task_turbo_t(to);
-	if(to_turbo_data->uclamp_binder_cnt==0){
-		if(unlikely(write_uclamp_to_list(to->pid)))
-			return;
-	}
+	/* A nested request must not overwrite the outer clamp. */
+	if (to_turbo_data->uclamp_binder_cnt || write_uclamp_to_list(to->pid))
+		return false;
 	to_turbo_data->uclamp_value_min = from_min;
 	to_turbo_data->uclamp_value_max = from_max;
 	to_turbo_data->uclamp_binder_cnt++;
 	doUclamp(to, from_max, from_min, 1);
+	return true;
 }
 
 void binder_stop_uclamp_inherit(struct task_struct *p)
@@ -1698,29 +1699,30 @@ void binder_start_set_vipServer(struct task_struct *from,
 }
 
 
-static void probe_android_vh_binder_set_priority(void *ignore, struct binder_transaction *t,
-							struct task_struct *task)
+static void vip_set_priority(void *ignore, struct task_struct *from,
+			     struct task_struct *to, u32 *state)
 {
 #if IS_ENABLED(CONFIG_MTK_SCHED_VIP_TASK)
-	if (binder_vip_inheritance_enable && tt_vip_enable && binder_start_vip_inherit_hook)
-		binder_start_vip_inherit(t->from ? t->from->task : NULL, task);
+	if (binder_vip_inheritance_enable && tt_vip_enable &&
+	    binder_start_vip_inherit_hook && binder_stop_vip_inherit_hook &&
+	    binder_start_vip_inherit(from, to))
+		*state |= MTK_BINDER_VIP;
 #endif
 	if (binder_vipServer_enable && tt_vip_enable)
-		binder_start_set_vipServer(t->from ? t->from->task : NULL, task);
-	if (binder_uclamp_inheritance_enable && binder_uclamp_inheritance_enable_authority)
-		binder_start_uclamp_inherit(t->from ? t->from->task : NULL, task);
+		binder_start_set_vipServer(from, to);
+	if (binder_uclamp_inheritance_enable && binder_uclamp_inheritance_enable_authority &&
+	    uclamp_wq && binder_start_uclamp_inherit(from, to))
+		*state |= MTK_BINDER_UCLAMP;
 }
 
-static void probe_android_vh_binder_restore_priority(void *ignore,
-		struct binder_transaction *in_reply_to)
+static void vip_restore_priority(void *ignore, struct task_struct *to, u32 state)
 {
-	struct task_struct *cur = current;
-
 #if IS_ENABLED(CONFIG_MTK_SCHED_VIP_TASK)
-	if (binder_stop_vip_inherit_hook)
-		binder_stop_vip_inherit(cur);
+	if ((state & MTK_BINDER_VIP) && binder_stop_vip_inherit_hook)
+		binder_stop_vip_inherit(to);
 #endif
-	binder_stop_uclamp_inherit(cur);
+	if (state & MTK_BINDER_UCLAMP)
+		binder_stop_uclamp_inherit(to);
 }
 
 static void init_turbo_attr(struct task_struct *p)
@@ -2010,7 +2012,9 @@ static int __init init_vip_engine(void)
 	int ret, ret_erri_line;
 
 	pr_info("%s called, register platform driver\n", __func__);
-	platform_driver_register(&mtk_platform_vip_engine_driver);
+	ret = platform_driver_register(&mtk_platform_vip_engine_driver);
+	if (ret)
+		return ret;
 
 	ret = register_trace_android_rvh_prepare_prio_fork(
 			probe_android_rvh_prepare_prio_fork, NULL);
@@ -2019,15 +2023,15 @@ static int __init init_vip_engine(void)
 		goto failed;
 	}
 
-	ret = register_trace_android_vh_binder_set_priority(
-			probe_android_vh_binder_set_priority, NULL);
+	ret = register_trace_android_vh_rust_binder_restore_priority(
+			vip_restore_priority, NULL);
 	if (ret) {
 		ret_erri_line = __LINE__;
 		goto failed;
 	}
 
-	ret = register_trace_android_vh_binder_restore_priority(
-			probe_android_vh_binder_restore_priority, NULL);
+	ret = register_trace_android_vh_rust_binder_set_priority(
+			vip_set_priority, NULL);
 	if (ret) {
 		ret_erri_line = __LINE__;
 		goto failed;
@@ -2049,6 +2053,7 @@ static int __init init_vip_engine(void)
 	ret = init_tt_input_handler();
 	if (ret)
 		pr_info("%s: init input handler failed, returned %d\n", TAG, ret);
+	ret = 0;
 #if IS_ENABLED(CONFIG_MTK_TASK_TURBO)
 	tt_vip_enable_p = &tt_vip_enable;
 #endif
@@ -2080,7 +2085,8 @@ register_failed:
 static void  __exit exit_vip_engine(void)
 {
 	uclamp_list_clear();
-	destroy_workqueue(uclamp_wq);
+	if (uclamp_wq)
+		destroy_workqueue(uclamp_wq);
 }
 module_init(init_vip_engine);
 module_exit(exit_vip_engine);

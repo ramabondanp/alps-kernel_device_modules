@@ -29,6 +29,7 @@ define_mgk_ddk_ko(
     name = "task_turbo",
     srcs = [
         "task_turbo.c",
+        "binder_inherit.h",
         "task_turbo.h",
         "trace_task_turbo.h",
     ],
@@ -55,6 +56,7 @@ define_mgk_ddk_ko(
     name = "vip_engine",
     srcs = [
         "vip_engine.c",
+        "binder_inherit.h",
         "vip_engine.h",
         "trace_vip_engine.h",
     ],

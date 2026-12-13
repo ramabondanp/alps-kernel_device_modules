@@ -24,10 +24,7 @@
 
 #include <trace/hooks/vendor_hooks.h>
 #include <trace/hooks/sched.h>
-#if IS_ENABLED(CONFIG_ANDROID_BINDER_IPC)
-#include <drivers/android/binder_internal.h>
-#include <trace/hooks/binder.h>
-#endif
+#include "binder_inherit.h"
 #include <trace/hooks/rwsem.h>
 #include <trace/hooks/futex.h>
 #include <trace/hooks/dtask.h>
@@ -121,12 +118,10 @@ EXPORT_SYMBOL(tt_vip_enable_p);
 
 static bool is_turbo_task(struct task_struct *p);
 static void rwsem_stop_turbo_inherit(struct rw_semaphore *sem);
-#if IS_ENABLED(CONFIG_ANDROID_BINDER_IPC)
 static bool binder_start_turbo_inherit(struct task_struct *from,
 					struct task_struct *to);
 static void binder_stop_turbo_inherit(struct task_struct *p);
 static bool is_inherit_turbo(struct task_struct *task, int type);
-#endif
 static void rwsem_start_turbo_inherit(struct rw_semaphore *sem);
 static bool sub_feat_enable(int type);
 static inline bool should_set_inherit_turbo(struct task_struct *task);
@@ -311,42 +306,23 @@ static void probe_android_vh_rwsem_wait_start(void *ignore, struct rw_semaphore 
 	rwsem_start_turbo_inherit(sem);
 }
 
-#if IS_ENABLED(CONFIG_ANDROID_BINDER_IPC)
-static void probe_android_vh_binder_transaction_init(void *ignore, struct binder_transaction *t)
+static void turbo_transaction_init(void *ignore, u32 *state)
 {
-	t->android_vendor_data1 = 0;
+	*state &= ~MTK_BINDER_TURBO;
 }
 
-static void probe_android_vh_binder_set_priority(void *ignore, struct binder_transaction *t,
-							struct task_struct *task)
+static void turbo_set_priority(void *ignore, struct task_struct *from,
+			       struct task_struct *to, u32 *state)
 {
-	if (binder_start_turbo_inherit(t->from ?
-			t->from->task : NULL, task)) {
-		t->android_vendor_data1 = (u64)task;
-	}
+	if (binder_start_turbo_inherit(from, to))
+		*state |= MTK_BINDER_TURBO;
 }
 
-static void probe_android_vh_binder_restore_priority(void *ignore,
-		struct binder_transaction *in_reply_to)
+static void turbo_restore_priority(void *ignore, struct task_struct *to, u32 state)
 {
-	struct task_struct *cur = current;
-	struct task_struct *inherit_task;
-
-	if (in_reply_to) {
-		inherit_task = get_inherit_task(in_reply_to);
-		/*
-		 * android_vendor_data1 holds a raw task pointer without a
-		 * reference. Only stop the inheritance when the task being
-		 * restored is the one this hook runs on, so a stale pointer
-		 * is never dereferenced.
-		 */
-		if (cur && cur == inherit_task) {
-			binder_stop_turbo_inherit(cur);
-			in_reply_to->android_vendor_data1 = 0;
-		}
-	}
+	if (state & MTK_BINDER_TURBO)
+		binder_stop_turbo_inherit(to);
 }
-#endif
 
 static void probe_android_vh_alter_futex_plist_add(void *ignore, struct plist_node *q_list,
 						struct plist_head *hb_chain, bool *already_on_hb)
@@ -839,7 +815,6 @@ out_unlock:
 		irq_work_queue(&rwsem_tune_irq_work);
 }
 
-#if IS_ENABLED(CONFIG_ANDROID_BINDER_IPC)
 static bool start_turbo_inherit(struct task_struct *task,
 				int type,
 				int cnt)
@@ -862,7 +837,6 @@ static bool stop_turbo_inherit(struct task_struct *task,
 	unset_scheduler_tuning(task);
 	return true;
 }
-#endif
 
 static inline void set_scheduler_tuning(struct task_struct *task)
 {
@@ -918,7 +892,6 @@ static inline void sub_inherit_types(struct task_struct *task, int type)
 	atomic_sub(type_number(type), &turbo_data->inherit_types);
 }
 
-#if IS_ENABLED(CONFIG_ANDROID_BINDER_IPC)
 static bool binder_start_turbo_inherit(struct task_struct *from,
 					struct task_struct *to)
 {
@@ -974,7 +947,6 @@ static bool is_inherit_turbo(struct task_struct *task, int type)
 
 	return get_value_with_type(inherit_types, type) > 0;
 }
-#endif
 
 static bool is_turbo_task(struct task_struct *p)
 {
@@ -1539,28 +1511,26 @@ static int __init init_task_turbo(void)
 		goto failed;
 	}
 
-#if IS_ENABLED(CONFIG_ANDROID_BINDER_IPC)
-	ret = register_trace_android_vh_binder_transaction_init(
-			probe_android_vh_binder_transaction_init, NULL);
+	ret = register_trace_android_vh_rust_binder_transaction_init(
+			turbo_transaction_init, NULL);
 	if (ret) {
 		ret_erri_line = __LINE__;
 		goto failed;
 	}
 
-	ret = register_trace_android_vh_binder_set_priority(
-			probe_android_vh_binder_set_priority, NULL);
+	ret = register_trace_android_vh_rust_binder_restore_priority(
+			turbo_restore_priority, NULL);
 	if (ret) {
 		ret_erri_line = __LINE__;
 		goto failed;
 	}
 
-	ret = register_trace_android_vh_binder_restore_priority(
-			probe_android_vh_binder_restore_priority, NULL);
+	ret = register_trace_android_vh_rust_binder_set_priority(
+			turbo_set_priority, NULL);
 	if (ret) {
 		ret_erri_line = __LINE__;
 		goto failed;
 	}
-#endif
 
 	ret = register_trace_android_vh_rwsem_init(
 			probe_android_vh_rwsem_init, NULL);
