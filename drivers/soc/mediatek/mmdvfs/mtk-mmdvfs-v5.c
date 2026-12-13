@@ -740,15 +740,10 @@ static int mmdvfs_set_rate(struct clk_hw *hw, unsigned long rate, unsigned long 
 	return ret;
 }
 
-static long mmdvfs_round_rate(struct clk_hw *hw, unsigned long rate,
-	unsigned long *parent_rate)
+static int mmdvfs_determine_rate(struct clk_hw *hw,
+				 struct clk_rate_request *req)
 {
-	struct mmdvfs_user *user = container_of(hw, typeof(*user), clk_hw);
-
-	/*MMDVFS_DBG("user_id:%d user_name:%s user_mux:%d user_xpu:%d user_level:%d rate:%lu",
-		user->id, user->name, user->mux, user->xpu, user->level, rate);*/
-
-	return rate;
+	return 0;
 }
 
 static unsigned long mmdvfs_recalc_rate(struct clk_hw *hw, unsigned long parent_rate)
@@ -763,7 +758,7 @@ static unsigned long mmdvfs_recalc_rate(struct clk_hw *hw, unsigned long parent_
 
 static const struct clk_ops mmdvfs_req_ops = {
 	.set_rate	= mmdvfs_set_rate,
-	.round_rate	= mmdvfs_round_rate,
+	.determine_rate	= mmdvfs_determine_rate,
 	.recalc_rate	= mmdvfs_recalc_rate,
 };
 

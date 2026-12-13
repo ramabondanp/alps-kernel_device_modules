@@ -304,8 +304,7 @@ static void proc_fclk_freq(fn_fclk_freq_proc proc, void *data)
 	char *ign;
 	char *name;
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
-	cmd[sizeof(cmd) - 1UL] = '\0';
+	strscpy(cmd, last_cmd, sizeof(cmd));
 
 	ign = strsep(&c, " ");
 
@@ -371,8 +370,7 @@ static int clkdbg_clkop_int_ckname(int (*clkop)(struct clk *clk),
 	char *clk_name;
 	int r = 0;
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
-	cmd[sizeof(cmd) - 1UL] = '\0';
+	strscpy(cmd, last_cmd, sizeof(cmd));
 
 	ign = strsep(&c, " ");
 
@@ -430,8 +428,7 @@ static int clkdbg_clkop_void_ckname(void (*clkop)(struct clk *clk),
 	char *ign;
 	char *clk_name;
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
-	cmd[sizeof(cmd) - 1UL] = '\0';
+	strscpy(cmd, last_cmd, sizeof(cmd));
 
 	ign = strsep(&c, " ");
 
@@ -558,8 +555,7 @@ static void clkpvdop(void (*pvdop)(const char *), const char *clkpvdop_name,
 	char *ign;
 	char *pvd_name;
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
-	cmd[sizeof(cmd) - 1UL] = '\0';
+	strscpy(cmd, last_cmd, sizeof(cmd));
 
 	ign = strsep(&c, " ");
 
@@ -598,8 +594,7 @@ static int clkdbg_set_parent(struct seq_file *s, void *v)
 	struct clk *parent;
 	int r;
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
-	cmd[sizeof(cmd) - 1UL] = '\0';
+	strscpy(cmd, last_cmd, sizeof(cmd));
 
 	ign = strsep(&c, " ");
 
@@ -653,8 +648,7 @@ static int clkdbg_set_rate(struct seq_file *s, void *v)
 	unsigned long rate = 0;
 	int r;
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
-	cmd[sizeof(cmd) - 1UL] = '\0';
+	strscpy(cmd, last_cmd, sizeof(cmd));
 
 	ign = strsep(&c, " ");
 
@@ -853,8 +847,7 @@ static int parse_reg_val_from_cmd(void __iomem **preg, unsigned long *pval)
 	char *val_str;
 	int r = 0;
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
-	cmd[sizeof(cmd) - 1UL] = '\0';
+	strscpy(cmd, last_cmd, sizeof(cmd));
 
 	ign = strsep(&c, " ");
 
@@ -1152,8 +1145,7 @@ static int clkdbg_pm_runtime_enable(struct seq_file *s, void *v)
 	char *dev_name;
 	struct device *dev;
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
-	cmd[sizeof(cmd) - 1UL] = '\0';
+	strscpy(cmd, last_cmd, sizeof(cmd));
 
 	ign = strsep(&c, " ");
 
@@ -1186,8 +1178,7 @@ static int clkdbg_pm_runtime_disable(struct seq_file *s, void *v)
 	char *dev_name;
 	struct device *dev;
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
-	cmd[sizeof(cmd) - 1UL] = '\0';
+	strscpy(cmd, last_cmd, sizeof(cmd));
 
 	ign = strsep(&c, " ");
 
@@ -1222,8 +1213,7 @@ static int clkdbg_pm_runtime_get_sync(struct seq_file *s, void *v)
 	unsigned int idx = 0;
 	int r = 0;
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
-	cmd[sizeof(cmd) - 1UL] = '\0';
+	strscpy(cmd, last_cmd, sizeof(cmd));
 
 	ign = strsep(&c, " ");
 
@@ -1277,8 +1267,7 @@ static int clkdbg_pm_runtime_put_sync(struct seq_file *s, void *v)
 	unsigned int idx = 0;
 	int r = 0;
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
-	cmd[sizeof(cmd) - 1UL] = '\0';
+	strscpy(cmd, last_cmd, sizeof(cmd));
 
 	ign = strsep(&c, " ");
 
@@ -1543,8 +1532,7 @@ static int clkdbg_reg_pdrv(struct seq_file *s, void *v)
 	char *ign;
 	char *pd_name;
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
-	cmd[sizeof(cmd) - 1UL] = '\0';
+	strscpy(cmd, last_cmd, sizeof(cmd));
 
 	ign = strsep(&c, " ");
 
@@ -1568,8 +1556,7 @@ static int clkdbg_unreg_pdrv(struct seq_file *s, void *v)
 	char *ign;
 	char *pd_name;
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
-	cmd[sizeof(cmd) - 1UL] = '\0';
+	strscpy(cmd, last_cmd, sizeof(cmd));
 
 	ign = strsep(&c, " ");
 
@@ -1706,8 +1693,7 @@ static int clkdbg_show(struct seq_file *s, void *v)
 	const struct cmd_fn *cf;
 	char cmd[sizeof(last_cmd)];
 
-	strncpy(cmd, last_cmd, sizeof(cmd));
-	cmd[sizeof(cmd) - 1UL] = '\0';
+	strscpy(cmd, last_cmd, sizeof(cmd));
 
 	for (cf = common_cmds; cf->cmd != NULL; cf++) {
 		char *c = cmd;

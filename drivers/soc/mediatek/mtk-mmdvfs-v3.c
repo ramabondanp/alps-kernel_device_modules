@@ -566,14 +566,14 @@ set_rate_end:
 	return ret;
 }
 
-static long mtk_mmdvfs_round_rate(struct clk_hw *hw, unsigned long rate,
-			       unsigned long *parent_rate)
+static int mtk_mmdvfs_determine_rate(struct clk_hw *hw,
+				 struct clk_rate_request *req)
 {
 	struct mtk_mmdvfs_clk *clk = container_of(hw, typeof(*clk), clk_hw);
 
 	if (log_level & (1 << log_clk_ops))
-		MMDVFS_DBG("clk_id:%hhu opp:%hhu rate:%lu", clk->clk_id, clk->opp, rate);
-	return rate;
+		MMDVFS_DBG("clk_id:%hhu opp:%hhu rate:%lu", clk->clk_id, clk->opp, req->rate);
+	return 0;
 }
 
 static unsigned long mtk_mmdvfs_recalc_rate(struct clk_hw *hw,
@@ -593,7 +593,7 @@ static unsigned long mtk_mmdvfs_recalc_rate(struct clk_hw *hw,
 
 static const struct clk_ops mtk_mmdvfs_req_ops = {
 	.set_rate	= mtk_mmdvfs_set_rate,
-	.round_rate	= mtk_mmdvfs_round_rate,
+	.determine_rate	= mtk_mmdvfs_determine_rate,
 	.recalc_rate	= mtk_mmdvfs_recalc_rate,
 };
 
