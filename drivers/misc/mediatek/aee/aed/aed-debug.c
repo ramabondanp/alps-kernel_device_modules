@@ -640,7 +640,7 @@ static ssize_t proc_generate_adsp_read(struct file *file,
 
 	n = sprintf(buffer, "ADSP EE log here\n");
 	if (n < 0 || n >= sizeof(buffer))
-		strncpy(buffer, "unknown error", sizeof(buffer));
+		strscpy_pad(buffer, "unknown error", sizeof(buffer));
 	aed_common_exception("adsp", (int *)buffer, (int)sizeof(buffer),
 				(int *)ptr, TEST_ADSP_PHY_SIZE, __FILE__);
 	kfree(ptr);

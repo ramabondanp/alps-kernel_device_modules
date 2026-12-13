@@ -25,6 +25,7 @@
 #include <linux/rtc.h>
 #endif
 #include <linux/sched.h>
+#include <linux/sched/exec_state.h>
 #include <linux/sched/task_stack.h>
 #include <linux/sched/mm.h>
 #include <linux/semaphore.h>
@@ -382,7 +383,7 @@ static void ke_gen_class_msg(void)
 	rep_msg->cmdType = AE_RSP;
 	rep_msg->cmdId = AE_REQ_CLASS;
 	rep_msg->len = KE_CLASS_SIZE;
-	strncpy(data, KE_CLASS_STR, KE_CLASS_SIZE);
+	strscpy_pad(data, KE_CLASS_STR, KE_CLASS_SIZE);
 }
 
 static void ke_gen_type_msg(void)
@@ -400,7 +401,7 @@ static void ke_gen_type_msg(void)
 	rep_msg->cmdType = AE_RSP;
 	rep_msg->cmdId = AE_REQ_TYPE;
 	rep_msg->len = KE_TYPE_SIZE;
-	strncpy(data, KE_TYPE_STR, KE_TYPE_SIZE);
+	strscpy_pad(data, KE_TYPE_STR, KE_TYPE_SIZE);
 }
 
 static void ke_gen_module_msg(void)
@@ -742,7 +743,7 @@ static void ee_gen_class_msg(void)
 	rep_msg->cmdType = AE_RSP;
 	rep_msg->cmdId = AE_REQ_CLASS;
 	rep_msg->len = EX_CLASS_EE_SIZE;
-	strncpy(data, EX_CLASS_EE_STR, EX_CLASS_EE_SIZE);
+	strscpy_pad(data, EX_CLASS_EE_STR, EX_CLASS_EE_SIZE);
 }
 
 static void ee_gen_type_msg(void)
@@ -761,8 +762,7 @@ static void ee_gen_type_msg(void)
 	rep_msg->cmdType = AE_RSP;
 	rep_msg->cmdId = AE_REQ_TYPE;
 	rep_msg->len = strlen((char const *)&eerec->assert_type) + 1;
-	strncpy(data, (char const *)&eerec->assert_type,
-		strlen((char const *)&eerec->assert_type));
+	strscpy(data, eerec->assert_type, rep_msg->len);
 }
 
 static void ee_gen_process_msg(void)
@@ -2076,7 +2076,7 @@ static long aed_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 				goto EXIT;
 			}
 
-			dumpable = get_dumpable(task->mm);
+			dumpable = READ_ONCE(rcu_dereference(task->exec_state)->dumpable);
 			if (!dumpable) {
 				pr_info("%s: %d no need set dumpable\n",
 					__func__, pid);
@@ -2286,8 +2286,8 @@ static void external_exception(const char *assert_type, const int *log,
 	}
 
 	memset(eerec->assert_type, 0, sizeof(eerec->assert_type));
-	strncpy(eerec->assert_type, assert_type,
-			sizeof(eerec->assert_type) - 1);
+	strscpy_pad(eerec->assert_type, assert_type,
+			sizeof(eerec->assert_type));
 	memset(eerec->exp_filename, 0, sizeof(eerec->exp_filename));
 #ifdef CONFIG_RTC_LIB
 	ktime_get_real_ts64(&tv);
@@ -2299,12 +2299,12 @@ static void external_exception(const char *assert_type, const int *log,
 			(unsigned int)(tv.tv_nsec / 1000));
 	if (n < 0)
 		pr_info("%s: snprintf failed\n", __func__);
-	strncpy(eerec->exp_filename, trigger_time,
-			sizeof(eerec->exp_filename) - 1);
+	strscpy_pad(eerec->exp_filename, trigger_time,
+			sizeof(eerec->exp_filename));
 	strncat(eerec->exp_filename, detail,
 			sizeof(eerec->exp_filename) - 1 - strlen(trigger_time));
 #else
-	strncpy(eerec->exp_filename, detail, sizeof(eerec->exp_filename) - 1);
+	strscpy_pad(eerec->exp_filename, detail, sizeof(eerec->exp_filename));
 #endif
 	pr_debug("EE %s\n", eerec->assert_type);
 
