@@ -198,7 +198,7 @@ int conn_dbg_add_log(enum conn_dbg_log_type type, const char *buf)
 			pr_notice("%s failed to allocate log buffer\n", __func__);
 			goto exit;
 		}
-		strncpy(rec->log, buf, len);
+		memcpy(rec->log, buf, len);
 		rec->log[len] = '\0';
 		rec->num = 0;
 		rec->first_sec = sec;

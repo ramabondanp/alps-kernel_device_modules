@@ -767,7 +767,7 @@ static ssize_t driver_flag_set(struct device_driver *drv,
 		return -1;
 	}
 
-	strncpy(buf, buffer, len);
+	memcpy(buf, buffer, len);
 	buf[len] = '\0';
 	p_buf = buf;
 
