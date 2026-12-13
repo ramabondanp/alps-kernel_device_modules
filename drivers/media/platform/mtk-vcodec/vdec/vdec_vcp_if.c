@@ -642,7 +642,7 @@ static int check_codec_id(struct vdec_vcu_ipi_ack *msg, unsigned int fmt, unsign
 	case V4L2_PIX_FMT_RV40:
 		codec_id = VDEC_RV40;
 		break;
-	case V4L2_PIX_FMT_AV1:
+	case V4L2_PIX_FMT_MT_AV1:
 		codec_id = VDEC_AV1;
 		break;
 	default:

@@ -111,7 +111,7 @@ int vdec_if_init(struct mtk_vcodec_ctx *ctx, unsigned int fourcc)
 	case V4L2_PIX_FMT_WMVA:
 	case V4L2_PIX_FMT_RV30:
 	case V4L2_PIX_FMT_RV40:
-	case V4L2_PIX_FMT_AV1:
+	case V4L2_PIX_FMT_MT_AV1:
 		ctx->dec_if = get_data_path_ptr();
 		break;
 	default:

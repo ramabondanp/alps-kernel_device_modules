@@ -954,7 +954,7 @@ void v4l_fill_mtk_fmtdesc(struct v4l2_fmtdesc *fmt)
 	    descr = "RealVideo 8"; break;
 	case V4L2_PIX_FMT_RV40:
 	    descr = "RealVideo 9/10"; break;
-	case V4L2_PIX_FMT_AV1:
+	case V4L2_PIX_FMT_MT_AV1:
 	    descr = "AV1"; break;
 	case V4L2_PIX_FMT_MT10S:
 	    descr = "MTK 10-bit compressed single"; break;

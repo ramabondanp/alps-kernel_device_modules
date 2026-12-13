@@ -3142,7 +3142,7 @@ static int vidioc_enum_fmt(struct mtk_vcodec_ctx *ctx, struct v4l2_fmtdesc *f,
 		f->pixelformat == V4L2_PIX_FMT_H264 ||
 		f->pixelformat == V4L2_PIX_FMT_HEVC ||
 		f->pixelformat == V4L2_PIX_FMT_VP9 ||
-		f->pixelformat == V4L2_PIX_FMT_AV1)
+		f->pixelformat == V4L2_PIX_FMT_MT_AV1)
 		f->flags |= V4L2_FMT_FLAG_DYN_RESOLUTION;
 
 	v4l_fill_mtk_fmtdesc(f);
@@ -4360,8 +4360,6 @@ static const struct vb2_ops mtk_vdec_vb2_ops = {
 	.queue_setup    = vb2ops_vdec_queue_setup,
 	.buf_prepare    = vb2ops_vdec_buf_prepare,
 	.buf_queue      = vb2ops_vdec_buf_queue,
-	.wait_prepare   = vb2_ops_wait_prepare,
-	.wait_finish    = vb2_ops_wait_finish,
 	.buf_init       = vb2ops_vdec_buf_init,
 	.buf_finish     = vb2ops_vdec_buf_finish,
 	.buf_cleanup = vb2ops_vdec_buf_cleanup,

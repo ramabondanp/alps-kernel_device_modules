@@ -365,7 +365,7 @@ static void mtk_vdec_hw_break(struct mtk_vcodec_dev *dev, int hw_id)
 			return;
 		}
 
-		if (fourcc != V4L2_PIX_FMT_AV1 && dev->dec_reg_base[VDEC_BASE] != NULL)
+		if (fourcc != V4L2_PIX_FMT_MT_AV1 && dev->dec_reg_base[VDEC_BASE] != NULL)
 			is_ufo = readl(vdec_ufo_addr + 0x08C) & 0x1;
 
 		/* hw break */
@@ -900,7 +900,7 @@ static void mtk_vdec_dump_addr_reg(
 		return;
 	}
 
-	if (hw_id == MTK_VDEC_CORE && fourcc != V4L2_PIX_FMT_AV1 && (ufo_addr - 0x800) != NULL)
+	if (hw_id == MTK_VDEC_CORE && fourcc != V4L2_PIX_FMT_MT_AV1 && (ufo_addr - 0x800) != NULL)
 		is_ufo = (readl(ufo_addr + 0x08C) & 0x1) == 0x1;
 
 	switch (type) {
@@ -1002,7 +1002,7 @@ static void mtk_vdec_dump_addr_reg(
 			start = 240;
 			end = 241;
 			break;
-		case V4L2_PIX_FMT_AV1:
+		case V4L2_PIX_FMT_MT_AV1:
 			start = 353;
 			end = 356;
 			break;
