@@ -1408,6 +1408,11 @@ static int __init mtk_scheduler_init(void)
 	if (ret)
 		pr_info("register mtk_setscheduler_uclamp hooks failed, returned %d\n", ret);
 
+	ret = register_trace_android_vh_sched_pelt_multiplier(
+		mtk_sched_pelt_multiplier, NULL);
+	if (ret)
+		pr_warn("failed to register sched_pelt_multiplier: %d\n", ret);
+
 	ret = register_trace_android_rvh_update_rq_clock_pelt(mtk_update_rq_clock_pelt, NULL);
 	if (ret)
 		pr_info("register mtk_update_rq_clock_pelt hooks failed, returned %d\n", ret);

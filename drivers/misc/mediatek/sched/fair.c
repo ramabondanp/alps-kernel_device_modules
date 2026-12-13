@@ -3072,7 +3072,7 @@ static inline void mtk_cfs_se_util_change(struct sched_avg *avg, struct dpt_task
 /* Cloned from kernel/sched/pelt.h: _update_idle_rq_clock_pelt() */
 void mtk_update_idle_rq_clock_pelt(struct rq *rq)
 {
-	rq->clock_pelt = rq_clock_task(rq);
+	rq->clock_pelt = rq_clock_task_mult(rq);
 
 	u64_u32_store(rq->clock_idle, rq_clock(rq));
 	/* Paired with smp_rmb in migrate_se_pelt_lag() */
