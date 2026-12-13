@@ -26,7 +26,7 @@
 #include "xhci.h"
 #include "xhci-dbgcap.h"
 
-DECLARE_EVENT_CLASS(xhci_log_msg,
+DECLARE_EVENT_CLASS(mtk_xhci_log_msg,
 	TP_PROTO(struct va_format *vaf),
 	TP_ARGS(vaf),
 	TP_STRUCT__entry(__vstring(msg, vaf->fmt, vaf->va)),
@@ -36,37 +36,37 @@ DECLARE_EVENT_CLASS(xhci_log_msg,
 	TP_printk("%s", __get_str(msg))
 );
 
-DEFINE_EVENT(xhci_log_msg, xhci_dbg_address,
+DEFINE_EVENT(mtk_xhci_log_msg, xhci_dbg_address,
 	TP_PROTO(struct va_format *vaf),
 	TP_ARGS(vaf)
 );
 
-DEFINE_EVENT(xhci_log_msg, xhci_dbg_context_change,
+DEFINE_EVENT(mtk_xhci_log_msg, xhci_dbg_context_change,
 	TP_PROTO(struct va_format *vaf),
 	TP_ARGS(vaf)
 );
 
-DEFINE_EVENT(xhci_log_msg, xhci_dbg_quirks_,
+DEFINE_EVENT(mtk_xhci_log_msg, xhci_dbg_quirks_,
 	TP_PROTO(struct va_format *vaf),
 	TP_ARGS(vaf)
 );
 
-DEFINE_EVENT(xhci_log_msg, xhci_dbg_reset_ep,
+DEFINE_EVENT(mtk_xhci_log_msg, xhci_dbg_reset_ep,
 	TP_PROTO(struct va_format *vaf),
 	TP_ARGS(vaf)
 );
 
-DEFINE_EVENT(xhci_log_msg, xhci_dbg_cancel_urb,
+DEFINE_EVENT(mtk_xhci_log_msg, xhci_dbg_cancel_urb,
 	TP_PROTO(struct va_format *vaf),
 	TP_ARGS(vaf)
 );
 
-DEFINE_EVENT(xhci_log_msg, xhci_dbg_init_,
+DEFINE_EVENT(mtk_xhci_log_msg, xhci_dbg_init_,
 	TP_PROTO(struct va_format *vaf),
 	TP_ARGS(vaf)
 );
 
-DEFINE_EVENT(xhci_log_msg, xhci_dbg_ring_expansion,
+DEFINE_EVENT(mtk_xhci_log_msg, xhci_dbg_ring_expansion,
 	TP_PROTO(struct va_format *vaf),
 	TP_ARGS(vaf)
 );
@@ -166,7 +166,7 @@ DEFINE_EVENT(xhci_log_trb, xhci_dbc_gadget_ep_queue,
 	TP_ARGS(ring, trb)
 );
 
-DECLARE_EVENT_CLASS(xhci_log_free_virt_dev,
+DECLARE_EVENT_CLASS(mtk_xhci_log_free_virt_dev,
 	TP_PROTO(struct xhci_virt_device *vdev),
 	TP_ARGS(vdev),
 	TP_STRUCT__entry(
@@ -190,12 +190,12 @@ DECLARE_EVENT_CLASS(xhci_log_free_virt_dev,
 	)
 );
 
-DEFINE_EVENT(xhci_log_free_virt_dev, xhci_free_virt_device,
+DEFINE_EVENT(mtk_xhci_log_free_virt_dev, xhci_free_virt_device,
 	TP_PROTO(struct xhci_virt_device *vdev),
 	TP_ARGS(vdev)
 );
 
-DECLARE_EVENT_CLASS(xhci_log_virt_dev,
+DECLARE_EVENT_CLASS(mtk_xhci_log_virt_dev,
 	TP_PROTO(struct xhci_virt_device *vdev),
 	TP_ARGS(vdev),
 	TP_STRUCT__entry(
@@ -227,27 +227,27 @@ DECLARE_EVENT_CLASS(xhci_log_virt_dev,
 	)
 );
 
-DEFINE_EVENT(xhci_log_virt_dev, xhci_alloc_virt_device,
+DEFINE_EVENT(mtk_xhci_log_virt_dev, xhci_alloc_virt_device,
 	TP_PROTO(struct xhci_virt_device *vdev),
 	TP_ARGS(vdev)
 );
 
-DEFINE_EVENT(xhci_log_virt_dev, xhci_setup_device,
+DEFINE_EVENT(mtk_xhci_log_virt_dev, xhci_setup_device,
 	TP_PROTO(struct xhci_virt_device *vdev),
 	TP_ARGS(vdev)
 );
 
-DEFINE_EVENT(xhci_log_virt_dev, xhci_setup_addressable_virt_device,
+DEFINE_EVENT(mtk_xhci_log_virt_dev, xhci_setup_addressable_virt_device,
 	TP_PROTO(struct xhci_virt_device *vdev),
 	TP_ARGS(vdev)
 );
 
-DEFINE_EVENT(xhci_log_virt_dev, xhci_stop_device,
+DEFINE_EVENT(mtk_xhci_log_virt_dev, xhci_stop_device,
 	TP_PROTO(struct xhci_virt_device *vdev),
 	TP_ARGS(vdev)
 );
 
-DECLARE_EVENT_CLASS(xhci_log_urb,
+DECLARE_EVENT_CLASS(mtk_xhci_log_urb,
 	TP_PROTO(struct urb *urb),
 	TP_ARGS(urb),
 	TP_STRUCT__entry(
@@ -296,22 +296,22 @@ DECLARE_EVENT_CLASS(xhci_log_urb,
 		)
 );
 
-DEFINE_EVENT(xhci_log_urb, xhci_urb_enqueue_,
+DEFINE_EVENT(mtk_xhci_log_urb, xhci_urb_enqueue_,
 	TP_PROTO(struct urb *urb),
 	TP_ARGS(urb)
 );
 
-DEFINE_EVENT(xhci_log_urb, xhci_urb_giveback_,
+DEFINE_EVENT(mtk_xhci_log_urb, xhci_urb_giveback_,
 	TP_PROTO(struct urb *urb),
 	TP_ARGS(urb)
 );
 
-DEFINE_EVENT(xhci_log_urb, xhci_urb_dequeue_,
+DEFINE_EVENT(mtk_xhci_log_urb, xhci_urb_dequeue_,
 	TP_PROTO(struct urb *urb),
 	TP_ARGS(urb)
 );
 
-DECLARE_EVENT_CLASS(xhci_log_ep_ctx,
+DECLARE_EVENT_CLASS(mtk_xhci_log_ep_ctx,
 	TP_PROTO(struct xhci_ep_ctx *ctx),
 	TP_ARGS(ctx),
 	TP_STRUCT__entry(
@@ -331,32 +331,32 @@ DECLARE_EVENT_CLASS(xhci_log_ep_ctx,
 	)
 );
 
-DEFINE_EVENT(xhci_log_ep_ctx, xhci_handle_cmd_stop_ep,
+DEFINE_EVENT(mtk_xhci_log_ep_ctx, xhci_handle_cmd_stop_ep,
 	TP_PROTO(struct xhci_ep_ctx *ctx),
 	TP_ARGS(ctx)
 );
 
-DEFINE_EVENT(xhci_log_ep_ctx, xhci_handle_cmd_set_deq_ep,
+DEFINE_EVENT(mtk_xhci_log_ep_ctx, xhci_handle_cmd_set_deq_ep,
 	TP_PROTO(struct xhci_ep_ctx *ctx),
 	TP_ARGS(ctx)
 );
 
-DEFINE_EVENT(xhci_log_ep_ctx, xhci_handle_cmd_reset_ep,
+DEFINE_EVENT(mtk_xhci_log_ep_ctx, xhci_handle_cmd_reset_ep,
 	TP_PROTO(struct xhci_ep_ctx *ctx),
 	TP_ARGS(ctx)
 );
 
-DEFINE_EVENT(xhci_log_ep_ctx, xhci_handle_cmd_config_ep,
+DEFINE_EVENT(mtk_xhci_log_ep_ctx, xhci_handle_cmd_config_ep,
 	TP_PROTO(struct xhci_ep_ctx *ctx),
 	TP_ARGS(ctx)
 );
 
-DEFINE_EVENT(xhci_log_ep_ctx, xhci_add_endpoint_,
+DEFINE_EVENT(mtk_xhci_log_ep_ctx, xhci_add_endpoint_,
 	TP_PROTO(struct xhci_ep_ctx *ctx),
 	TP_ARGS(ctx)
 );
 
-DECLARE_EVENT_CLASS(xhci_log_slot_ctx,
+DECLARE_EVENT_CLASS(mtk_xhci_log_slot_ctx,
 	TP_PROTO(struct xhci_slot_ctx *ctx),
 	TP_ARGS(ctx),
 	TP_STRUCT__entry(
@@ -377,52 +377,52 @@ DECLARE_EVENT_CLASS(xhci_log_slot_ctx,
 	)
 );
 
-DEFINE_EVENT(xhci_log_slot_ctx, xhci_alloc_dev,
+DEFINE_EVENT(mtk_xhci_log_slot_ctx, xhci_alloc_dev,
 	TP_PROTO(struct xhci_slot_ctx *ctx),
 	TP_ARGS(ctx)
 );
 
-DEFINE_EVENT(xhci_log_slot_ctx, xhci_free_dev,
+DEFINE_EVENT(mtk_xhci_log_slot_ctx, xhci_free_dev,
 	TP_PROTO(struct xhci_slot_ctx *ctx),
 	TP_ARGS(ctx)
 );
 
-DEFINE_EVENT(xhci_log_slot_ctx, xhci_handle_cmd_disable_slot,
+DEFINE_EVENT(mtk_xhci_log_slot_ctx, xhci_handle_cmd_disable_slot,
 	TP_PROTO(struct xhci_slot_ctx *ctx),
 	TP_ARGS(ctx)
 );
 
-DEFINE_EVENT(xhci_log_slot_ctx, xhci_discover_or_reset_device,
+DEFINE_EVENT(mtk_xhci_log_slot_ctx, xhci_discover_or_reset_device,
 	TP_PROTO(struct xhci_slot_ctx *ctx),
 	TP_ARGS(ctx)
 );
 
-DEFINE_EVENT(xhci_log_slot_ctx, xhci_setup_device_slot,
+DEFINE_EVENT(mtk_xhci_log_slot_ctx, xhci_setup_device_slot,
 	TP_PROTO(struct xhci_slot_ctx *ctx),
 	TP_ARGS(ctx)
 );
 
-DEFINE_EVENT(xhci_log_slot_ctx, xhci_handle_cmd_addr_dev,
+DEFINE_EVENT(mtk_xhci_log_slot_ctx, xhci_handle_cmd_addr_dev,
 	TP_PROTO(struct xhci_slot_ctx *ctx),
 	TP_ARGS(ctx)
 );
 
-DEFINE_EVENT(xhci_log_slot_ctx, xhci_handle_cmd_reset_dev,
+DEFINE_EVENT(mtk_xhci_log_slot_ctx, xhci_handle_cmd_reset_dev,
 	TP_PROTO(struct xhci_slot_ctx *ctx),
 	TP_ARGS(ctx)
 );
 
-DEFINE_EVENT(xhci_log_slot_ctx, xhci_handle_cmd_set_deq,
+DEFINE_EVENT(mtk_xhci_log_slot_ctx, xhci_handle_cmd_set_deq,
 	TP_PROTO(struct xhci_slot_ctx *ctx),
 	TP_ARGS(ctx)
 );
 
-DEFINE_EVENT(xhci_log_slot_ctx, xhci_configure_endpoint,
+DEFINE_EVENT(mtk_xhci_log_slot_ctx, xhci_configure_endpoint,
 	TP_PROTO(struct xhci_slot_ctx *ctx),
 	TP_ARGS(ctx)
 );
 
-DECLARE_EVENT_CLASS(xhci_log_ctrl_ctx,
+DECLARE_EVENT_CLASS(mtk_xhci_log_ctrl_ctx,
 	TP_PROTO(struct xhci_input_control_ctx *ctrl_ctx),
 	TP_ARGS(ctrl_ctx),
 	TP_STRUCT__entry(
@@ -437,12 +437,12 @@ DECLARE_EVENT_CLASS(xhci_log_ctrl_ctx,
 	)
 );
 
-DEFINE_EVENT(xhci_log_ctrl_ctx, xhci_address_ctrl_ctx,
+DEFINE_EVENT(mtk_xhci_log_ctrl_ctx, xhci_address_ctrl_ctx,
 	TP_PROTO(struct xhci_input_control_ctx *ctrl_ctx),
 	TP_ARGS(ctrl_ctx)
 );
 
-DEFINE_EVENT(xhci_log_ctrl_ctx, xhci_configure_endpoint_ctrl_ctx,
+DEFINE_EVENT(mtk_xhci_log_ctrl_ctx, xhci_configure_endpoint_ctrl_ctx,
 	TP_PROTO(struct xhci_input_control_ctx *ctrl_ctx),
 	TP_ARGS(ctrl_ctx)
 );
@@ -510,7 +510,7 @@ DEFINE_EVENT(xhci_log_ring, xhci_inc_deq,
 	TP_ARGS(ring)
 );
 
-DECLARE_EVENT_CLASS(xhci_log_portsc,
+DECLARE_EVENT_CLASS(mtk_xhci_log_portsc,
 		    TP_PROTO(struct xhci_port *port, u32 portsc),
 		    TP_ARGS(port, portsc),
 		    TP_STRUCT__entry(
@@ -530,22 +530,22 @@ DECLARE_EVENT_CLASS(xhci_log_portsc,
 			      )
 );
 
-DEFINE_EVENT(xhci_log_portsc, xhci_handle_port_status,
+DEFINE_EVENT(mtk_xhci_log_portsc, xhci_handle_port_status,
 	     TP_PROTO(struct xhci_port *port, u32 portsc),
 	     TP_ARGS(port, portsc)
 );
 
-DEFINE_EVENT(xhci_log_portsc, xhci_get_port_status,
+DEFINE_EVENT(mtk_xhci_log_portsc, xhci_get_port_status,
 	     TP_PROTO(struct xhci_port *port, u32 portsc),
 	     TP_ARGS(port, portsc)
 );
 
-DEFINE_EVENT(xhci_log_portsc, xhci_hub_status_data,
+DEFINE_EVENT(mtk_xhci_log_portsc, xhci_hub_status_data,
 	     TP_PROTO(struct xhci_port *port, u32 portsc),
 	     TP_ARGS(port, portsc)
 );
 
-DECLARE_EVENT_CLASS(xhci_log_doorbell,
+DECLARE_EVENT_CLASS(mtk_xhci_log_doorbell,
 	TP_PROTO(u32 slot, u32 doorbell),
 	TP_ARGS(slot, doorbell),
 	TP_STRUCT__entry(
@@ -561,12 +561,12 @@ DECLARE_EVENT_CLASS(xhci_log_doorbell,
 	)
 );
 
-DEFINE_EVENT(xhci_log_doorbell, xhci_ring_ep_doorbell,
+DEFINE_EVENT(mtk_xhci_log_doorbell, xhci_ring_ep_doorbell,
 	     TP_PROTO(u32 slot, u32 doorbell),
 	     TP_ARGS(slot, doorbell)
 );
 
-DEFINE_EVENT(xhci_log_doorbell, xhci_ring_host_doorbell,
+DEFINE_EVENT(mtk_xhci_log_doorbell, xhci_ring_host_doorbell,
 	     TP_PROTO(u32 slot, u32 doorbell),
 	     TP_ARGS(slot, doorbell)
 );
