@@ -266,11 +266,7 @@ static int scmi_tinysys_protocol_init(const struct scmi_protocol_handle *ph)
 	struct scmi_tinysys_info *pinfo;
 
 	dev_dbg(ph->dev, "Tinysys protocol init Start\n");
-	ret = ph->xops->version_get(ph, &version);
-	if (ret) {
-		dev_err(ph->dev, "version get fail, %d\n", ret);
-		return ret;
-	}
+	version = ph->version;
 
 	dev_dbg(ph->dev, "Tinysys Protocol Version %d.%d\n",
 		PROTOCOL_REV_MAJOR(version), PROTOCOL_REV_MINOR(version));
@@ -291,7 +287,7 @@ static int scmi_tinysys_protocol_init(const struct scmi_protocol_handle *ph)
 
 	pinfo->version = version;
 
-	return ph->set_priv(ph, pinfo, version);
+	return ph->set_priv(ph, pinfo);
 }
 
 static char tinysys_vendor_id[SCMI_SHORT_NAME_MAX_SIZE] = "mtk";
