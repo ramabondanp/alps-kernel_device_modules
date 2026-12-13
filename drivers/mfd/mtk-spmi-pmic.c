@@ -923,7 +923,7 @@ static int mtk_spmi_pmic_irq_init(struct pmic_core *core)
 		}
 	}
 	regmap_write(core->regmap, chip_data->rcs_int_done_reg, 1);
-	core->irq_domain = irq_domain_add_linear(core->dev->of_node,
+	core->irq_domain = irq_domain_create_linear(of_fwnode_handle(core->dev->of_node),
 						 chip_data->num_pmic_irqs,
 						 &pmic_irq_domain_ops,
 						 core);

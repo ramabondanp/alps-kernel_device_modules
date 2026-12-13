@@ -2193,7 +2193,7 @@ static int rcs_irq_register(struct platform_device *pdev,
 	else
 		dev_notice(&pdev->dev, "no rcs irq %d registered\n", irq);
 
-	arb->domain = irq_domain_add_linear(pdev->dev.of_node,
+	arb->domain = irq_domain_create_linear(of_fwnode_handle(pdev->dev.of_node),
 					    SPMI_MAX_SLAVE_ID,
 					    &rcs_irq_domain_ops, arb);
 	if (!arb->domain) {
