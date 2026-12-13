@@ -22,8 +22,10 @@ module_param(mtk_vgo_gpu_freq_min, bool, 0644);
 static unsigned int mtk_vgo_gpu_freq_min_opp = 7;
 module_param(mtk_vgo_gpu_freq_min_opp, uint, 0644);
 
+#if IS_ENABLED(CONFIG_MTK_VIP_ENGINE)
 static bool mtk_vgo_ct_to_vip = true;
 module_param(mtk_vgo_ct_to_vip, bool, 0644);
+#endif
 
 // VP low power
 static bool mtk_vgo_margin_ctrl = true;

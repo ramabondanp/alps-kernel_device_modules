@@ -51,7 +51,13 @@ class RuntimeContract(unittest.TestCase):
                     if "mt6895" in socs.split()
                 )
                 self.assertEqual(actual, set(env["DEVICE_MODULES"]["x6871"]))
-                self.assertEqual(len(actual), 413)
+                self.assertEqual(len(actual), 409)
+                targets = {label.split(":")[-1] for label in actual}
+                self.assertTrue({"scheduler", "mtk_core_ctl", "cpufreq_sugov_ext",
+                                 "videogo", "mtk_game", "mtk-vcodec-dec",
+                                 "mtk-vcodec-enc"}.issubset(targets))
+                self.assertFalse({"task_turbo", "vip_engine", "hiber",
+                                  "mtk-vcodec-sys-api"} & targets)
 
     def test_wrong_package_same_basename(self):
         with self.assertRaisesRegex(ValueError, "//wrong/package:gt9916_common"):

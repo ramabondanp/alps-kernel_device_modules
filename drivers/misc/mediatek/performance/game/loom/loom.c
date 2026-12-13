@@ -13,8 +13,10 @@
 #define DEFAULT_LOOM_UPDATE_LIST_PERIOD NSEC_PER_SEC
 
 static int fi_cb_is_registerd;
+#if IS_ENABLED(CONFIG_MTK_VIP_ENGINE)
 static int loom_select_is_set;
 static int loom_flt_is_set;
+#endif
 static int update_active_list_period;
 static struct kobject *loom_kobj;
 
@@ -397,6 +399,7 @@ static int loom_register_frame_info_cb(int set, fpsgo_frame_info_callback cb)
 	return ret;
 }
 
+#if IS_ENABLED(CONFIG_MTK_VIP_ENGINE)
 static void loom_select_cfg_apply(int set)
 {
 	int ret = 0;
@@ -438,6 +441,7 @@ static void loom_flt_cfg_apply(int set)
 	loom_flt_is_set = 0;
 #endif  // IS_ENABLED(CONFIG_MTK_SCHED_FAST_LOAD_TRACKING)
 }
+#endif
 
 int loom_activate(int pid)
 {
@@ -453,8 +457,10 @@ int loom_activate(int pid)
 	//switch_fpsgo_control(0, pid, 0, 0);
 	fbt_set_magt_workaround_passive_mode(1);
 	ret = loom_register_frame_info_cb(1, &fpsgo_loom_frame_info_cb);
+#if IS_ENABLED(CONFIG_MTK_VIP_ENGINE)
 	loom_select_cfg_apply(1);
 	loom_flt_cfg_apply(1);
+#endif
 	loom_render_unlock();
 	return ret;
 }
@@ -476,8 +482,10 @@ int loom_deactivate(int pid)
 	fbt_set_magt_workaround_passive_mode(0);
 	if (!loom_get_render_num()) {
 		ret = loom_register_frame_info_cb(0, &fpsgo_loom_frame_info_cb);
+#if IS_ENABLED(CONFIG_MTK_VIP_ENGINE)
 		loom_select_cfg_apply(0);
 		loom_flt_cfg_apply(0);
+#endif
 	}
 	loom_render_unlock();
 	return ret;

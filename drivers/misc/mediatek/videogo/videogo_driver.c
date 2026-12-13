@@ -78,7 +78,9 @@ static int set_util_est_boost_disable;
 static int set_rt_non_idle_preempt;
 static int set_cpu_pf_ctrl;
 static int set_slc_wce_ctrl;
+#if IS_ENABLED(CONFIG_MTK_VIP_ENGINE)
 static int set_ct_to_vip;
+#endif
 //static int set_cpu_freq_min;
 static int set_gpu_freq_min;
 static int target_fps_count[MAX_CODEC_TYPE] = {0};
@@ -140,7 +142,9 @@ static int videogo_probe(struct platform_device *pdev)
 	videogo_read_and_set_u32(np, "margin-control", mtk_vgo_margin_ctrl_val, &mtk_vgo_margin_ctrl, 3);
 
 	/* Transcoding */
+#if IS_ENABLED(CONFIG_MTK_VIP_ENGINE)
 	videogo_read_and_set_bool(np, "ct-to-vip", &mtk_vgo_ct_to_vip);
+#endif
 	videogo_read_and_set_u32(np, "gpu-freq-min-opp", &mtk_vgo_gpu_freq_min_opp, &mtk_vgo_gpu_freq_min, 1);
 	videogo_read_and_set_u32(np, "uclamp-min-ta-val", &mtk_vgo_uclamp_min_ta_val, &mtk_vgo_uclamp_min_ta, 1);
 
@@ -606,13 +610,15 @@ static int videogo_controller_fn(void *arg)
 					VGO_GPU_FREQ_MIN, mtk_vgo_gpu_freq_min_opp, 0, 0);
 				set_gpu_freq_min = 1;
 			}
+#if IS_ENABLED(CONFIG_MTK_VIP_ENGINE)
 			if (!set_ct_to_vip && mtk_vgo_ct_to_vip) {
 				mtk_vgo_debug("acq ct_to_vip");
 				enforce_ct_to_vip(1, 3);
 				set_ct_to_vip = 1;
 			}
-			mtk_vgo_info("[TRANS] uclamp_min:%d gpu_min:%d ta_vip:%d",
-				set_uclamp_min_ta, set_gpu_freq_min, set_ct_to_vip);
+#endif
+			mtk_vgo_info("[TRANS] uclamp_min:%d gpu_min:%d",
+				set_uclamp_min_ta, set_gpu_freq_min);
 		} else {
 			if (set_uclamp_min_ta) {
 				send_service_info("rel uclamp_min_ta",
@@ -624,17 +630,19 @@ static int videogo_controller_fn(void *arg)
 								VGO_GPU_FREQ_MIN, -1, 0, 0);
 				set_gpu_freq_min = 0;
 			}
+#if IS_ENABLED(CONFIG_MTK_VIP_ENGINE)
 			if (set_ct_to_vip) {
 				mtk_vgo_debug("rel ct_to_vip");
 				enforce_ct_to_vip(0, 3);
 				set_ct_to_vip = 0;
 			}
+#endif
 		}
 
-		mtk_vgo_debug("runnable_disable:%d margin_ctrl:%d util_boost_disable:%d rt_non_idle:%d uclamp_min:%d gpu_min:%d ta_vip:%d",
+		mtk_vgo_debug("runnable_disable:%d margin_ctrl:%d util_boost_disable:%d rt_non_idle:%d uclamp_min:%d gpu_min:%d",
 			set_runnable_boost_disable, set_margin_ctrl,
 			set_util_est_boost_disable, set_rt_non_idle_preempt,
-			set_uclamp_min_ta, set_gpu_freq_min, set_ct_to_vip);
+			set_uclamp_min_ta, set_gpu_freq_min);
 	}
 	return 0;
 }
