@@ -18,7 +18,6 @@
 #include <linux/soc/mediatek/mtk_sip_svc.h>
 #include <linux/sysfs.h>
 
-static DEFINE_MUTEX(bw_lock);
 
 static ssize_t dvfsrc_req_bw_store(struct device *dev,
 		struct device_attribute *attr, const char *buf, size_t count)

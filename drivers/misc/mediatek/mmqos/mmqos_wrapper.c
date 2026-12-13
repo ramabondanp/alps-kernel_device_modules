@@ -99,7 +99,6 @@ static struct wrapper_data wrapper_data_mt6858 = {
 };
 static struct wrapper_data *mmqos_wrapper;
 static struct device *dev;
-static BLOCKING_NOTIFIER_HEAD(hrt_bw_throttle_notifier);
 s32 mm_qos_add_request(struct list_head *owner_list,
 	struct mm_qos_request *req, u32 smi_master_id, u32 dst_id)
 {

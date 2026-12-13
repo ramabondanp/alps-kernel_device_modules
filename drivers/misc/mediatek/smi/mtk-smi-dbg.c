@@ -554,8 +554,11 @@ static inline int mtk_smi_dbg_get_if_in_use(struct device *dev)
 
 static inline int mtk_smi_dbg_put_if_in_use(struct device *dev)
 {
-	return (mtk_smi_ctrl_type(dev) == SMI_CTRL) ?
-			mtk_smi_put_if_in_use(dev) : pm_runtime_put(dev);
+	if (mtk_smi_ctrl_type(dev) == SMI_CTRL)
+		return mtk_smi_put_if_in_use(dev);
+
+	pm_runtime_put(dev);
+	return 0;
 }
 
 #define USER_REPORT_PWR_ON	(0xff)
