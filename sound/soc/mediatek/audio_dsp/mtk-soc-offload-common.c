@@ -1138,7 +1138,7 @@ static struct snd_compress_ops mtk_offload_compr_ops = {
 
 static const struct snd_soc_component_driver mtk_dloffload_soc_platform = {
 	.compress_ops        = &mtk_offload_compr_ops,
-	.pcm_construct    = mtk_asoc_dloffload_new,
+	.pcm_new    = mtk_asoc_dloffload_new,
 	.probe      = mtk_afe_dloffload_probe,
 };
 

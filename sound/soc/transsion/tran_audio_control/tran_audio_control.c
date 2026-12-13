@@ -103,7 +103,7 @@ void fs1599_pa_has_register(void)
 {
 	pa_control_struct fs1599_pa;
 	fs1599_pa.id = TRAN_PA_TYPE_FS1599N;
-	strncpy(fs1599_pa.name, "FS1599N PA", PA_NAME_SIZE - 1);
+	strscpy_pad(fs1599_pa.name, "FS1599N PA", PA_NAME_SIZE);
 	fs1599_pa.open_pa = open_fs1599_pa;
 	fs1599_pa.close_pa = close_fs1599_pa;
 	fs1599_pa.set_pa = set_fs1599_pa;
@@ -187,7 +187,7 @@ void oca72xxx_pa_has_register(void)
 {
 	pa_control_struct  oca72xxx_pa;
 	oca72xxx_pa.id = TRAN_PA_TYPE_OCA72XXX;
-	strncpy(oca72xxx_pa.name, "OCA72XXX PA", PA_NAME_SIZE - 1);
+	strscpy_pad(oca72xxx_pa.name, "OCA72XXX PA", PA_NAME_SIZE);
 	oca72xxx_pa.open_pa = open_oca72xxx_pa;
 	oca72xxx_pa.close_pa = close_oca72xxx_pa;
 	oca72xxx_pa.set_pa = set_oca72xxx_pa;
@@ -269,7 +269,7 @@ void aw87390_pa_has_register(void)
 {
 	pa_control_struct  aw87390_pa;
 	aw87390_pa.id = TRAN_PA_TYPE_AW87390;
-	strncpy(aw87390_pa.name, "AW87390 PA", PA_NAME_SIZE - 1);
+	strscpy_pad(aw87390_pa.name, "AW87390 PA", PA_NAME_SIZE);
 	aw87390_pa.open_pa = open_aw87390_pa;
 	aw87390_pa.close_pa = close_aw87390_pa;
 	aw87390_pa.set_pa = set_aw87390_pa;
@@ -313,7 +313,7 @@ void aw883xx_pa_has_register(void)
 {
 	pa_control_struct  aw883xx_pa;
 	aw883xx_pa.id = TRAN_PA_TYPE_SMARTPA_AW883XX;
-	strncpy(aw883xx_pa.name, "AW883XX PA", PA_NAME_SIZE - 1);
+	strscpy_pad(aw883xx_pa.name, "AW883XX PA", PA_NAME_SIZE);
 	aw883xx_pa.open_pa = open_aw883xx_pa;
 	aw883xx_pa.close_pa = close_aw883xx_pa;
 	aw883xx_pa.set_pa = set_aw883xx_pa;
