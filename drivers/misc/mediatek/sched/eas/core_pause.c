@@ -196,8 +196,6 @@ static void migrate_tasks(struct rq *dead_rq, struct rq_flags *rf)
 	rq->stop = stop;
 }
 
-void __balance_callbacks(struct rq *rq);
-
 int drain_rq_cpu_stop(void *data)
 {
 	struct rq *rq = this_rq();
@@ -205,12 +203,12 @@ int drain_rq_cpu_stop(void *data)
 
 	rq_lock_irqsave(rq, &rf);
 #ifdef CONFIG_SCHED_CLASS_EXT
-	rq->scx.flags &= ~(SCX_RQ_BAL_CB_PENDING | SCX_RQ_BAL_KEEP);
+	rq->scx.flags &= ~SCX_RQ_BAL_CB_PENDING;
 #endif
 	migrate_tasks(rq, &rf);
 
 	rq_unpin_lock(rq, &rf);
-	__balance_callbacks(rq);
+	__balance_callbacks(rq, NULL);
 	raw_spin_rq_unlock_irqrestore(rq, rf.flags);
 
 	return 0;
@@ -368,7 +366,7 @@ int sched_pause_cpu(int cpu)
 	}
 
 	/* Prevent to pause the last 32 bit CPU */
-	if (cpu_dev->offline_disabled == true) {
+	if (dev_offline_disabled(cpu_dev)) {
 		err = -EBUSY;
 		return err;
 	}
@@ -656,7 +654,6 @@ void sched_pause_init(void)
 				hook_rvh_get_nohz_timer_target,	NULL);
 	register_trace_android_rvh_can_migrate_task(hook_rvh_can_migrate_task, NULL);
 	register_trace_android_rvh_find_busiest_queue(hook_rvh_find_busiest_queue, NULL);
-	register_trace_android_rvh_find_new_ilb(hook_rvh_find_new_ilb, NULL);
 }
 
 static ssize_t show_sched_core_pause_info(struct kobject *kobj,

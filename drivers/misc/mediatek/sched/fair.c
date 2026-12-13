@@ -1370,7 +1370,7 @@ static unsigned long cpu_load(struct rq *rq)
 static void update_cfs_rq_h_load(struct cfs_rq *cfs_rq)
 {
 	struct rq *rq = rq_of(cfs_rq);
-	struct sched_entity *se = cfs_rq->tg->se[cpu_of(rq)];
+	struct sched_entity *se = tg_se(cfs_rq->tg, cpu_of(rq));
 	unsigned long now = jiffies;
 	unsigned long load;
 
@@ -3072,7 +3072,7 @@ static inline void mtk_cfs_se_util_change(struct sched_avg *avg, struct dpt_task
 /* Cloned from kernel/sched/pelt.h: _update_idle_rq_clock_pelt() */
 void mtk_update_idle_rq_clock_pelt(struct rq *rq)
 {
-	rq->clock_pelt = rq_clock_task_mult(rq);
+	rq->clock_pelt = rq_clock_task(rq);
 
 	u64_u32_store(rq->clock_idle, rq_clock(rq));
 	/* Paired with smp_rmb in migrate_se_pelt_lag() */

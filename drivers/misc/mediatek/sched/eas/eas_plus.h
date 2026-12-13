@@ -357,6 +357,7 @@ extern unsigned long shared_buck_calc_pwr_eff(struct energy_env *eenv,
 
 extern void hook_sched_tick(void *data, struct rq *rq);
 #if IS_ENABLED(CONFIG_MTK_SCHED_BIG_TASK_ROTATE)
+extern bool mtk_many_heavy_tasks;
 extern bool system_has_many_heavy_task(void);
 extern void task_check_for_rotation(struct rq *src_rq);
 extern void rotat_after_enqueue_task(void *data, struct rq *rq, struct task_struct *p);

@@ -87,13 +87,12 @@ static struct task_struct *detach_one_task(struct rq *src_rq, int dst_cpu)
 	int dst_capacity, src_capacity;
 	unsigned int task_util_src, task_util_dst, margin_src;
 	bool latency_sensitive = false, in_many_heavy_tasks;
-	struct root_domain *rd __maybe_unused = cpu_rq(smp_processor_id())->rd;
 
 	lockdep_assert_rq_held(src_rq);
 
 	rcu_read_lock(); /* must hold runqueue lock for queue se is currently on */
 
-	in_many_heavy_tasks = rd->android_vendor_data1;
+	in_many_heavy_tasks = READ_ONCE(mtk_many_heavy_tasks);
 
 	if (is_dpt_v2_support()) {
 		src_capacity = DPT_V2_MAX_RUNNING_TIME_LOCAL;

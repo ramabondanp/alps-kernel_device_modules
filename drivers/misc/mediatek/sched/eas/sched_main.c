@@ -1359,10 +1359,6 @@ static int __init mtk_scheduler_init(void)
 	if (ret)
 		pr_info("register hook_mtk_util_est_update hooks failed, returned %d\n", ret);
 
-	ret = register_trace_android_rvh_cpu_util_cfs_boost(hook_cpu_util_cfs_boost, NULL);
-	if (ret)
-		pr_info("register android_rvh_cpu_util_cfs_boost failed, returned %d\n", ret);
-
 	ret = register_trace_android_vh_scheduler_tick(hook_sched_tick, NULL);
 	if (ret)
 		pr_info("register android_vh_scheduler_tick failed, returned %d\n", ret);
@@ -1392,10 +1388,6 @@ static int __init mtk_scheduler_init(void)
 	ret = register_trace_android_rvh_find_lowest_rq(mtk_find_lowest_rq, NULL);
 	if (ret)
 		pr_info("register find_lowest_rq hooks failed, returned %d\n", ret);
-
-	ret = register_trace_android_vh_sched_pelt_multiplier(mtk_sched_pelt_multiplier, NULL);
-	if (ret)
-		pr_info("register mtk_sched_pelt_multiplier hooks failed, returned %d\n", ret);
 
 #ifdef CONFIG_RT_GROUP_SCHED
 	ret = register_trace_android_vh_dump_throttled_rt_tasks(throttled_rt_tasks_debug, NULL);

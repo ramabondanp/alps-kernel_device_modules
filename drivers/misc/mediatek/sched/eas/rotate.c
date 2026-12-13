@@ -185,7 +185,6 @@ void task_check_for_rotation(struct rq *src_rq)
 	int i, src_cpu = cpu_of(src_rq);
 	struct rq *dst_rq;
 	struct task_rotate_work *wr = NULL;
-	struct root_domain *rd __maybe_unused = cpu_rq(smp_processor_id())->rd;
 	int force = 0;
 	struct cpumask src_eff;
 	struct cpumask dst_eff;
@@ -209,7 +208,7 @@ void task_check_for_rotation(struct rq *src_rq)
 		return;
 	}
 
-	if (!(rd->android_vendor_data1)) {
+	if (!READ_ONCE(mtk_many_heavy_tasks)) {
 		irq_log_store();
 		return;
 	}

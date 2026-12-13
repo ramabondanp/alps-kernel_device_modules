@@ -764,15 +764,16 @@ unsigned int get_thermal_headroom_interval_tick(void)
 }
 EXPORT_SYMBOL_GPL(get_thermal_headroom_interval_tick);
 
+/* The heavy-task count spans all possible CPUs. */
+bool mtk_many_heavy_tasks;
+
 void hook_sched_tick(void *data, struct rq *rq)
 {
 	if (!get_eas_hook())
 		return;
 
-	struct root_domain *rd = rq->rd;
-
 	rcu_read_lock();
-	rd->android_vendor_data1 = system_has_many_heavy_task();
+	WRITE_ONCE(mtk_many_heavy_tasks, system_has_many_heavy_task());
 	rcu_read_unlock();
 
 	if (rq->curr->policy == SCHED_NORMAL)

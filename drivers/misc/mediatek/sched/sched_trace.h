@@ -684,7 +684,7 @@ TRACE_EVENT(sched_check_temp,
 		),
 
 	TP_fast_assign(
-		strncpy(__entry->unit_name, unit_name, 4);
+		strscpy_pad(__entry->unit_name, unit_name, sizeof(__entry->unit_name));
 		__entry->id = id;
 		__entry->temp = temp;
 		),
