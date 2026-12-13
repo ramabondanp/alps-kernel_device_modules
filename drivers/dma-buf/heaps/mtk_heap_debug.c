@@ -831,7 +831,7 @@ static int mtk_dma_buf_get_each(pfun_dma_buf_each_cb dmabuf_cb, void *private)
 	int ret;
 
 	/* The iterator takes a mutex and holds one buffer reference. */
-	if (in_atomic() || irqs_disabled())
+	if (!preemptible() || rcu_preempt_depth())
 		return -EWOULDBLOCK;
 
 	for (buf = dma_buf_iter_begin(); buf; buf = dma_buf_iter_next(buf)) {
@@ -2422,8 +2422,8 @@ static void mtk_dmabuf_dump_heap(struct dma_heap *heap,
 			heap = dma_heap_find(debug_heap_list[i].heap_name);
 			if (heap) {
 				dma_heap_default_show(heap, s, HEAP_DUMP_SKIP_RB_DUMP);
-				dma_heap_put(heap);
 				heap_sz += get_dma_heap_buffer_total(heap);
+				dma_heap_put(heap);
 			}
 		}
 		dmabuf_dump(s, "non-dma_heap buffer total:%ld KB\n",
