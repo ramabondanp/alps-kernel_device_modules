@@ -577,7 +577,7 @@ static int lcm_disable(struct drm_panel *panel)
 		return 0;
 
 	if (ctx->backlight) {
-		ctx->backlight->props.power = FB_BLANK_POWERDOWN;
+		ctx->backlight->props.power = BACKLIGHT_POWER_OFF;
 		backlight_update_status(ctx->backlight);
 	}
 
@@ -656,7 +656,7 @@ static int lcm_enable(struct drm_panel *panel)
 		return 0;
 
 	if (ctx->backlight) {
-		ctx->backlight->props.power = FB_BLANK_UNBLANK;
+		ctx->backlight->props.power = BACKLIGHT_POWER_ON;
 		backlight_update_status(ctx->backlight);
 	}
 
@@ -1465,9 +1465,10 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 
 	panel_driver_status.dimming_status = 1;
 
-	ctx = devm_kzalloc(dev, sizeof(struct lcm), GFP_KERNEL);
-	if (!ctx)
-		return -ENOMEM;
+	ctx = devm_drm_panel_alloc(dev, struct lcm, panel, &lcm_drm_funcs,
+				   DRM_MODE_CONNECTOR_DSI);
+	if (IS_ERR(ctx))
+		return PTR_ERR(ctx);
 
 	mipi_dsi_set_drvdata(dsi, ctx);
 
@@ -1512,9 +1513,6 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 	ctx->prepared = true;
 	ctx->enabled = true;
 
-	drm_panel_init(&ctx->panel, dev, &lcm_drm_funcs, DRM_MODE_CONNECTOR_DSI);
-	ctx->panel.dev = dev;
-	ctx->panel.funcs = &lcm_drm_funcs;
 	drm_panel_add(&ctx->panel);
 
 	ret = mipi_dsi_attach(dsi);
