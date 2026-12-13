@@ -152,15 +152,15 @@ static inline void dump_msg_buf(struct mtk_apu *apu, void *data, uint32_t len)
 	dev_info(dev, "========================\n");
 }
 
-static uint32_t calculate_csum(void *data, uint32_t len)
+static uint32_t calculate_csum(const void *data, uint32_t len)
 {
 	uint32_t csum = 0, res = 0, i;
-	uint8_t *ptr;
+	const uint8_t *ptr;
 
 	for (i = 0; i < (len / sizeof(csum)); i++)
-		csum += *(((uint32_t *)data) + i);
+		csum += *(((const uint32_t *)data) + i);
 
-	ptr = (uint8_t *)data + len / sizeof(csum) * sizeof(csum);
+	ptr = (const uint8_t *)data + len / sizeof(csum) * sizeof(csum);
 	for (i = 0; i < (len % sizeof(csum)); i++)
 		res |= *(ptr + i) << i * 8;
 
@@ -217,7 +217,7 @@ EXPORT_SYMBOL(vhost_apu_ipi_send);
 
 #endif
 
-int apu_ipi_send(struct mtk_apu *apu, u32 id, void *data, u32 len,
+int apu_ipi_send(struct mtk_apu *apu, u32 id, const void *data, u32 len,
 		 u32 wait_ms)
 {
 	struct mtk_apu_hw_ops *hw_ops;
@@ -370,8 +370,8 @@ int apu_ipi_send(struct mtk_apu *apu, u32 id, void *data, u32 len,
 	if (curr_vm_id > 0)
 		user_id = 0;
 	else if (len >= sizeof(uint64_t))
-		user_id = (((uint64_t)(((uint32_t *) (data))[len/sizeof(uint32_t) - 1])) << 32) +
-			(((uint32_t *) (data))[len/sizeof(uint32_t) - 2]);
+		user_id = (((uint64_t)(((const uint32_t *) (data))[len/sizeof(uint32_t) - 1])) << 32) +
+			(((const uint32_t *) (data))[len/sizeof(uint32_t) - 2]);
 
 	/* only vm 0 need to do ipi_send_pre */
 	if ((hw_ops->ipi_send_pre) && (!hdr.vm_id)) {
@@ -383,8 +383,8 @@ int apu_ipi_send(struct mtk_apu *apu, u32 id, void *data, u32 len,
 	hdr.serial_no = tx_serial_no++;
 
 	if (len >= sizeof(uint64_t))
-		user_id = (((uint64_t)(((uint32_t *) (data))[len/sizeof(uint32_t) - 1])) << 32) +
-			(((uint32_t *) (data))[len/sizeof(uint32_t) - 2]);
+		user_id = (((uint64_t)(((const uint32_t *) (data))[len/sizeof(uint32_t) - 1])) << 32) +
+			(((const uint32_t *) (data))[len/sizeof(uint32_t) - 2]);
 
 	if (hw_ops->ipi_send_pre)
 		hw_ops->ipi_send_pre(apu, id,
@@ -816,7 +816,7 @@ done:
 	return IRQ_HANDLED;
 }
 
-static int apu_send_ipi(struct platform_device *pdev, u32 id, void *buf,
+static int apu_send_ipi(struct platform_device *pdev, u32 id, const void *buf,
 			unsigned int len, unsigned int wait)
 {
 	struct mtk_apu *apu = platform_get_drvdata(pdev);
@@ -1865,7 +1865,7 @@ static int rv_bsp_rx_rpmsg_cb(struct rpmsg_device *rpdev, void *data,
 {
 	int ret;
 	struct rv_bsp_rx_ipi_data *input_data = (struct rv_bsp_rx_ipi_data *) data;
-	struct rv_bsp_rx_ipi_data output_data;
+	struct rv_bsp_rx_ipi_data output_data = {};
 
 	pr_info("%s: cmd_id = %d, reason = %d\n", __func__, input_data->cmd_id, input_data->reason);
 

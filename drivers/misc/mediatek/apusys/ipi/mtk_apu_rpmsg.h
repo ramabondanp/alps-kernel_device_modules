@@ -26,7 +26,7 @@ struct mtk_apu_rpmsg_info {
 				ipi_handler_t handler, void *priv);
 	void (*unregister_ipi)(struct platform_device *pdev, u32 id);
 	int (*send_ipi)(struct platform_device *pdev, u32 id,
-			void *buf, unsigned int len, unsigned int wait);
+			const void *buf, unsigned int len, unsigned int wait);
 
 	int (*power_on_off)(struct platform_device *pdev, u32 id,
 		u32 on, u32 off);

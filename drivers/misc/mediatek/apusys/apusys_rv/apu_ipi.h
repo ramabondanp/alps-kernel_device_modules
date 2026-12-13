@@ -75,7 +75,7 @@ int apu_ipi_init(struct platform_device *pdev, struct mtk_apu *apu);
 int apu_ipi_register(struct mtk_apu *apu, u32 id,
 		ipi_top_handler_t top_handler, ipi_handler_t handler, void *priv);
 void apu_ipi_unregister(struct mtk_apu *apu, u32 id);
-int apu_ipi_send(struct mtk_apu *apu, u32 id, void *data, u32 len,
+int apu_ipi_send(struct mtk_apu *apu, u32 id, const void *data, u32 len,
 		 u32 wait_ms);
 int apu_power_on_off(struct platform_device *pdev, u32 id, u32 on, u32 off);
 int apu_ipi_lock(struct mtk_apu *apu);

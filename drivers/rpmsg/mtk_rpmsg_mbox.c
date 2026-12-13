@@ -19,7 +19,7 @@
 #define to_mtk_rpmsg_endpoint(r) container_of(r, struct mtk_rpmsg_endpoint, ept)
 
 int mtk_mbox_send(struct mtk_rpmsg_endpoint *mept,
-		struct mtk_rpmsg_channel_info *mchan, void *buf,
+		struct mtk_rpmsg_channel_info *mchan, const void *buf,
 		unsigned int len, unsigned int wait)
 {
 
@@ -79,7 +79,7 @@ static void mtk_rpmsg_destroy_ept(struct rpmsg_endpoint *ept)
 	kref_put(&ept->refcount, __ept_release);
 }
 
-static int mtk_rpmsg_send(struct rpmsg_endpoint *ept, void *data, int len)
+static int mtk_rpmsg_send(struct rpmsg_endpoint *ept, const void *data, int len)
 {
 	struct mtk_rpmsg_device *mdev;
 	struct mtk_rpmsg_channel_info *mchan;
@@ -91,7 +91,7 @@ static int mtk_rpmsg_send(struct rpmsg_endpoint *ept, void *data, int len)
 		mchan, data, len, 1);
 }
 
-static int mtk_rpmsg_trysend(struct rpmsg_endpoint *ept, void *data, int len)
+static int mtk_rpmsg_trysend(struct rpmsg_endpoint *ept, const void *data, int len)
 {
 	struct mtk_rpmsg_device *mdev;
 	struct mtk_rpmsg_channel_info *mchan;
