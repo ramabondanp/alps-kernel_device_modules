@@ -151,7 +151,7 @@ static int mboot_params_init_desc(uint32_t off_linux)
 		if (buf[i]) {
 			len = strlen(buf[i]);
 			if (len < FMT_MAX_LEN) {
-				strncpy(idesc->desc[i].fmt,
+				strscpy_pad(idesc->desc[i].fmt,
 					buf[i], FMT_MAX_LEN);
 				idesc->desc[i].fmt[FMT_MAX_LEN - 1] = '\0';
 				idesc->desc[i].fmtsize = len;
@@ -168,7 +168,7 @@ static int mboot_params_init_desc(uint32_t off_linux)
 		if (per_cpu_buf[i]) {
 			len = strlen(per_cpu_buf[i]);
 			if (len < FMT_MAX_LEN) {
-				strncpy(idesc->per_cpu_desc[i].fmt,
+				strscpy_pad(idesc->per_cpu_desc[i].fmt,
 					per_cpu_buf[i], FMT_MAX_LEN);
 				idesc->per_cpu_desc[i].fmt[FMT_MAX_LEN - 1] =
 					'\0';

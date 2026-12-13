@@ -36,7 +36,7 @@ static ssize_t mrdump_version_show(struct kobject *kobj,
 
 	size = sizeof(version) <= sizeof(mrdump_cblock->sig) ?
 		sizeof(version) - 1 : sizeof(mrdump_cblock->sig);
-	strncpy(version, mrdump_cblock->sig, size);
+	memcpy(version, mrdump_cblock->sig, size);
 	version[size] = '\0';
 
 	return snprintf(buf, PAGE_SIZE, "%s", version);

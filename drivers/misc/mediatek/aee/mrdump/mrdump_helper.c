@@ -35,7 +35,6 @@
 static u32 mrdump_ka_done;
 
 static int *mrdump_ko;
-static unsigned long _mrdump_krb;
 static unsigned int _mrdump_kns;
 static u8 *mrdump_kn;
 static unsigned int *mrdump_km;
@@ -119,7 +118,6 @@ static void mrdump_ka_work_func(struct work_struct *work)
 	kinfo = &(dbg_kinfo->info);
 	if (dbg_kinfo->magic_number == DEBUG_KINFO_MAGIC) {
 		_mrdump_kns = kinfo->num_syms;
-		_mrdump_krb = kinfo->_relative_pa + kimage_voffset;
 		mrdump_ko = (void *)(kinfo->_offsets_pa + kimage_voffset);
 		mrdump_kn = (void *)(kinfo->_names_pa + kimage_voffset);
 		mrdump_ktt = (void *)(kinfo->_token_table_pa + kimage_voffset);
@@ -194,13 +192,7 @@ tail:
 
 static unsigned long mrdump_idx2addr(int idx)
 {
-	if (!IS_ENABLED(CONFIG_KALLSYMS_ABSOLUTE_PERCPU))
-		return _mrdump_krb + (u32)(*(mrdump_ko + idx));
-
-	if (*(mrdump_ko + idx) >= 0)
-		return *(mrdump_ko + idx);
-
-	return _mrdump_krb - 1 - *(mrdump_ko + idx);
+	return (unsigned long)offset_to_ptr(mrdump_ko + idx);
 }
 
 static unsigned long aee_addr_find(const char *name)

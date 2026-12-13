@@ -32,9 +32,9 @@ void mrdump_save_control_register(void *creg)
 
 void mrdump_arch_fill_machdesc(struct mrdump_machdesc *machdesc_p)
 {
-	machdesc_p->master_page_table = read_sysreg(ttbr1_el1) & ~(TTBR_ASID_MASK | TTBR_CNP_BIT);
-	machdesc_p->tcr_el1_t1sz = (uint64_t)(read_sysreg(tcr_el1) & TCR_T1SZ_MASK)
-		>> TCR_T1SZ_OFFSET;
+	machdesc_p->master_page_table = read_sysreg(ttbr1_el1) & ~(TTBRx_EL1_ASID_MASK | TTBRx_EL1_CnP);
+	machdesc_p->tcr_el1_t1sz = (uint64_t)(read_sysreg(tcr_el1) & TCR_EL1_T1SZ_MASK)
+		>> TCR_EL1_T1SZ_SHIFT;
 	machdesc_p->kernel_pac_mask = (uint64_t)system_supports_address_auth() ?
 		ptrauth_kernel_pac_mask() : 0;
 #if defined(KIMAGE_VADDR)
