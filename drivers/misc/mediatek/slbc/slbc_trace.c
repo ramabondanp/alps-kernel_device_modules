@@ -108,7 +108,7 @@ void slbc_trace_rec_write(const char *name, int line, u32 lvl, u32 type, int id,
 		slbc_trace->record[index].id = id;
 		slbc_trace->record[index].ret = ret;
 
-		strncpy(slbc_trace->record[index].name, (name) ? (char *)name : "null",
+		strscpy_pad(slbc_trace->record[index].name, (name) ? (char *)name : "null",
 				SLBC_EVENT_NAME_SIZE);
 		slbc_trace->record[index].name[SLBC_EVENT_NAME_SIZE - 1] = '\0';
 
@@ -118,7 +118,7 @@ void slbc_trace_rec_write(const char *name, int line, u32 lvl, u32 type, int id,
 		va_end(va);
 
 		if (len < 0)
-			strncpy(slbc_trace->record[index].data, "print fail",
+			strscpy_pad(slbc_trace->record[index].data, "print fail",
 					SLBC_EVENT_DATA_SIZE);
 	}
 

@@ -404,19 +404,19 @@ static void mm2nd_vio_handler(void __iomem *infracfg,
 		vio_sta_num = INFRACFG_MDP_VIO_STA_NUM;
 		vio0_offset = INFRACFG_MDP_SEC_VIO0_OFFSET;
 
-		strncpy(mm_str, "INFRACFG_MDP_SEC_VIO", sizeof(mm_str));
+		strscpy_pad(mm_str, "INFRACFG_MDP_SEC_VIO", sizeof(mm_str));
 
 	} else if (disp2_vio) {
 		vio_sta_num = INFRACFG_DISP2_VIO_STA_NUM;
 		vio0_offset = INFRACFG_DISP2_SEC_VIO0_OFFSET;
 
-		strncpy(mm_str, "INFRACFG_DISP2_SEC_VIO", sizeof(mm_str));
+		strscpy_pad(mm_str, "INFRACFG_DISP2_SEC_VIO", sizeof(mm_str));
 
 	} else if (mmsys_vio) {
 		vio_sta_num = INFRACFG_MM_VIO_STA_NUM;
 		vio0_offset = INFRACFG_MM_SEC_VIO0_OFFSET;
 
-		strncpy(mm_str, "INFRACFG_MM_SEC_VIO", sizeof(mm_str));
+		strscpy_pad(mm_str, "INFRACFG_MM_SEC_VIO", sizeof(mm_str));
 
 	} else {
 		pr_err(PFX "%s: param check failed, %s:%s, %s:%s, %s:%s\n",

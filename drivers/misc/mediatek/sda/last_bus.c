@@ -320,12 +320,8 @@ static int last_bus_probe(struct platform_device *pdev)
 			return -ENODATA;
 		}
 
-		if (strlen(str) <= MAX_MONITOR_NAME_LEN) {
-			strncpy(my_cfg_lastbus.monitors[num].name, str, strlen(str));
-		} else {
-			strncpy(my_cfg_lastbus.monitors[num].name, str,	MAX_MONITOR_NAME_LEN);
-			my_cfg_lastbus.monitors[num].name[MAX_MONITOR_NAME_LEN-1] = '\0';
-		}
+		strscpy(my_cfg_lastbus.monitors[num].name, str,
+			sizeof(my_cfg_lastbus.monitors[num].name));
 
 		pr_info("%s: name = %s\n", __func__, my_cfg_lastbus.monitors[num].name);
 

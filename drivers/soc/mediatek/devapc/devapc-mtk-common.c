@@ -292,10 +292,10 @@ static void devapc_violation_triggered(uint32_t vio_idx,
 
 	/* Dispatch slave owner if APMCU access. Others, dispatch master. */
 	if (!strncmp(vio_master, "APMCU", 5)) {
-		strncpy(subsys_str, mtk_devapc_ctx->soc->subsys_get(vio_idx),
+		strscpy_pad(subsys_str, mtk_devapc_ctx->soc->subsys_get(vio_idx),
 			sizeof(subsys_str));
 	} else {
-		strncpy(subsys_str, vio_master,
+		strscpy_pad(subsys_str, vio_master,
 			sizeof(subsys_str));
 	}
 

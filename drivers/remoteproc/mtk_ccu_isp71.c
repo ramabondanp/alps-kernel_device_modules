@@ -798,7 +798,7 @@ static int mtk_ccu_load(struct rproc *rproc, const struct firmware *fw)
 		rc = snprintf(error_desc, ERROR_DESC_LEN, "load CCU binary fail(%d), clock: 0x%x",
 			ret, clks);
 		if (rc < 0) {
-			strncpy(error_desc, "load CCU binary fail", ERROR_DESC_LEN);
+			strscpy_pad(error_desc, "load CCU binary fail", ERROR_DESC_LEN);
 			error_desc[ERROR_DESC_LEN - 1] = 0;
 		}
 		dev_err(ccu->dev, "%s\n", error_desc);
