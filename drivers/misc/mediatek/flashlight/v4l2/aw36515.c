@@ -1008,7 +1008,7 @@ static int aw36515_probe(struct i2c_client *client)
 	flash->need_cooler = 0;
 	flash->target_current = AW36515_FLASH_BRT_MAX;
 	flash->ori_current = AW36515_TORCH_BRT_MAX;
-	flash->cdev = thermal_of_cooling_device_register(client->dev.of_node,
+	flash->cdev = thermal_of_cooling_device_register(client->dev.of_node, 0,
 			"flashlight_cooler", flash, &aw36515_cooling_ops);
 	if (IS_ERR(flash->cdev))
 		AW36515_LOGI("register thermal failed\n");

@@ -1001,7 +1001,7 @@ static int sgm37864_probe(struct i2c_client *client)
 	flash->need_cooler = 0;
 	flash->target_current = SGM37864_FLASH_BRT_MAX;
 	flash->ori_current = SGM37864_TORCH_BRT_MAX;
-	flash->cdev = thermal_of_cooling_device_register(client->dev.of_node,
+	flash->cdev = thermal_of_cooling_device_register(client->dev.of_node, 0,
 			"flashlight_cooler", flash, &sgm37864_cooling_ops);
 	if (IS_ERR(flash->cdev))
 		SGM37864_LOGI("register thermal failed\n");

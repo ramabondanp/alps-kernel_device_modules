@@ -93,7 +93,7 @@ int init_apu_cooling_device(struct device *dev, struct apu_cooling_device *apu_c
 	apu_cdev->target_state = 0;
 	apu_cdev->request_id = 0;
 
-	cdev = thermal_of_cooling_device_register(dev->of_node, apu_cdev->name,
+	cdev = thermal_of_cooling_device_register(dev->of_node, 0, apu_cdev->name,
 			apu_cdev, &apu_cooling_ops);
 	dev_info(dev, "register %s done, but not ready\n", apu_cdev->name);
 

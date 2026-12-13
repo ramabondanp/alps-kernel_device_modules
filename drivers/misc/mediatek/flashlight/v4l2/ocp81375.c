@@ -1002,7 +1002,7 @@ static int ocp81375_probe(struct i2c_client *client)
 	flash->need_cooler = 0;
 	flash->target_current = OCP81375_FLASH_BRT_MAX;
 	flash->ori_current = OCP81375_TORCH_BRT_MAX;
-	flash->cdev = thermal_of_cooling_device_register(client->dev.of_node,
+	flash->cdev = thermal_of_cooling_device_register(client->dev.of_node, 0,
 			"flashlight_cooler", flash, &ocp81375_cooling_ops);
 	if (IS_ERR(flash->cdev))
 		OCP81375_LOGI("register thermal failed\n");

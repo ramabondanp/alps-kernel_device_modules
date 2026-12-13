@@ -1791,7 +1791,7 @@ static ssize_t vtskin_info_store(struct kobject *kobj,
 			return -EINVAL;
 		}
 
-		strncpy(coef[i].sensor_name, ref_name, strlen(ref_name));
+		strscpy(coef[i].sensor_name, ref_name, sizeof(coef[i].sensor_name));
 		coef[i].sensor_coef = ref_coef;
 		coef[i].record_temp = THERMAL_TEMP_INVALID;
 		coef[i].record_time = 0;
