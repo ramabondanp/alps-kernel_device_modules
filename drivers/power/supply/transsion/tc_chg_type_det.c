@@ -1247,7 +1247,7 @@ static void tc_detect_start_bc12_retry_timer(struct tc_detect *tcd)
 
 	ktime = ktime_set(time.tv_sec, time.tv_nsec);
 
-	alarm_start(&tcd->bc12_retry_timer, ktime);
+	alarm_start_timer(&tcd->bc12_retry_timer, ktime, false);
 
 	pr_info("alarm hweoc timer start:%d, %lld %ld\n",
 		ret, time.tv_sec, time.tv_nsec);

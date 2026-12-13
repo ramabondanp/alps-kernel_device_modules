@@ -273,7 +273,7 @@ void tcpc_enable_lpm_timer(struct tcpc_device *tcpc, bool en)
 						   tout / USEC_PER_MSEC);
 		r = tout / USEC_PER_SEC;
 		mod = tout % USEC_PER_SEC;
-		alarm_start_relative(alarm, ktime_set(r, mod * NSEC_PER_USEC));
+		alarm_start_timer(alarm, ktime_set(r, mod * NSEC_PER_USEC), true);
 		tout += tcpc_timer_desc[TYPEC_RT_TIMER_LOW_POWER_MODE].tout;
 		if (tout > 300 * USEC_PER_SEC)
 			tout = 300 * USEC_PER_SEC;
@@ -379,8 +379,8 @@ void tcpc_enable_timer(struct tcpc_device *tcpc, uint32_t timer_id)
 	/* the timer was not canceled */
 	if (alarm_try_to_cancel(&tcpc->tcpc_timer[timer_id].alarm) != 1)
 		atomic_inc(&tcpc->suspend_pending);
-	alarm_start_relative(&tcpc->tcpc_timer[timer_id].alarm,
-			     ktime_set(r, mod * NSEC_PER_USEC));
+	alarm_start_timer(&tcpc->tcpc_timer[timer_id].alarm,
+			     ktime_set(r, mod * NSEC_PER_USEC), true);
 	tcpc->tcpc_timer[timer_id].en = true;
 	mutex_unlock(&tcpc->timer_lock);
 }

@@ -1315,7 +1315,7 @@ static inline int pe50_start(struct pe50_algo_info *info)
 	data->state = PE50_ALGO_INIT;
 
 	pe50_report_ffc_status(info, true);
-	alarm_start_relative(&data->timer, ktime);
+	alarm_start_timer(&data->timer, ktime, true);
 
 	return 0;
 }
@@ -2880,7 +2880,7 @@ static int pe50_algo_threadfn(void *param)
 			sec = polling_interval / 1000;
 			ms = polling_interval % 1000;
 			ktime = ktime_set(sec, MS_TO_NS(ms));
-			alarm_start_relative(&data->timer, ktime);
+			alarm_start_timer(&data->timer, ktime, true);
 		}
 cont:
 		mutex_unlock(&data->lock);

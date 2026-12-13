@@ -395,7 +395,7 @@ static void ambient_det_start_timer(struct ambient_info *info)
 	pr_err("%s: alarm timer start:%d, %lld %ld\n", __func__, ret,
 		(long long)info->endtime.tv_sec, info->endtime.tv_nsec);
 
-	alarm_start(&info->ambient_alarm, ktime);
+	alarm_start_timer(&info->ambient_alarm, ktime, false);
 }
 
 static int ambient_get_property(struct tran_device *dev,

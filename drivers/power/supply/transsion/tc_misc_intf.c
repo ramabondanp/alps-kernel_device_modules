@@ -198,7 +198,7 @@ const char *chg_get_cmd(void)
 		if (!bootargs)
 			pr_err("%s: failed to get bootargs\n", __func__);
 		else {
-			strncpy(__chg_cmdline, bootargs, 100);
+			strscpy(__chg_cmdline, bootargs, sizeof(__chg_cmdline));
 			pr_err("%s: bootargs: %s\n", __func__, bootargs);
 		}
 	} else
@@ -235,9 +235,9 @@ bool tc_get_atm_mode(void)
 			goto end;
 
 		size = ptr_e - (ptr + strlen(keyword));
-		if (size <= 0)
+		if (size <= 0 || size >= sizeof(atm_str))
 			goto end;
-		strncpy(atm_str, ptr + strlen(keyword), size);
+		memcpy(atm_str, ptr + strlen(keyword), size);
 		atm_str[size] = '\0';
 		pr_err("atm_str: %s\n", atm_str);
 

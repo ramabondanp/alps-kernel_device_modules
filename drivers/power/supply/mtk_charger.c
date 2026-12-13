@@ -721,7 +721,7 @@ static void mtk_charger_start_timer(struct mtk_charger *info)
 
 	chr_err("%s: alarm timer start:%d, %lld %ld\n", __func__, ret,
 		info->endtime.tv_sec, info->endtime.tv_nsec);
-	alarm_start(&info->charger_timer, ktime);
+	alarm_start_timer(&info->charger_timer, ktime, false);
 }
 
 static void check_battery_exist(struct mtk_charger *info)
@@ -3531,9 +3531,9 @@ void mtk_charger_get_atm_mode(struct mtk_charger *info)
 			goto end;
 
 		size = ptr_e - (ptr + strlen(keyword));
-		if (size <= 0)
+		if (size <= 0 || size >= sizeof(atm_str))
 			goto end;
-		strncpy(atm_str, ptr + strlen(keyword), size);
+		memcpy(atm_str, ptr + strlen(keyword), size);
 		atm_str[size] = '\0';
 		chr_err("%s: atm_str: %s\n", __func__, atm_str);
 

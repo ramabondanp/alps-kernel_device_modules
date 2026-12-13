@@ -1160,7 +1160,7 @@ static void tc_charger_start_timer(struct tc_charger *info)
 
 	tchr_err("%s: alarm timer start:%d, %lld %09ld\n", __func__, ret,
 		(long long)data->endtime.tv_sec, data->endtime.tv_nsec);
-	alarm_start(&data->charger_timer, ktime);
+	alarm_start_timer(&data->charger_timer, ktime, false);
 }
 
 static void check_battery_exist(struct tc_charger *info)
@@ -3674,7 +3674,7 @@ void tc_start_alarm_recharger_timer(struct tc_charger *info)
 
 	ktime = ktime_set(time.tv_sec, time.tv_nsec);
 
-	alarm_start(&data->long_life_rechg_timer, ktime);
+	alarm_start_timer(&data->long_life_rechg_timer, ktime, false);
 
 	tchr_err("%s: alarm long life rechg timer start:%lld %lld\n",
 		__func__, (long long)time.tv_sec, (long long)time.tv_nsec);
@@ -3729,7 +3729,7 @@ void tc_start_dual_batt_eoc_timer(struct tc_charger *info)
 
 	ktime = ktime_set(time.tv_sec, time.tv_nsec);
 
-	alarm_start(&data->dual_batt_eoc_timer, ktime);
+	alarm_start_timer(&data->dual_batt_eoc_timer, ktime, false);
 
 	pr_info("%s: alarm hweoc timer start:%d, %lld %lld\n", __func__,
 		ret, (long long)time.tv_sec, (long long)time.tv_nsec);
@@ -3798,7 +3798,7 @@ static int tc_decimal_soc_report_thread(void *param)
 		sec = desc->decimal_report_freq / 1000;
 		ms = desc->decimal_report_freq % 1000;
 		ktime = ktime_set(sec, MS_TO_NS(ms));
-		alarm_start_relative(&data->decimal_timer, ktime);
+		alarm_start_timer(&data->decimal_timer, ktime, true);
 stop:
 		__pm_relax(data->decimal_soc_wakelock);
 	}
@@ -3851,7 +3851,7 @@ void tc_start_charge_decimal_timeout_alarm_timer(struct real_soc_decimal_data *d
 
 	ktime = ktime_set(time.tv_sec, time.tv_nsec);
 
-	alarm_start(&data->charge_decimal_timeout_timer, ktime);
+	alarm_start_timer(&data->charge_decimal_timeout_timer, ktime, false);
 
 	pr_err("%s: alarm charge decimal timeout timer start:%lld %09ld\n", __func__,
 		(long long)time.tv_sec, time.tv_nsec);
