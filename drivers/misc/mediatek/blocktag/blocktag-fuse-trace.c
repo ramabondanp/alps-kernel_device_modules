@@ -12,6 +12,7 @@
 #include <linux/tracepoint.h>
 #include <linux/smp.h>
 #include <fuse_i.h>
+#include <fuse_dev_i.h>
 
 static struct {
 	const char *name;

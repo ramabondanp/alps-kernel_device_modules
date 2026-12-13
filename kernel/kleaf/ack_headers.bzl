@@ -80,6 +80,7 @@ ack_headers = [
 	"//common:drivers/usb/typec/bus.h".format(kernel_version),
 	"//common:drivers/usb/typec/class.h".format(kernel_version),
 	"//common:drivers/usb/typec/mux.h".format(kernel_version),
+	"//common:fs/fuse/fuse_dev_i.h".format(kernel_version),
 	"//common:fs/fuse/fuse_i.h".format(kernel_version),
 	"//common:kernel/futex/futex.h".format(kernel_version),
 	"//common:kernel/printk/printk_ringbuffer.h".format(kernel_version),
