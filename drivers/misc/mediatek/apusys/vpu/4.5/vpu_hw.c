@@ -485,7 +485,7 @@ static int vpu_init_algo_info(struct vpu_device *vd,
 	spin_lock(&al->lock);
 	list_sort(NULL, &al->a, vpu_algo_cmp);
 	list_for_each_entry_safe(alg, tmp, &al->a, list) {
-		strncpy(algo->name, alg->a.name, (ALGO_NAMELEN - 1));
+		strscpy_pad(algo->name, alg->a.name, ALGO_NAMELEN);
 		algo->mva = alg->a.mva;
 		algo->len = alg->a.len;
 		algo->entry_off = alg->a.entry_off;
@@ -570,7 +570,7 @@ static uint32_t vpu_init_dev_algo_preload_entry(
 		goto out;
 
 	al->cnt++;
-	strncpy(alg->a.name, info->name, (ALGO_NAMELEN - 1));
+	strscpy_pad(alg->a.name, info->name, ALGO_NAMELEN);
 
 	if (info->flag & 0x1 /* EXE_SEG */) {
 		vi = &alg->prog;
@@ -678,8 +678,8 @@ static int vpu_init_dev_algo_normal(
 				goto out;
 			}
 
-			strncpy(alg->a.name,
-				algo_info->name, (ALGO_NAMELEN - 1));
+			strscpy_pad(alg->a.name,
+				algo_info->name, ALGO_NAMELEN);
 			alg->a.mva = mva;
 			alg->a.len = algo_info->length;
 			alg->builtin = true;

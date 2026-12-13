@@ -111,7 +111,7 @@ struct apu_tags *apu_tags_alloc(const char *name, const char *block_name,
 	}
 
 	memset(at->tags, 0, at->ent_sz * at->cnt);
-	strncpy(at->name, name, sizeof(at->name)-1);
+	strscpy_pad(at->name, name, sizeof(at->name));
 	at->name[sizeof(at->name)-1] = '\0';
 
 	/* proc dentries */

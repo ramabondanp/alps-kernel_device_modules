@@ -607,13 +607,7 @@ static int mdw_cmd_run(struct mdw_cmd *c)
 		dma_fence_set_error(f, ret);
 
 		/* inform user space */
-		if (dma_fence_signal(f)) {
-			mdw_drv_warn("signal fence fail\n");
-			if (f->ops->get_timeline_name && f->ops->get_driver_name) {
-				mdw_drv_warn(" fence name(%s-%s)\n",
-				f->ops->get_driver_name(f), f->ops->get_timeline_name(f));
-			}
-		}
+		dma_fence_signal(f);
 		mdw_cmd_late_postprocess(c);
 	}
 
@@ -664,13 +658,7 @@ static int mdw_cmd_complete(struct mdw_cmd *c, int ipi_ret)
 
 	/* signal done */
 	c->fence = NULL;
-	if (dma_fence_signal(f)) {
-		mdw_drv_warn("c(0x%llx) signal fence fail\n", (uint64_t)c);
-		if (f->ops->get_timeline_name && f->ops->get_driver_name) {
-			mdw_drv_warn(" fence name(%s-%s)\n",
-			f->ops->get_driver_name(f), f->ops->get_timeline_name(f));
-		}
-	}
+	dma_fence_signal(f);
 	dma_fence_put(f);
 	ts2 = sched_clock();
 	c->handle_cmd_result_time = ts2 - ts1;

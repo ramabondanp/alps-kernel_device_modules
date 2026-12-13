@@ -34,7 +34,7 @@ int apu_bmap_init(struct apu_bmap *ab, const char *name)
 		return -EINVAL;
 
 	memset(ab->name, 0, APU_BMAP_NAME_LEN);
-	strncpy(ab->name, name, APU_BMAP_NAME_LEN - 1);
+	strscpy_pad(ab->name, name, APU_BMAP_NAME_LEN);
 
 	/* size must be multiple of allocation unit */
 	ab->size = ab->end - ab->start;

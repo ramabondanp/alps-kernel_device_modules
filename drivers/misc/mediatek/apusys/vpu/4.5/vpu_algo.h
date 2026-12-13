@@ -71,7 +71,7 @@ vpu_algo_list_init(struct vpu_device *vd, struct vpu_algo_list *al,
 	struct vpu_algo_ops *ops, const char *name) {
 	if (!vd || !al)
 		return;
-	strncpy(al->name, name, (ALGO_NAMELEN - 1));
+	strscpy_pad(al->name, name, ALGO_NAMELEN);
 	spin_lock_init(&al->lock);
 	INIT_LIST_HEAD(&al->a);
 	al->cnt = 0;

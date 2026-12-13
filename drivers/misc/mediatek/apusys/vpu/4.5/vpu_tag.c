@@ -34,7 +34,7 @@ probe_vpu_cmd(void *data, int core, int prio, char *algo, int cmd,
 	t.core = core;
 
 	t.d.cmd.prio = prio;
-	strncpy(t.d.cmd.algo, algo, (ALGO_NAMELEN - 1));
+	strscpy_pad(t.d.cmd.algo, algo, ALGO_NAMELEN);
 	t.d.cmd.cmd = cmd;
 	t.d.cmd.boost = boost;
 	t.d.cmd.start_time = start_time;
@@ -57,7 +57,7 @@ probe_vpu_dmp(void *data, int core, char *stage, uint32_t pc)
 	t.type = VPU_TAG_DMP;
 	t.core = core;
 
-	strncpy(t.d.dmp.stage, stage, (STAGE_NAMELEN - 1));
+	strscpy_pad(t.d.dmp.stage, stage, STAGE_NAMELEN);
 	t.d.dmp.pc = pc;
 
 	apu_tag_add(vpu_drv->tags, &t);
