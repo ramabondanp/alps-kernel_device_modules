@@ -114,7 +114,7 @@ static ssize_t gz_test_store(struct device *dev,
 		return n;
 	}
 
-	strncpy(tmp, buf, 1);
+	tmp[0] = buf[0];
 	tmp[n - 1] = '\0';
 	c = tmp[0];
 

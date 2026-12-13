@@ -80,12 +80,12 @@ static struct file *teec_open_dev(const char *devname, const char *capabilities)
 
 	if (capabilities && (strcmp(capabilities, "tta") == 0)) {
 		IMSG_DEBUG("client request serviced by GPTEE\n");
-		strncpy((char *)arg.hostname, capabilities,
-				TEE_MAX_HOSTNAME_SIZE-1);
+		strscpy_pad((char *)arg.hostname, capabilities,
+				sizeof(arg.hostname));
 	} else {
 		IMSG_DEBUG("client request serviced by BTA Loader\n");
-		strncpy((char *)arg.hostname, DEFAULT_CAPABILITY,
-				TEE_MAX_HOSTNAME_SIZE-1);
+		strscpy_pad((char *)arg.hostname, DEFAULT_CAPABILITY,
+				sizeof(arg.hostname));
 	}
 
 	err = ioctl(file, TEE_IOC_SET_HOSTNAME, &arg);
