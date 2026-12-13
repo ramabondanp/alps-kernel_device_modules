@@ -328,12 +328,12 @@ static void mdee_info_dump_v2(struct ccci_fsm_ee *mdee)
 		/* use strcpy, otherwise if this happens after a MD EE,
 		 * the former EE info will be printed out
 		 */
-		strncpy(ex_info, "\n[Others] MD long time no response\n",
+		strscpy_pad(ex_info, "\n[Others] MD long time no response\n",
 			EE_BUF_LEN_UMOLY);
 		db_opt |= (unsigned int)DB_OPT_FTRACE;
 		break;
 	case MD_EE_CASE_WDT:
-		strncpy(ex_info, "\n[Others] MD watchdog timeout interrupt\n",
+		strscpy_pad(ex_info, "\n[Others] MD watchdog timeout interrupt\n",
 			EE_BUF_LEN_UMOLY);
 		break;
 	default:

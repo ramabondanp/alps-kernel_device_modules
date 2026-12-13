@@ -220,7 +220,7 @@ int fsm_append_command(struct ccci_fsm_ctl *ctl,
 		return -CCCI_ERR_INVALID_PARAM;
 	}
 	cmd = kmalloc(sizeof(struct ccci_fsm_command),
-		(in_irq() || in_softirq()
+		(in_hardirq() || in_softirq()
 		|| irqs_disabled()) ? GFP_ATOMIC : GFP_KERNEL);
 	if (!cmd) {
 		CCCI_ERROR_LOG(0, FSM,
@@ -231,14 +231,14 @@ int fsm_append_command(struct ccci_fsm_ctl *ctl,
 	init_waitqueue_head(&cmd->complete_wq);
 	cmd->cmd_id = cmd_id;
 	cmd->complete = 0;
-	if (in_irq() || irqs_disabled())
+	if (in_hardirq() || irqs_disabled())
 		flag &= ~FSM_CMD_FLAG_WAIT_FOR_COMPLETE;
 	cmd->flag = flag;
 
 	spin_lock_irqsave(&ctl->command_lock, flags);
 	list_add_tail(&cmd->entry, &ctl->command_queue);
 	spin_unlock_irqrestore(&ctl->command_lock, flags);
-	if (!in_irq())
+	if (!in_hardirq())
 		CCCI_NORMAL_LOG(0, FSM,
 			"command %d is appended %x from %ps\n",
 			cmd_id, flag,

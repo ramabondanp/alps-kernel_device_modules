@@ -165,8 +165,6 @@ enum MD_REG_DUMP_ID {
 };
 
 /* ADD_SYS_CORE */
-int ccci_modem_syssuspend(void);
-void ccci_modem_sysresume(void);
 void legacy_md_dump_register(struct ccci_modem *md);
 
 #if IS_ENABLED(CONFIG_MTK_EMI)

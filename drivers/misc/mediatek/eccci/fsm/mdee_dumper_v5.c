@@ -308,13 +308,13 @@ static void mdee_info_dump_v5(struct ccci_fsm_ee *mdee)
 		}
 		break;
 	case MD_EE_CASE_NO_RESPONSE:
-		/* use strncpy, otherwise if this happens after a MD EE,
+		/* Pad the buffer, otherwise if this happens after a MD EE,
 		 * the former EE info will be printed out
 		 */
 		db_opt |= (unsigned int)DB_OPT_FTRACE;
 		fallthrough;
 	case MD_EE_CASE_WDT:
-		strncpy(ex_info, mdee_more_inf_str[dumper->more_info],
+		strscpy_pad(ex_info, mdee_more_inf_str[dumper->more_info],
 			EE_BUF_LEN_UMOLY);
 		ex_info[EE_BUF_LEN_UMOLY] = '\0';
 		break;
