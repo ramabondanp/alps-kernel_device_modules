@@ -63,7 +63,6 @@ static struct device *ssheap_dev;
 static phys_addr_t ssheap_phys_base;
 static phys_addr_t ssheap_phys_size;
 static atomic64_t total_alloced_size;
-static DEFINE_MUTEX(ssheap_alloc_lock);
 
 static struct list_head cache_list;
 static DEFINE_SPINLOCK(cache_lock);

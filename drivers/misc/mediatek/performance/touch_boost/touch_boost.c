@@ -63,7 +63,6 @@ static int *opp_count;
 static unsigned int **opp_table;
 static int *_opp_cnt;
 static unsigned int **cpu_opp_tbl;
-static DEFINE_MUTEX(cpu_ctrl_lock);
 static struct _cpufreq freq_to_set[CLUSTER_MAX];
 static struct freq_qos_request *freq_min_request;
 static struct freq_qos_request *freq_max_request;

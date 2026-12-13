@@ -690,10 +690,9 @@ int sbe_split_task_name(int tgid, char *dep_name, int dep_num, int *out_tid_arr,
 	remain_str = dep_name;
 	for (i = 0; i < dep_num; i++) {
 		thread_name = strsep(&remain_str, ",");
-		if (!thread_name ||
-			!strncpy(local_thread_name, thread_name, 16))
+		if (!thread_name)
 			break;
-		local_thread_name[15] = '\0';
+		strscpy(local_thread_name, thread_name, sizeof(local_thread_name));
 		sbe_trace("[SBE] %s split task name: %s", caller, local_thread_name);
 
 		rcu_read_lock();
