@@ -924,7 +924,7 @@ static void mtk_mm_heap_dma_buf_release(struct dma_buf *dmabuf)
 	npages = DO_DMA_BUFFER_COMMON_DIV(PAGE_ALIGN(buffer->len), PAGE_SIZE);
 
 	spin_lock(&dmabuf->name_lock);
-	pr_debug("%s: inode:%lu, size:%lu, name:%s\n", __func__,
+	pr_debug("%s: inode:%llu, size:%lu, name:%s\n", __func__,
 		 file_inode(dmabuf->file)->i_ino, buffer->len,
 		 dmabuf->name?:"NULL");
 	spin_unlock(&dmabuf->name_lock);

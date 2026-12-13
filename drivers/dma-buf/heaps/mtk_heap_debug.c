@@ -250,18 +250,7 @@ static unsigned int egl_pid_cnt;
 static struct pid_map *egl_pid_map;
 static DEFINE_SPINLOCK(egl_cache_lock);
 
-#define to_dma_buf_entry_from_kobj(x) container_of(x, struct dma_buf_sysfs_entry, kobj)
-#define to_kset_from_kobj(x) container_of(x, struct kset, kobj)
 typedef int (*pfun_dma_buf_each_cb)(const struct dma_buf *dmabuf, void *private);
-typedef int (*pfun_dma_buf_get_each)(pfun_dma_buf_each_cb dmabuf_cb, void *private);
-
-struct dump_dmabuf_kset {
-	struct kernfs_node *dmabuf;
-	struct kernfs_node *buffers;
-	struct kset *dmabuf_kset;
-	pfun_dma_buf_get_each kset_dma_buf_get_each;
-};
-static struct dump_dmabuf_kset dump_kset;
 
 struct heap_status_s debug_heap_list[] = {
 	{"mtk_mm", NULL, 0},
@@ -836,72 +825,23 @@ static inline int mtk_is_dma_buf_file(struct file *file)
 	return (dma_buf_file_fops && file->f_op == dma_buf_file_fops);
 }
 
-static inline int mtk_dma_buf_get_each(pfun_dma_buf_each_cb dmabuf_cb, void *private)
+static int mtk_dma_buf_get_each(pfun_dma_buf_each_cb dmabuf_cb, void *private)
 {
-	if (dump_kset.kset_dma_buf_get_each)
-		return dump_kset.kset_dma_buf_get_each(dmabuf_cb, private);
+	struct dma_buf *buf;
+	int ret;
 
-	return -ENOENT;
-}
+	/* The iterator takes a mutex and holds one buffer reference. */
+	if (in_atomic() || irqs_disabled())
+		return -EWOULDBLOCK;
 
-static int dma_buf_get_each_by_kset(pfun_dma_buf_each_cb dmabuf_cb, void *private)
-{
-	struct kset *dmabuf_kset = dump_kset.dmabuf_kset;
-	struct dma_buf_sysfs_entry *dma_buf_entry;
-	struct kobject *kobj;
-	unsigned long flags;
-	int ret = 0;
-
-	if (!dmabuf_kset)
-		return -ENOENT;
-
-	spin_lock_irqsave(&dmabuf_kset->list_lock, flags);
-	list_for_each_entry(kobj, &dmabuf_kset->list, entry) {
-		dma_buf_entry = to_dma_buf_entry_from_kobj(kobj);
-		ret = dmabuf_cb(dma_buf_entry->dmabuf, private);
-		if (ret)
-			break;
+	for (buf = dma_buf_iter_begin(); buf; buf = dma_buf_iter_next(buf)) {
+		ret = dmabuf_cb(buf, private);
+		if (ret) {
+			dma_buf_put(buf);
+			return ret;
+		}
 	}
-	spin_unlock_irqrestore(&dmabuf_kset->list_lock, flags);
-	return ret;
-}
-
-static void dump_dmabuf_kset_init(void)
-{
-	struct kernfs_node *dmabuf, *buffers;
-	struct kobject *kobj;
-
-	dmabuf = kernfs_find_and_get(kernel_kobj->sd, "dmabuf");
-	if (!dmabuf) {
-		pr_info("%s not find /sys/kernel/dmabuf\n", __func__);
-		return;
-	}
-
-	buffers = kernfs_find_and_get(dmabuf, "buffers");
-	if (!buffers) {
-		kernfs_put(dmabuf);
-		pr_info("%s not find /sys/kernel/dmabuf/buffers\n", __func__);
-		return;
-	}
-	dump_kset.dmabuf = dmabuf;
-	dump_kset.buffers = buffers;
-
-	kobj = (struct kobject *)buffers->priv;
-	dump_kset.dmabuf_kset = to_kset_from_kobj(kobj);
-	dump_kset.kset_dma_buf_get_each = dma_buf_get_each_by_kset;
-}
-
-static void dump_dmabuf_kset_deinit(void)
-{
-	if (dump_kset.buffers) {
-		kernfs_put(dump_kset.buffers);
-		dump_kset.buffers = NULL;
-	}
-	if (dump_kset.dmabuf) {
-		kernfs_put(dump_kset.dmabuf);
-		dump_kset.dmabuf = NULL;
-	}
-	dump_kset.dmabuf_kset = NULL;
+	return 0;
 }
 
 static inline struct dump_fd_data *
@@ -972,7 +912,7 @@ int add_pid_map_entry(struct dump_fd_data *fddata, pid_t num, const char *comm)
 
 	if (map[idx].id == 0) {
 		map[idx].id = num;
-		strncpy(map[idx].name, comm, TASK_COMM_LEN - 1);
+		strscpy_pad(map[idx].name, comm, sizeof(map[idx].name));
 		/* update idx */
 		fddata->cache_idx_w++;
 	}
@@ -1232,7 +1172,7 @@ dmabuf_rbtree_dbg_add_return(struct dump_fd_data *fd_data, const struct dma_buf 
 	if (dmabuf_rb_check) {
 		spin_lock((spinlock_t *)&dmabuf->name_lock);
 		dmabuf_dump(fd_data->constd.s,
-			    "add2rbtree done| inode:%lu, sz:%zu, cnt:%ld, name:%s\n",
+			    "add2rbtree done| inode:%llu, sz:%zu, cnt:%ld, name:%s\n",
 			    file_inode(dmabuf->file)->i_ino,
 			    dmabuf->size,
 			    file_count(dmabuf->file),
@@ -1620,7 +1560,7 @@ static int dma_heap_buf_dump_cb(const struct dma_buf *dmabuf, void *priv)
 		return 0;
 
 	spin_lock((spinlock_t *)&dmabuf->name_lock);
-	dmabuf_dump(s, "inode:%-8lu size(Byte):%-10zu count:%-2ld cache_sg:%d  exp:%s\tname:%s\n",
+	dmabuf_dump(s, "inode:%-8llu size(Byte):%-10zu count:%-2ld cache_sg:%d  exp:%s\tname:%s\n",
 		    file_inode(dmabuf->file)->i_ino,
 		    dmabuf->size,
 		    file_count(dmabuf->file) - delta,
@@ -2993,7 +2933,6 @@ static int __init mtk_dma_heap_debug(void)
 	if (!egl_pid_map)
 		pr_info("%s create egl_pid_map fail\n", __func__);
 
-	dump_dmabuf_kset_init();
 #ifdef EGL_MTRACK_BY_KPROBE
 	register_kprobe_handle();
 #endif
@@ -3030,7 +2969,6 @@ static void __exit mtk_dma_heap_debug_exit(void)
 
 	kfree(egl_pid_map);
 	dma_buf_uninit_procfs();
-	dump_dmabuf_kset_deinit();
 }
 module_init(mtk_dma_heap_debug);
 module_exit(mtk_dma_heap_debug_exit);
