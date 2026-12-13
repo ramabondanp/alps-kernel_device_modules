@@ -3,6 +3,7 @@
  * Copyright (c) 2015 MediaTek Inc.
  */
 
+#include <linux/hex.h>
 #include <linux/kernel.h>
 #include <linux/memblock.h>
 #include <linux/memory.h>
@@ -49,7 +50,6 @@ struct cmdq_cmd_struct {
 
 /* mutex and spinlock in core, first define first lock */
 static DEFINE_MUTEX(cmdq_clock_mutex);
-static DEFINE_MUTEX(cmdq_res_mutex);
 static DEFINE_MUTEX(cmdq_handle_list_mutex);
 static DEFINE_MUTEX(cmdq_thread_mutex);
 static DEFINE_MUTEX(cmdq_inst_check_mutex);
