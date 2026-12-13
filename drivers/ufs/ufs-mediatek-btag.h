@@ -10,8 +10,8 @@
 
 void ufs_mtk_btag_init(struct ufs_hba *hba);
 void ufs_mtk_btag_exit(struct ufs_hba *hba);
-void ufs_mtk_btag_compl_command(struct ufs_hba *hba, struct ufshcd_lrb *lrbp);
-void ufs_mtk_btag_send_command(struct ufs_hba *hba, struct ufshcd_lrb *lrbp);
+void ufs_mtk_btag_compl_command(struct ufs_hba *hba, struct scsi_cmnd *cmd);
+void ufs_mtk_btag_send_command(struct ufs_hba *hba, struct scsi_cmnd *cmd);
 
 #else
 

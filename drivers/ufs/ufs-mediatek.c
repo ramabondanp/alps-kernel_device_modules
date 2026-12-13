@@ -1104,26 +1104,24 @@ struct tracepoints_table {
 	unsigned int vend;
 };
 
-static void ufs_mtk_trace_vh_send_command(void *data, struct ufs_hba *hba, struct ufshcd_lrb *lrbp)
+static void ufs_mtk_trace_vh_send_command(void *data, struct ufs_hba *hba, struct scsi_cmnd *cmd)
 {
-	if (!lrbp->cmd)
+	if (!ufshcd_is_scsi_cmd(cmd))
 		return;
 
-	ufs_mtk_btag_send_command(hba, lrbp);
+	ufs_mtk_btag_send_command(hba, cmd);
 }
 
-static void ufs_mtk_trace_vh_compl_command(void *data, struct ufs_hba *hba, struct ufshcd_lrb *lrbp)
+static void ufs_mtk_trace_vh_compl_command(void *data, struct ufs_hba *hba, struct scsi_cmnd *cmd)
 {
-	struct scsi_cmnd *cmd = lrbp->cmd;
-
-	if (!cmd)
+	if (!ufshcd_is_scsi_cmd(cmd))
 		return;
 
 #if IS_ENABLED(CONFIG_MTK_RPMB)
-	ufs_rpmb_vh_compl_command(hba, lrbp);
+	ufs_rpmb_vh_compl_command(hba, cmd);
 #endif
 
-	ufs_mtk_btag_compl_command(hba, lrbp);
+	ufs_mtk_btag_compl_command(hba, cmd);
 }
 
 void ufs_mtk_trace_vh_check_int_errors(void *data, struct ufs_hba *hba, bool queue_eh_work)
@@ -3334,6 +3332,11 @@ void _ufs_mtk_dbg_dump(struct ufs_hba *hba, u32 latest_cnt)
 }
 #endif
 
+static int ufs_mtk_get_hba_nortt(struct ufs_hba *hba)
+{
+	return MTK_MAX_NUM_RTT;
+}
+
 /*
  * struct ufs_hba_mtk_vops - UFS MTK specific variant operations
  *
@@ -3342,7 +3345,7 @@ void _ufs_mtk_dbg_dump(struct ufs_hba *hba, u32 latest_cnt)
  */
 static const struct ufs_hba_variant_ops ufs_hba_mtk_vops = {
 	.name                = "mediatek.ufshci",
-	.max_num_rtt         = MTK_MAX_NUM_RTT,
+	.get_hba_nortt       = ufs_mtk_get_hba_nortt,
 	.init                = ufs_mtk_init,
 	.get_ufs_hci_version = ufs_mtk_get_ufs_hci_version,
 	.setup_clocks        = ufs_mtk_setup_clocks,

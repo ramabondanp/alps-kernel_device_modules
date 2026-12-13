@@ -12,7 +12,7 @@
 
 void ufs_mtk_rpmb_init(struct ufs_hba *hba);
 struct rpmb_dev *ufs_mtk_rpmb_get_raw_dev(void);
-void ufs_rpmb_vh_compl_command(struct ufs_hba *hba, struct ufshcd_lrb *lrbp);
+void ufs_rpmb_vh_compl_command(struct ufs_hba *hba, struct scsi_cmnd *cmd);
 #else
 
 #define ufs_mtk_rpmb_get_raw_dev(...)

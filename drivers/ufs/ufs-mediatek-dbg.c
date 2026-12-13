@@ -28,6 +28,7 @@
 #include <linux/tracepoint.h>
 #include <linux/phy/phy.h>
 #include <sched/sched.h>
+#include <scsi/scsi_cmnd.h>
 #include "ufshcd-priv.h"
 #include <ufs/ufshcd.h>
 #if IS_ENABLED(CONFIG_MTK_AEE_IPANIC)
@@ -555,7 +556,7 @@ static void probe_android_vh_ufs_send_tm_command(void *data, struct ufs_hba *hba
 }
 
 static void cmd_hist_add_dev_cmd(struct ufs_hba *hba,
-				 struct ufshcd_lrb *lrbp,
+				 struct scsi_cmnd *cmd,
 				 enum cmd_hist_event event)
 {
 	int ptr;
@@ -572,11 +573,14 @@ static void cmd_hist_add_dev_cmd(struct ufs_hba *hba,
 	if (hba->dev_cmd.type == DEV_CMD_TYPE_NOP)
 		return;
 
-	mdbg->cmd_hist[ptr].cmd.dev.tag = lrbp->task_tag;
-	if (hba->mcq_enabled)
-		mdbg->cmd_hist[ptr].cmd.dev.hwq_id = hba->dev_cmd_queue->id;
-	else
-		mdbg->cmd_hist[ptr].cmd.dev.hwq_id = 0;
+	mdbg->cmd_hist[ptr].cmd.dev.tag = scsi_cmd_to_rq(cmd)->tag;
+	mdbg->cmd_hist[ptr].cmd.dev.hwq_id = 0;
+	if (hba->mcq_enabled) {
+		struct blk_mq_hw_ctx *hctx = READ_ONCE(scsi_cmd_to_rq(cmd)->mq_hctx);
+
+		if (hctx)
+			mdbg->cmd_hist[ptr].cmd.dev.hwq_id = hba->uhq[hctx->queue_num].id;
+	}
 	mdbg->cmd_hist[ptr].cmd.dev.opcode =
 		hba->dev_cmd.query.request.upiu_req.opcode;
 	mdbg->cmd_hist[ptr].cmd.dev.idn =
@@ -588,7 +592,7 @@ static void cmd_hist_add_dev_cmd(struct ufs_hba *hba,
 }
 
 static void probe_android_vh_ufs_send_command(void *data, struct ufs_hba *hba,
-					      struct ufshcd_lrb *lrbp)
+					      struct scsi_cmnd *cmd)
 {
 	struct ufs_mtk_dbg *mdbg = ufshcd_to_dbg(hba);
 
@@ -599,14 +603,14 @@ static void probe_android_vh_ufs_send_command(void *data, struct ufs_hba *hba,
 	if (!mdbg->cmd_hist_enabled)
 		return;
 
-	if (lrbp->cmd)
+	if (ufshcd_is_scsi_cmd(cmd))
 		return;
 
-	cmd_hist_add_dev_cmd(hba, lrbp, CMD_DEV_SEND);
+	cmd_hist_add_dev_cmd(hba, cmd, CMD_DEV_SEND);
 }
 
 static void probe_android_vh_ufs_compl_command(void *data, struct ufs_hba *hba,
-					      struct ufshcd_lrb *lrbp)
+					      struct scsi_cmnd *cmd)
 {
 	struct ufs_mtk_dbg *mdbg = ufshcd_to_dbg(hba);
 
@@ -616,10 +620,10 @@ static void probe_android_vh_ufs_compl_command(void *data, struct ufs_hba *hba,
 	if (!mdbg->cmd_hist_enabled)
 		return;
 
-	if (lrbp->cmd)
+	if (ufshcd_is_scsi_cmd(cmd))
 		return;
 
-	cmd_hist_add_dev_cmd(hba, lrbp, CMD_DEV_COMPLETED);
+	cmd_hist_add_dev_cmd(hba, cmd, CMD_DEV_COMPLETED);
 }
 
 static void probe_ufshcd_command(void *data, struct scsi_device *sdev,
@@ -633,13 +637,19 @@ static void probe_ufshcd_command(void *data, struct scsi_device *sdev,
 	enum cmd_hist_event event;
 	struct cmd_hist_struct *cmd_hist;
 	struct ufs_mtk_dbg *mdbg = ufshcd_to_dbg(hba);
-	struct ufshcd_lrb *lrbp = &hba->lrb[tag];
+	struct scsi_cmnd *cmd;
+	struct ufshcd_lrb *lrbp;
 
 	if (IS_ERR_OR_NULL(mdbg))
 		return;
 
 	if (!mdbg->cmd_hist_enabled)
 		return;
+
+	cmd = ufshcd_tag_to_cmd(hba, tag);
+	if (!cmd)
+		return;
+	lrbp = scsi_cmd_priv(cmd);
 
 	if (str_t == UFS_CMD_SEND)
 		event = CMD_SEND;

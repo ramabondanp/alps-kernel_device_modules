@@ -214,9 +214,8 @@ static void ufs_mtk_rpmb_purge_tmr_update(struct ufs_hba *hba, bool activate)
 	spin_unlock(&host->purge_lock);
 }
 
-void ufs_rpmb_vh_compl_command(struct ufs_hba *hba, struct ufshcd_lrb *lrbp)
+void ufs_rpmb_vh_compl_command(struct ufs_hba *hba, struct scsi_cmnd *cmd)
 {
-	struct scsi_cmnd *cmd = lrbp->cmd;
 	struct request *rq = scsi_cmd_to_rq(cmd);
 	struct bio_vec bvec;
 	struct bvec_iter iter;
