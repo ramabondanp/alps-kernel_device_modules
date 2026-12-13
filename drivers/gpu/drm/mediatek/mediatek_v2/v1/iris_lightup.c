@@ -3934,8 +3934,12 @@ int iris_wait_vsync(void)
 {
 	struct iris_cfg *pcfg = iris_get_cfg();
 
-	if (pcfg->drm != NULL)
-		drm_wait_one_vblank(pcfg->drm, 0);
+	if (pcfg->drm) {
+		struct drm_crtc *crtc = drm_crtc_from_index(pcfg->drm, 0);
+
+		if (crtc)
+			drm_crtc_wait_one_vblank(crtc);
+	}
 
 	return 0;
 }

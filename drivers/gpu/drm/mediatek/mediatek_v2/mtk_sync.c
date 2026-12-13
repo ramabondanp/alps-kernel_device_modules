@@ -21,7 +21,7 @@ static struct dma_fence_ops mtk_sync_timeline_fence_ops;
 
 static inline struct sync_timeline *dma_fence_parent(struct dma_fence *fence)
 {
-	return container_of(fence->lock, struct sync_timeline, lock);
+	return container_of(dma_fence_spinlock(fence), struct sync_timeline, lock);
 }
 
 static LIST_HEAD(sync_timeline_list_head);
@@ -160,13 +160,13 @@ static void mtk_sync_timeline_fence_release(struct dma_fence *fence)
 	unsigned long flags;
 
 	if (pt) {
-		spin_lock_irqsave(fence->lock, flags);
+		dma_fence_lock_irqsave(fence, flags);
 		if (!list_empty(&pt->link)) {
 			list_del(&pt->link);
 			rb_erase(&pt->node, &parent->pt_tree);
 
 		}
-		spin_unlock_irqrestore(fence->lock, flags);
+		dma_fence_unlock_irqrestore(fence, flags);
 	}
 
 	mtk_sync_timeline_put(parent);
