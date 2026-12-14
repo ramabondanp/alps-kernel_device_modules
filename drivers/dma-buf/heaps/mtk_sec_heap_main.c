@@ -78,12 +78,14 @@ static u32 mtk_sec_region_count;
 static int is_region_base_dmabuf(const struct dma_buf *dmabuf);
 static int is_page_base_dmabuf(const struct dma_buf *dmabuf);
 
-static struct iova_cache_data *get_iova_cache(struct mtk_sec_heap_buffer *buffer, u64 tab_id)
+static struct iova_cache_data *get_iova_cache(struct mtk_sec_heap_buffer *buffer, u64 tab_id,
+					      enum dma_data_direction direction)
 {
 	struct iova_cache_data *cache_data;
 
 	list_for_each_entry(cache_data, &buffer->iova_caches, iova_caches) {
-		if (cache_data->tab_id == tab_id)
+		if ((cache_data->tab_id == tab_id) &&
+		    (cache_data->direction == direction))
 			return cache_data;
 	}
 	return NULL;
@@ -309,7 +311,7 @@ static int fill_sec_buffer_info(struct mtk_sec_heap_buffer *buf,
 	    dom_id >= MTK_M4U_DOM_NR_MAX))
 		return 0;
 
-	cache_data = get_iova_cache(buf, tab_id);
+	cache_data = get_iova_cache(buf, tab_id, dir);
 	if (cache_data != NULL && cache_data->mapped[dom_id]) {
 		pr_info("%s err: already mapped, no need fill again\n",
 			__func__);
@@ -337,6 +339,7 @@ static int fill_sec_buffer_info(struct mtk_sec_heap_buffer *buf,
 			return -ENOMEM;
 		}
 		cache_data->tab_id = tab_id;
+		cache_data->direction = dir;
 		list_add(&cache_data->iova_caches, &buf->iova_caches);
 	}
 
@@ -425,10 +428,10 @@ mtk_sec_heap_page_map_dma_buf(struct dma_buf_attachment *attachment,
 	if (!smmu_v3_enable) {
 		dom_id = MTK_M4U_TO_DOM(fwspec->ids[0]);
 		tab_id = MTK_M4U_TO_TAB(fwspec->ids[0]);
-		cache_data = get_iova_cache(buffer, tab_id);
+		cache_data = get_iova_cache(buffer, tab_id, direction);
 	} else {
 		tab_id = get_smmu_tab_id(attachment->dev);
-		cache_data = get_iova_cache(buffer, tab_id);
+		cache_data = get_iova_cache(buffer, tab_id, direction);
 		dom_id = 0;
 	}
 
@@ -580,10 +583,10 @@ mtk_sec_heap_region_map_dma_buf(struct dma_buf_attachment *attachment,
 	if (!smmu_v3_enable) {
 		dom_id = MTK_M4U_TO_DOM(fwspec->ids[0]);
 		tab_id = MTK_M4U_TO_TAB(fwspec->ids[0]);
-		cache_data = get_iova_cache(buffer, tab_id);
+		cache_data = get_iova_cache(buffer, tab_id, direction);
 	} else {
 		tab_id = get_smmu_tab_id(attachment->dev);
-		cache_data = get_iova_cache(buffer, tab_id);
+		cache_data = get_iova_cache(buffer, tab_id, direction);
 		dom_id = 0;
 		region_tab_id = get_smmu_tab_id(iommu_dev);
 	}

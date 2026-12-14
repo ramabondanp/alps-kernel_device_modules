@@ -109,6 +109,7 @@ struct iova_cache_data {
 	struct list_head	 iova_caches;
 	u64			 tab_id;
 	bool			 coherent;
+	enum dma_data_direction  direction;
 };
 
 struct mtk_dma_heap_config {
