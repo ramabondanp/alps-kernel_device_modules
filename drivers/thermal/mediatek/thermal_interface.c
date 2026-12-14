@@ -98,7 +98,10 @@ static struct genl_family scrn_gnl_family = {
 #endif
 
 #define CPU_SENSOR_NUM 10
-static int eas_previous_temp[CPU_SENSOR_NUM] = {25000};
+static int eas_previous_temp[CPU_SENSOR_NUM] = {
+	25000, 25000, 25000, 25000, 25000,
+	25000, 25000, 25000, 25000, 25000
+};
 static int pre_temp = 25000;
 
 static BLOCKING_NOTIFIER_HEAD(thermal_hint_notifier_list);
