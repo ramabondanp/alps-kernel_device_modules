@@ -208,6 +208,8 @@ __acquires(mep->mtu->lock)
 	dev_dbg(mtu->dev, "%s complete req: %p, sts %d, %d/%d\n",
 		mep->name, req, req->status, req->actual, req->length);
 
+	mreq->status = MTU3_REQ_STATUS_COMPLETED;
+
 	spin_unlock(&mtu->lock);
 	usb_gadget_giveback_request(&mep->ep, req);
 	spin_lock(&mtu->lock);
@@ -444,6 +446,7 @@ struct usb_request *mtu3_alloc_request(struct usb_ep *ep, gfp_t gfp_flags)
 	mreq->request.dma = DMA_ADDR_INVALID;
 	mreq->epnum = mep->epnum;
 	mreq->mep = mep;
+	mreq->status = MTU3_REQ_STATUS_UNKNOWN;
 	INIT_LIST_HEAD(&mreq->list);
 	trace_mtu3_alloc_request(mreq);
 
@@ -510,13 +513,29 @@ static int mtu3_gadget_queue(struct usb_ep *ep,
 		return -ESHUTDOWN;
 	}
 
+	spin_lock_irqsave(&mtu->lock, flags);
+
+	if (mreq->status == MTU3_REQ_STATUS_ENQUEUED) {
+		dev_info(mtu->dev, "req double add, %s %s EP%d(%s), req=%p, maxp=%d, len#%d\n",
+			__func__, mep->is_in ? "TX" : "RX", mreq->epnum, ep->name,
+			mreq, ep->maxpacket, mreq->request.length);
+		spin_unlock_irqrestore(&mtu->lock, flags);
+		return -EINVAL;
+	}
+
 	mreq->mtu = mtu;
 	mreq->request.actual = 0;
 	mreq->request.status = -EINPROGRESS;
+	mreq->status = MTU3_REQ_STATUS_ENQUEUED;
+
+	spin_unlock_irqrestore(&mtu->lock, flags);
 
 	ret = usb_gadget_map_request(&mtu->g, req, mep->is_in);
 	if (ret) {
 		dev_err(mtu->dev, "dma mapping failed\n");
+		spin_lock_irqsave(&mtu->lock, flags);
+		mreq->status = MTU3_REQ_STATUS_UNKNOWN;
+		spin_unlock_irqrestore(&mtu->lock, flags);
 		return ret;
 	}
 
@@ -524,6 +543,7 @@ static int mtu3_gadget_queue(struct usb_ep *ep,
 
 	if (mtu3_prepare_transfer(mep)) {
 		usb_gadget_unmap_request(&mtu->g, req, mep->is_in);  // Unmap before returning on error.
+		mreq->status = MTU3_REQ_STATUS_UNKNOWN;
 		ret = -EAGAIN;
 		goto error;
 	}
@@ -788,17 +808,19 @@ static int mtu3_gadget_start(struct usb_gadget *gadget,
 {
 	struct mtu3 *mtu = gadget_to_mtu3(gadget);
 	unsigned long flags;
-
-	if (mtu->gadget_driver) {
-		dev_err(mtu->dev, "%s is already bound to %s\n",
-			mtu->g.name, mtu->gadget_driver->driver.name);
-		return -EBUSY;
-	}
+	int ret = 0;
 
 	dev_dbg(mtu->dev, "bind driver %s\n", driver->function);
 	pm_runtime_get_sync(mtu->dev);
 
 	spin_lock_irqsave(&mtu->lock, flags);
+
+	if (mtu->gadget_driver) {
+		dev_info(mtu->dev, "%s is already bound to %s\n",
+			mtu->g.name, mtu->gadget_driver->driver.name);
+		ret = -EBUSY;
+		goto err_unlock;
+	}
 
 	mtu->softconnect = 0;
 	mtu->gadget_driver = driver;
@@ -806,10 +828,11 @@ static int mtu3_gadget_start(struct usb_gadget *gadget,
 	if (mtu->ssusb->dr_mode == USB_DR_MODE_PERIPHERAL)
 		mtu3_start(mtu);
 
+err_unlock:
 	spin_unlock_irqrestore(&mtu->lock, flags);
 	pm_runtime_put(mtu->dev);
 
-	return 0;
+	return ret;
 }
 
 static void stop_activity(struct mtu3 *mtu)
