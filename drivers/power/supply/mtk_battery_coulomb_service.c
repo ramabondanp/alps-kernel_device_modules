@@ -341,6 +341,7 @@ static void gauge_coulomb_int_handler(struct mtk_coulomb_service *cs)
 					mutex_lock(&cs->coulomb_lock);
 					pos = cs->coulomb_head_plus.next;
 				}
+				gauge_get_property(cs->gm, GAUGE_PROP_COULOMB, &car);
 			} else
 				break;
 		}
@@ -389,7 +390,7 @@ static void gauge_coulomb_int_handler(struct mtk_coulomb_service *cs)
 					mutex_lock(&cs->coulomb_lock);
 					pos = cs->coulomb_head_minus.next;
 				}
-
+				gauge_get_property(cs->gm, GAUGE_PROP_COULOMB, &car);
 			} else
 				break;
 		}
