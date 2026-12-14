@@ -1603,8 +1603,11 @@ static int coulomb_get(struct mtk_gauge *gauge, struct mtk_gauge_sysfs_field_inf
 
 	ret = regmap_raw_read(gauge->regmap, RG_FGADC_CAR_CON0, &temp_car,
 			      sizeof(temp_car));
-	if (ret)
+	if (ret) {
 		pr_notice("%s error, ret = %d\n", __func__, ret);
+		post_gauge_update(gauge);
+		return ret;
+	}
 
 	post_gauge_update(gauge);
 
