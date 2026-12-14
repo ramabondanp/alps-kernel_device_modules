@@ -192,7 +192,9 @@ static void thermal_info_work(struct work_struct *work)
 			trace_data->stats[1].cur_tput);
 	trace_frs(&frs_data);
 
+	mutex_lock(&thermal_trace_data.lock);
 	thermal_info_timer_add(thermal_trace_data.enable);
+	mutex_unlock(&thermal_trace_data.lock);
 }
 
 static void get_cpu_info(void)
@@ -382,9 +384,14 @@ static ssize_t enable_show(struct kobject *kobj,
 	struct kobj_attribute *attr, char *buf)
 {
 	int len = 0;
+	int enable;
+
+	mutex_lock(&thermal_trace_data.lock);
+	enable = thermal_trace_data.enable;
+	mutex_unlock(&thermal_trace_data.lock);
 
 	len += snprintf(buf + len, PAGE_SIZE - len, "%d\n",
-		thermal_trace_data.enable);
+		enable);
 
 	return len;
 }
@@ -399,12 +406,11 @@ static ssize_t enable_store(struct kobject *kobj,
 
 	enable = (enable > 0) ? 1 : 0;
 
-	if (enable == thermal_trace_data.enable)
-		return count;
-
 	mutex_lock(&thermal_trace_data.lock);
-	thermal_trace_data.enable = enable;
-	thermal_info_timer_add(thermal_trace_data.enable);
+	if (enable != thermal_trace_data.enable) {
+		thermal_trace_data.enable = enable;
+		thermal_info_timer_add(thermal_trace_data.enable);
+	}
 	mutex_unlock(&thermal_trace_data.lock);
 
 	return count;
@@ -414,9 +420,14 @@ static ssize_t hr_enable_show(struct kobject *kobj,
 	struct kobj_attribute *attr, char *buf)
 {
 	int len = 0;
+	int hr_enable;
+
+	mutex_lock(&thermal_trace_data.lock);
+	hr_enable = thermal_trace_data.hr_enable;
+	mutex_unlock(&thermal_trace_data.lock);
 
 	len += snprintf(buf + len, PAGE_SIZE - len, "%d\n",
-		thermal_trace_data.hr_enable);
+		hr_enable);
 
 	return len;
 }
@@ -431,16 +442,14 @@ static ssize_t hr_enable_store(struct kobject *kobj,
 
 	hr_enable = (hr_enable > 0) ? 1 : 0;
 
-	if (hr_enable == thermal_trace_data.hr_enable)
-		return count;
-
 	mutex_lock(&thermal_trace_data.lock);
-	thermal_trace_data.hr_enable = hr_enable;
-	if (thermal_trace_data.hr_enable)
-		thermal_trace_timer_add();
-	else
-		thermal_trace_timer_cancel();
-
+	if (hr_enable != thermal_trace_data.hr_enable) {
+		thermal_trace_data.hr_enable = hr_enable;
+		if (thermal_trace_data.hr_enable)
+			thermal_trace_timer_add();
+		else
+			thermal_trace_timer_cancel();
+	}
 	mutex_unlock(&thermal_trace_data.lock);
 
 	return count;
@@ -450,9 +459,14 @@ static ssize_t hr_period_show(struct kobject *kobj,
 	struct kobj_attribute *attr, char *buf)
 {
 	int len = 0;
+	unsigned long period;
+
+	mutex_lock(&thermal_trace_data.lock);
+	period = thermal_trace_data.hr_period;
+	mutex_unlock(&thermal_trace_data.lock);
 
 	len += snprintf(buf + len, PAGE_SIZE - len, "%lu\n",
-		thermal_trace_data.hr_period);
+		period);
 
 	return len;
 }
@@ -468,11 +482,9 @@ static ssize_t hr_period_store(struct kobject *kobj,
 	if (period < 1000000)
 		return -EINVAL;
 
-	if (period == thermal_trace_data.hr_period)
-		return count;
-
 	mutex_lock(&thermal_trace_data.lock);
-	thermal_trace_data.hr_period = period;
+	if (period != thermal_trace_data.hr_period)
+		thermal_trace_data.hr_period = period;
 	mutex_unlock(&thermal_trace_data.lock);
 
 	return count;
