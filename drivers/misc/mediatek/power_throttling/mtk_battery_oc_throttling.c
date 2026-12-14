@@ -618,6 +618,10 @@ static int battery_oc_parse_dt(struct platform_device *pdev, unsigned int num)
 
 	if (oc_thd_size == BATTERY_OC_LEVEL_NUM) {
 		oc_thd = devm_kmalloc_array(&pdev->dev, oc_thd_size, sizeof(u32), GFP_KERNEL);
+		if (!oc_thd) {
+			dev_notice(&pdev->dev, "failed to allocate memory for oc-thd\n");
+			return -ENOMEM;
+		}
 		ret = of_property_read_u32_array(np, "oc-thd", oc_thd, oc_thd_size);
 		if (ret) {
 			dev_notice(&pdev->dev, "get oc-thd fail\n");
