@@ -791,7 +791,7 @@ static int mt6375_fod_evt_process(struct mt6375_tcpc_data *ddata)
 	if (ret < 0)
 		return ret;
 	if (fod == TCPC_FOD_LR)
-		mod_delayed_work(system_wq, &ddata->fod_polling_dwork,
+		mod_delayed_work(system_percpu_wq, &ddata->fod_polling_dwork,
 				 msecs_to_jiffies(5000));
 	return tcpc_typec_handle_fod(tcpc, fod);
 }
@@ -2052,7 +2052,7 @@ static int mt6375_wd0_irq_handler(struct mt6375_tcpc_data *ddata)
 
 static int mt6375_vbus_to_cc_irq_handler(struct mt6375_tcpc_data *ddata)
 {
-	mod_delayed_work(system_wq, &ddata->vbus_to_cc_dwork,
+	mod_delayed_work(system_percpu_wq, &ddata->vbus_to_cc_dwork,
 			 msecs_to_jiffies(VBUS_TO_CC_DEBOUNCE));
 	return 0;
 }

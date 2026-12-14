@@ -406,7 +406,7 @@ static int do_time_intval_handler(const char *val,
 	if (ret < 0)
 		return ret;
 
-	queue_delayed_work(system_unbound_wq, &mmstat_work, 0);
+	queue_delayed_work(system_dfl_wq, &mmstat_work, 0);
 
 	return 0;
 }
@@ -434,7 +434,7 @@ __MODULE_PARM_TYPE(timer_intval, "ulong");
 static void mmstat_work_handler(struct work_struct *work)
 {
 	trace_mmstat_entry();
-	queue_delayed_work(system_unbound_wq, &mmstat_work, timer_intval);
+	queue_delayed_work(system_dfl_wq, &mmstat_work, timer_intval);
 }
 
 int mmstat_print_fmt(struct seq_file *m)
@@ -514,7 +514,7 @@ static int __init trace_mmstat_init(void)
 			&mmstat_fmt_proc_fops);
 
 	INIT_DELAYED_WORK(&mmstat_work, mmstat_work_handler);
-	queue_delayed_work(system_unbound_wq, &mmstat_work, timer_intval);
+	queue_delayed_work(system_dfl_wq, &mmstat_work, timer_intval);
 
 	mmstat_available_swap_pages = &nr_swap_pages;
 	if (IS_ERR(mmstat_available_swap_pages))

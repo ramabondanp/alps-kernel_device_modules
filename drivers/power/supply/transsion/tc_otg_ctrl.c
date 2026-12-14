@@ -727,7 +727,7 @@ static void tc_otg_work_func(struct work_struct *work)
 				tc_pd_vbus_short_change(info, true);
 					cancel_delayed_work(&info->pd_dfp_oc_recovery_work);
 					INIT_DELAYED_WORK(&info->pd_dfp_oc_recovery_work,pd_dfp_oc_recovery_func);
-					queue_delayed_work(system_unbound_wq,&info->pd_dfp_oc_recovery_work,HZ*60*5);
+					queue_delayed_work(system_dfl_wq,&info->pd_dfp_oc_recovery_work,HZ*60*5);
 			}
 		} else {
 			error_cnt++;

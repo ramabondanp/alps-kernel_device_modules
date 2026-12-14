@@ -559,7 +559,7 @@ static void xhci_mtk_mbrain_action(struct urb *urb)
 			else
 				hash_node->updated_db_work_delay = XHCI_MBRAIN_STATE_TIMEOUT_MS;
 
-			mod_delayed_work(system_wq, &hash_node->updated_db_work,
+			mod_delayed_work(system_percpu_wq, &hash_node->updated_db_work,
 				msecs_to_jiffies(hash_node->updated_db_work_delay));
 		}
 	}

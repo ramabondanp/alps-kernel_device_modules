@@ -674,7 +674,7 @@ static void aee_kapi_tasklet_handler(struct tasklet_struct *data)
 {
 	int ret;
 
-	ret = queue_work(system_wq, &ke_work);
+	ret = queue_work(system_percpu_wq, &ke_work);
 	if (!ret)
 		pr_info("%s: ke work was already on a queue\n", __func__);
 }
@@ -1032,7 +1032,7 @@ static void ee_queue_request(struct aed_eerec *eerec)
 	spin_lock_irqsave(&ee_queue.lock, flags);
 	list_add_tail(&eerec->list, &ee_queue.list);
 	spin_unlock_irqrestore(&ee_queue.lock, flags);
-	ret = queue_work(system_wq, &ee_work);
+	ret = queue_work(system_percpu_wq, &ee_work);
 	pr_debug("%s: add new ee work, status %d\n", __func__, ret);
 }
 

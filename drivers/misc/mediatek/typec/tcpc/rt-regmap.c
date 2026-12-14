@@ -444,7 +444,7 @@ static int rt_asyn_cache_block_write(struct rt_regmap_device *rd, u32 reg,
 
 	ret = _rt_cache_block_write(rd, reg, bytes, src, true);
 	if (ret >= 0)
-		mod_delayed_work(system_wq, &rd->rt_work, msecs_to_jiffies(1));
+		mod_delayed_work(system_percpu_wq, &rd->rt_work, msecs_to_jiffies(1));
 	return ret;
 }
 

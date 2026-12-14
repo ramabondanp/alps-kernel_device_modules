@@ -198,7 +198,7 @@ static int extcon_otg_notifier(struct notifier_block *nb,
 		container_of(nb, struct tran_usb_extcon_info, otg_nb);
 
 	extcon->otg_event = event;
-	queue_delayed_work(system_wq, &extcon->otg_work, 0);
+	queue_delayed_work(system_percpu_wq, &extcon->otg_work, 0);
 
 	return 0;
 }
