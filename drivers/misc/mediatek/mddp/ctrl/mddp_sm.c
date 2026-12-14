@@ -226,12 +226,22 @@ char buffer[MDFPM_SEND_LOG_BUF_SZ];
 uint32_t print_unexpected_id(struct mdfpm_log *mdfpm_log_buf, uint32_t buf_len, char *str_dstate)
 {
 	uint32_t i, size, idx = 0;
+	int ret = 0;
 
-	for (i = 0; i < buf_len; i++)
-		idx += snprintf(&buffer[idx], buf_len-idx, "%u", mdfpm_log_buf->buf[i]);
+	buffer[0] = '\0';
+	for (i = 0; i < buf_len; i++) {
+		ret = snprintf(&buffer[idx], MDFPM_SEND_LOG_BUF_SZ - idx,
+			"%02X,", mdfpm_log_buf->buf[i]);
+		if (ret < 0 || (idx + ret) >= MDFPM_SEND_LOG_BUF_SZ)
+			break;
+		idx += ret;
+	}
+	buffer[MDFPM_SEND_LOG_BUF_SZ - 1] = '\0';
 	size = snprintf(str_dstate, MDFPM_SEND_LOG_BUF_SZ,
 			"[MDDP_WH] Unexpected id, buffer:%s", buffer);
-	MDDP_S_LOG(MDDP_LL_DEBUG, "%s\n", str_dstate);
+	MDDP_S_LOG(MDDP_LL_DEBUG, "%u,%s\n", size, str_dstate);
+	if (size >= MDFPM_SEND_LOG_BUF_SZ)
+		size = MDFPM_SEND_LOG_BUF_SZ - 1;
 	return size;
 }
 
@@ -243,6 +253,11 @@ static void mddp_print_mdfpm_log(struct mdfpm_log *buf, uint32_t buf_len)
 
 	if (buf_len >= MDFPM_SEND_LOG_HEADER) {
 		mdfpm_log_buf = (struct mdfpm_log *)buf;
+		if (mdfpm_log_buf->buffer_len != buf_len - MDFPM_SEND_LOG_HEADER) {
+			MDDP_S_LOG(MDDP_LL_ERR, "log len err, expect=%u, real=%u\n",
+				mdfpm_log_buf->buffer_len + MDFPM_SEND_LOG_HEADER, buf_len);
+			return;
+		}
 		switch (mdfpm_log_buf->action_id) {
 		case MDFPM_LOG_NONE:
 			size = snprintf(str_dstate, MDFPM_SEND_LOG_BUF_SZ, "[MDDP_WH] None");

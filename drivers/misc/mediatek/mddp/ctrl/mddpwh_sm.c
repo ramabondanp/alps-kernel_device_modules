@@ -750,6 +750,12 @@ static int32_t mddpw_drv_notify_info_v1(
 	md_msg->msg_id = IPC_MSG_ID_WFPM_DRV_NOTIFY;
 	md_msg->data_len = sizeof(struct mddpw_drv_notify_info_t_v1) +
 		wifi_notify_v1->buf_len;
+	if (md_msg->data_len > MDFPM_TTY_BUF_SZ) {
+		MDDP_S_LOG(MDDP_LL_ERR, "%s: data_len(%u) err\n",
+			__func__, md_msg->data_len);
+		kfree(md_msg);
+		return -EINVAL;
+	}
 	memcpy(&md_msg->data, wifi_notify_v1, md_msg->data_len);
 	ipc_send_status = mddp_ipc_send_md(app, md_msg, MDFPM_USER_ID_NULL);
 	if (ipc_send_status != 0) {
