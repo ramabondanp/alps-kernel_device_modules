@@ -177,7 +177,7 @@ static uint64_t usleep_range_count;
 static uint64_t hrtimer_count;
 
 static DEFINE_SPINLOCK(usleep_range_lock);
-static DEFINE_SPINLOCK(hrtimer_lock);
+static DEFINE_RAW_SPINLOCK(hrtimer_lock);
 
 static int usleep_range_state_pre(struct kprobe *p, struct pt_regs *regs);
 static int hrtimer_wakeup_entry_pre(struct kprobe *p, struct pt_regs *regs);
@@ -332,7 +332,7 @@ static void dump_hrtimer_burst_history(void)
 	struct hrtimer_count_struct *cpu_counts;
 	struct hrtimer_wakeup_count_struct *comm_counts;
 
-	spin_lock_irqsave(&hrtimer_lock, flags);
+	raw_spin_lock_irqsave(&hrtimer_lock, flags);
 	for (i = 0; i < BURST_HRTIMER_HIS_ARRAY_SIZE; i++) {
 		if (burst_hrtimer_history[i].count > 0)
 			pr_info("burst_hrtimer_history[%d].caller %lx %ps, start_time: %lld, last_time: %lld, now: %lld, comm: %s, count: %lld caller cpu: %d",
@@ -370,7 +370,7 @@ static void dump_hrtimer_burst_history(void)
 					cpu);
 	}
 
-	spin_unlock_irqrestore(&hrtimer_lock, flags);
+	raw_spin_unlock_irqrestore(&hrtimer_lock, flags);
 }
 
 #endif
@@ -1645,7 +1645,7 @@ static void hrtimer_expire_entry_tracer(void *data, struct hrtimer *hrtimer_t, k
 	int done;
 
 	irq_log_entry_store(hrtimer_t->function);
-	spin_lock_irqsave(&hrtimer_lock, flags);
+	raw_spin_lock_irqsave(&hrtimer_lock, flags);
 
 	struct hrtimer_count_struct *cpu_counts = this_cpu_ptr(hrtimer_func_counts);
 	uint64_t *last_time_ptr = this_cpu_ptr(&hrtimer_func_counts_last_time);
@@ -1696,7 +1696,7 @@ static void hrtimer_expire_entry_tracer(void *data, struct hrtimer *hrtimer_t, k
 		}
 	}
 
-	spin_unlock_irqrestore(&hrtimer_lock, flags);
+	raw_spin_unlock_irqrestore(&hrtimer_lock, flags);
 }
 
 static void hrtimer_expire_exit_tracer(void *data, struct hrtimer *hrtimer_t)
@@ -1714,7 +1714,7 @@ static int hrtimer_wakeup_entry_pre(struct kprobe *p, struct pt_regs *regs)
 	int i;
 	int done;
 
-	spin_lock_irqsave(&hrtimer_lock, flags);
+	raw_spin_lock_irqsave(&hrtimer_lock, flags);
 
 	struct hrtimer_wakeup_count_struct *cpu_counts = this_cpu_ptr(wakeup_comm_counts);
 	uint64_t *last_time_ptr = this_cpu_ptr(&wakeup_comm_counts_last_time);
@@ -1772,7 +1772,7 @@ static int hrtimer_wakeup_entry_pre(struct kprobe *p, struct pt_regs *regs)
 
 	}
 
-	spin_unlock_irqrestore(&hrtimer_lock, flags);
+	raw_spin_unlock_irqrestore(&hrtimer_lock, flags);
 
 	return 0;
 }
