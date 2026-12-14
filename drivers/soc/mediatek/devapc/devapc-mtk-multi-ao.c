@@ -8,6 +8,7 @@
 #include <linux/fs.h>
 #include <linux/interrupt.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of_irq.h>
 #include <linux/of_address.h>
 #include <linux/proc_fs.h>
@@ -41,8 +42,11 @@ static struct mtk_devapc_context {
 } mtk_devapc_ctx[1];
 
 static LIST_HEAD(excepcb_list);
+static DEFINE_MUTEX(excepcb_list_lock);
 static LIST_HEAD(viocb_list);
+static DEFINE_MUTEX(viocb_list_lock);
 static LIST_HEAD(powercb_list);
+static DEFINE_MUTEX(powercb_list_lock);
 static DEFINE_SPINLOCK(devapc_lock);
 
 static void devapc_test_cb(void)
@@ -897,10 +901,15 @@ static void start_devapc(void)
 
 		/* Clear violation status */
 		for (i = 0; i < ndevices[slave_type].vio_slave_num; i++) {
-			if (!device_info[slave_type][i].enable_vio_irq)
-				continue;
-
 			vio_idx = device_info[slave_type][i].vio_index;
+			if (!device_info[slave_type][i].enable_vio_irq) {
+				pr_debug(PFX "mask %s:0x%x %s:0x%x\n",
+					"slave_type", slave_type,
+					"vio_index", vio_idx);
+				mask_module_irq(slave_type, vio_idx, true);
+				continue;
+			}
+
 			if ((check_vio_status(slave_type, vio_idx) ==
 					VIOLATION_TRIGGERED) &&
 					clear_vio_status(slave_type, vio_idx)) {
@@ -1293,22 +1302,37 @@ out:
 
 void register_devapc_exception_callback(struct devapc_excep_callbacks *excepcb)
 {
+	if (!excepcb)
+		return;
+
 	INIT_LIST_HEAD(&excepcb->list);
+	mutex_lock(&excepcb_list_lock);
 	list_add_tail(&excepcb->list, &excepcb_list);
+	mutex_unlock(&excepcb_list_lock);
 }
 EXPORT_SYMBOL(register_devapc_exception_callback);
 
 void register_devapc_vio_callback(struct devapc_vio_callbacks *viocb)
 {
+	if (!viocb)
+		return;
+
 	INIT_LIST_HEAD(&viocb->list);
+	mutex_lock(&viocb_list_lock);
 	list_add_tail(&viocb->list, &viocb_list);
+	mutex_unlock(&viocb_list_lock);
 }
 EXPORT_SYMBOL(register_devapc_vio_callback);
 
 void register_devapc_power_callback(struct devapc_power_callbacks *powercb)
 {
+	if (!powercb)
+		return;
+
 	INIT_LIST_HEAD(&powercb->list);
+	mutex_lock(&powercb_list_lock);
 	list_add_tail(&powercb->list, &powercb_list);
+	mutex_unlock(&powercb_list_lock);
 }
 EXPORT_SYMBOL(register_devapc_power_callback);
 
