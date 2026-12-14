@@ -960,7 +960,8 @@ static uint32_t audio_region_data_count(struct audio_region_t *region)
 	if (region->read_idx >= region->size) {
 		DUMP_REGION(pr_notice, "read_idx fail", region, count);
 		region->read_idx %= region->size;
-	} else if (region->write_idx >= region->size) {
+	}
+	if (region->write_idx >= region->size) {
 		DUMP_REGION(pr_notice, "write_idx fail", region, count);
 		region->write_idx %= region->size;
 	}
@@ -977,16 +978,20 @@ static uint32_t audio_region_data_count(struct audio_region_t *region)
 static uint32_t audio_region_free_space(struct audio_region_t *region)
 {
 	uint32_t count = 0;
+	uint32_t data_count;
 
 	if (!region)
 		return 0;
 
-	count = region->size - audio_region_data_count(region);
+	data_count = audio_region_data_count(region);
+	if (data_count > region->size)
+		return 0;
 
-	if (count >= MAX_SIZE_OF_ONE_FRAME)
-		count -= MAX_SIZE_OF_ONE_FRAME;
-	else
-		count = 0;
+	count = region->size - data_count;
+	if (count < MAX_SIZE_OF_ONE_FRAME)
+		return 0;
+
+	count -= MAX_SIZE_OF_ONE_FRAME;
 
 	return count;
 }
