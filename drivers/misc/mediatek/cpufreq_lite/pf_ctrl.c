@@ -781,7 +781,7 @@ int mtk_pf_ctrl_init(void)
 	}
 	pr_info("%s: pf_ctrl version: %u\n", __func__, pf_ctrl_version);
 
-	pf_ctrl_wq = alloc_workqueue("pf_ctrl_wq", __WQ_LEGACY, 1);
+	pf_ctrl_wq = alloc_workqueue("pf_ctrl_wq", __WQ_LEGACY | WQ_PERCPU, 1);
 	if (!pf_ctrl_wq) {
 		pr_info("%s: failed to allocate workqueue!\n", __func__);
 		return -EINVAL;

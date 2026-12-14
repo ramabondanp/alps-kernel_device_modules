@@ -721,7 +721,7 @@ static int adsp_system_init(void)
 			    adspsys->desc->semaphore_retry);
 
 	/* exception init */
-	adspsys->workq = alloc_workqueue("adsp_wq", WORK_CPU_UNBOUND | WQ_HIGHPRI, 0);
+	adspsys->workq = alloc_workqueue("adsp_wq", WQ_UNBOUND | WQ_HIGHPRI, 0);
 	init_waitqueue_head(&adspsys->waitq);
 	init_adsp_exception_control(adspsys->dev, adspsys->workq, &adspsys->waitq);
 

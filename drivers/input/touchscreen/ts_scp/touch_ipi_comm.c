@@ -318,7 +318,7 @@ int ipi_comm_init(void)
 	INIT_LIST_HEAD(&controller.head);
 	spin_lock_init(&controller.lock);
 	controller.workqueue = alloc_workqueue("touch_ipi_comm",
-		WQ_MEM_RECLAIM | WQ_HIGHPRI, 0);
+		WQ_MEM_RECLAIM | WQ_HIGHPRI | WQ_PERCPU, 0);
 	if (controller.workqueue == NULL) {
 		pr_info("create workqueue fail\n");
 		return -1;
