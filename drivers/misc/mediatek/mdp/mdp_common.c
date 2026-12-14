@@ -4775,7 +4775,7 @@ void cmdq_mdp_check_TF_address(unsigned int mva, char *module)
 		 * [address1, address2, address3, size1, size2, size3]
 		 */
 		while (searchStr != NULL && findTFTask != true) {
-			strscpy_pad(str2int, searchStr + 1, MDP_BUF_INFO_STR_LEN);
+			strscpy_pad(str2int, searchStr + 1, sizeof(str2int));
 			if (kstrtoint(str2int, 16, &bufInfo[bufInfoIndex])) {
 				CMDQ_ERR(
 					"[MDP] buf info transform to integer failed\n");
