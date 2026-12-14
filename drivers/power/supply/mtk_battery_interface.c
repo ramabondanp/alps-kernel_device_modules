@@ -316,6 +316,7 @@ int disable_shutdown_cond(struct mtk_battery *gm, int shutdown_cond)
 	int now_current;
 	int now_is_charging = 0;
 	int now_is_kpoc = 0;
+	struct shutdown_controller *sdc;
 	struct battery_shutdown_unit *sdu;
 	int vbat = 0;
 
@@ -325,6 +326,7 @@ int disable_shutdown_cond(struct mtk_battery *gm, int shutdown_cond)
 		return 0;
 	}
 
+	sdc = &gm->bm->sdc;
 	sdu = &gm->bm->sdc.bat[gm->id];
 
 	now_current = gauge_get_int_property(gm, GAUGE_PROP_BATTERY_CURRENT);
@@ -342,7 +344,9 @@ int disable_shutdown_cond(struct mtk_battery *gm, int shutdown_cond)
 	switch (shutdown_cond) {
 #ifdef SHUTDOWN_CONDITION_LOW_BAT_VOLT
 	case LOW_BAT_VOLT:
+		mutex_lock(&sdc->lock);
 		sdu->shutdown_status.is_under_shutdown_voltage = false;
+		mutex_unlock(&sdc->lock);
 		sdu->lowbatteryshutdown = false;
 		pr_err("disable LOW_BAT_VOLT avgvbat %d ,threshold:%d %d %d\n",
 		sdu->avgvbat,
