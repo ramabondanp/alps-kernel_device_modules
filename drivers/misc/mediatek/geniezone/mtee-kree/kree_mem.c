@@ -45,19 +45,19 @@ DEFINE_MUTEX(chmem_mutex);
 /******/
 
 #if API_sharedMem
-static void add_shm_list_node(struct KREE_SHM_RUNLENGTH_LIST **tail,
+static TZ_RESULT add_shm_list_node(struct KREE_SHM_RUNLENGTH_LIST **tail,
 	uint64_t start, uint32_t size)
 {
 	struct KREE_SHM_RUNLENGTH_LIST *mylist;
 
 	if (!tail)
-		return;
+		return TZ_RESULT_ERROR_BAD_PARAMETERS;
 
 	/* add a record */
 	mylist = kmalloc(sizeof(*mylist), GFP_KERNEL);
 	if (!mylist) {
 		KREE_ERR("[%s] kmalloc failed!\n", __func__);
-		return;
+		return TZ_RESULT_ERROR_OUT_OF_MEMORY;
 	}
 	mylist->entry.low = (uint32_t) (start & (0x00000000ffffffff));
 	mylist->entry.high = (uint32_t) (start >> 32);
@@ -65,11 +65,27 @@ static void add_shm_list_node(struct KREE_SHM_RUNLENGTH_LIST **tail,
 	mylist->next = NULL;
 	(*tail)->next = mylist;
 	(*tail) = mylist;
+
+	return TZ_RESULT_SUCCESS;
+}
+
+static void free_shm_runlength_list(struct KREE_SHM_RUNLENGTH_LIST *head)
+{
+	struct KREE_SHM_RUNLENGTH_LIST *curr = head->next;
+	struct KREE_SHM_RUNLENGTH_LIST *next;
+
+	while (curr) {
+		next = curr->next;
+		kfree(curr);
+		curr = next;
+	}
+	kfree(head);
 }
 
 static struct KREE_SHM_RUNLENGTH_ENTRY *shmem_param_run_length_encoding(
 	int numOfPA, int *runLeng_arySize, int64_t *ary)
 {
+	TZ_RESULT tz_ret = TZ_RESULT_SUCCESS;
 	int arySize = numOfPA + 1;
 	int i = 0;
 	int64_t start;
@@ -106,7 +122,9 @@ static struct KREE_SHM_RUNLENGTH_ENTRY *shmem_param_run_length_encoding(
 			if ((next - now) == (1 * PAGE_SIZE)) {
 				size++;
 			} else {
-				add_shm_list_node(&tail, start, size);
+				tz_ret = add_shm_list_node(&tail, start, size);
+				if (unlikely(tz_ret != TZ_RESULT_SUCCESS))
+					break;
 				size = 1;	/* reset */
 				xx++;
 			}
@@ -116,11 +134,20 @@ static struct KREE_SHM_RUNLENGTH_ENTRY *shmem_param_run_length_encoding(
 			if ((ary[i] - start + (1 * PAGE_SIZE))
 				== (size * PAGE_SIZE)) {
 
-				add_shm_list_node(&tail, start, size);
+				tz_ret = add_shm_list_node(&tail, start, size);
+				if (unlikely(tz_ret != TZ_RESULT_SUCCESS))
+					break;
 				size = 1;	/* reset */
 				xx++;
 			}
 		}
+	}
+
+	if (unlikely(tz_ret != TZ_RESULT_SUCCESS)) {
+		KREE_ERR("[%s] runLengAry creation failed, tz_ret = %d\n",
+			__func__, tz_ret);
+		free_shm_runlength_list(head);
+		return NULL;
 	}
 
 	*runLeng_arySize = xx;
@@ -131,8 +158,8 @@ static struct KREE_SHM_RUNLENGTH_ENTRY *shmem_param_run_length_encoding(
 			GFP_KERNEL);
 	if (!runLengAry) {
 		KREE_ERR("[%s] kmalloc failed!\n", __func__);
-		kfree(head);
-		return runLengAry;
+		free_shm_runlength_list(head);
+		return NULL;
 	}
 
 	runLengAry[0].high = numOfPA;
