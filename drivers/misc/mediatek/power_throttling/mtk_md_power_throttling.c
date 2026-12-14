@@ -104,11 +104,10 @@ static void md_pt_low_battery_cb(enum LOW_BATTERY_LEVEL_TAG level, void *data)
 	priv = &md_pt_info[LBAT_POWER_THROTTLING];
 	if (level > md_pt_info[LBAT_POWER_THROTTLING].max_lv)
 		return;
-	if (priv->cur_thl_lv != level) {
-		mutex_lock(&md_thl_lock);
+	mutex_lock(&md_thl_lock);
+	if (priv->cur_thl_lv != level)
 		priv->cur_thl_lv = level;
-		mutex_unlock(&md_thl_lock);
-	}
+	mutex_unlock(&md_thl_lock);
 	if (level != LOW_BATTERY_LEVEL_0)
 		intensity = md_pt_info[LBAT_POWER_THROTTLING].reduce_tx[level-1];
 	else
@@ -231,6 +230,7 @@ static void md_pt_psy_handler(struct work_struct *work)
 		return;
 
 	temp = val.intval / 10;
+	mutex_lock(&md_temp_lock);
 	temp_stage = priv->cur_temp_stage;
 
 	do {
@@ -257,10 +257,11 @@ static void md_pt_psy_handler(struct work_struct *work)
 	last_temp = temp;
 
 	if (temp_stage <= temp_stage_size && temp_stage != priv->cur_temp_stage) {
-		mutex_lock(&md_temp_lock);
 		priv->cur_temp_stage = temp_stage;
 		mutex_unlock(&md_temp_lock);
 		md_pt_low_battery_cb(priv->cur_thl_lv, NULL);
+	} else {
+		mutex_unlock(&md_temp_lock);
 	}
 }
 
