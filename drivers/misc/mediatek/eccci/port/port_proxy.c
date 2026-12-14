@@ -317,7 +317,8 @@ int port_dev_open(struct inode *inode, struct file *file)
 		return -1;
 	}
 
-	if (port->rx_ch != CCCI_CCB_CTRL && atomic_read(&port->usage_cnt)) {
+	if (port->rx_ch != CCCI_CCB_CTRL &&
+	    atomic_cmpxchg(&port->usage_cnt, 0, 1) != 0) {
 		CCCI_ERROR_LOG(0, CHAR,
 			"port %s open fail with EBUSY\n", port->name);
 		return -EBUSY;
@@ -326,7 +327,8 @@ int port_dev_open(struct inode *inode, struct file *file)
 	CCCI_NORMAL_LOG(0, CHAR,
 		"port %s open with flag %X by %s\n", port->name, file->f_flags,
 		current->comm);
-	atomic_inc(&port->usage_cnt);
+	if (port->rx_ch == CCCI_CCB_CTRL)
+		atomic_inc(&port->usage_cnt);
 	file->private_data = port;
 	nonseekable_open(inode, file);
 	port_user_register(port);
@@ -382,9 +384,14 @@ ssize_t port_dev_read(struct file *file, char *buf, size_t count, loff_t *ppos)
 {
 	struct port_t *port = file->private_data;
 	struct sk_buff *skb = NULL;
+	void *read_buf = NULL;
+	void *bounce = NULL;
 	int ret = 0, read_len = 0, full_req_done = 0;
 	unsigned long flags = 0;
 	u64 ts_s, ts_1, ts_e;
+
+	if (!count)
+		return 0;
 
 READ_START:
 	/* 1. get incoming request */
@@ -432,6 +439,7 @@ READ_START:
 	if (count >= read_len) {
 		full_req_done = 1;
 		__skb_unlink(skb, &port->rx_skb_list);
+		read_buf = skb->data;
 		/*
 		 * here we only ask for more request when rx list is empty.
 		 * no need to be too gready, because
@@ -446,14 +454,28 @@ READ_START:
 			port_ask_more_req_to_md(port);
 	} else {
 		read_len = count;
+		bounce = kmalloc(read_len, GFP_ATOMIC);
+		if (!bounce) {
+			ret = -EINTR;
+			spin_unlock_irqrestore(&port->rx_skb_list.lock, flags);
+			CCCI_ERROR_LOG(0, CHAR,
+				"read on %s, alloc bounce buffer failed, size=%d\n",
+				port->name, read_len);
+			goto exit;
+		}
+
+		/* Reserve these bytes while the skb is protected by the lock. */
+		memcpy(bounce, skb->data, read_len);
+		skb_pull(skb, read_len);
+		read_buf = bounce;
 	}
 	spin_unlock_irqrestore(&port->rx_skb_list.lock, flags);
 	if (port->flags & PORT_F_CH_TRAFFIC)
-		port_ch_dump(port, 0, skb->data, read_len);
+		port_ch_dump(port, 0, read_buf, read_len);
 	/* 3. copy to user */
 
 	ts_s = local_clock();
-	if (copy_to_user(buf, skb->data, read_len)) {
+	if (copy_to_user(buf, read_buf, read_len)) {
 		CCCI_ERROR_LOG(0, CHAR,
 			"read on %s, copy to user failed, %d/%zu\n",
 			port->name, read_len, count);
@@ -461,10 +483,11 @@ READ_START:
 	}
 	ts_1 = local_clock();
 
-	skb_pull(skb, read_len);
 	/* 4. free request */
-	if (full_req_done)
+	if (full_req_done) {
+		skb_pull(skb, read_len);
 		ccci_free_skb(skb);
+	}
 
 	ts_e = local_clock();
 	if (ts_e - ts_s > 1000000000ULL)
@@ -476,6 +499,7 @@ READ_START:
 
 
  exit:
+	kfree(bounce);
 	return ret ? ret : read_len;
 }
 
