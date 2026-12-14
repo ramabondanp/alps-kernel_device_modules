@@ -119,13 +119,17 @@ static void sensor_ready_work_fn(struct work_struct *work)
 static void sensor_rescure_work_fn(struct work_struct *work)
 {
 	unsigned long flags = 0;
+	bool do_scp_reset = false;
 
 	spin_lock_irqsave(&sensor_ready_lock, flags);
 	if (scp_platform_ready && !scp_sensor_ready) {
 		pr_alert("rescure sensor by scp reset due to no ready ack\n");
-		scp_wdt_reset(0);
+		do_scp_reset = true;
 	}
 	spin_unlock_irqrestore(&sensor_ready_lock, flags);
+
+	if (do_scp_reset)
+		scp_wdt_reset(0);
 }
 
 int host_ready_init(void)
