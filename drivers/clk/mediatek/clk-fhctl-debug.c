@@ -91,7 +91,7 @@ static bool prop_request(char *kbuf,
 	char prop[32];
 
 	/* retrieve prop/pll_name/arg from kbuf */
-	n = sscanf(kbuf, "%s %31s %x", prop, pll_name, &arg);
+	n = sscanf(kbuf, "%31s %31s %8x", prop, pll_name, &arg);
 		FHDBG("prop<%s>, pll_name<%s>, arg<%x>\n",
 				prop, pll_name, arg);
 	if (n != 3) {
@@ -161,7 +161,7 @@ static ssize_t fh_ctrl_proc_write(struct file *file,
 		return count;
 	}
 
-	n = sscanf(kbuf, "%x %31s %x", &cmd, pll_name, &arg);
+	n = sscanf(kbuf, "%8x %31s %8x", &cmd, pll_name, &arg);
 	if ((n != 3) && (n != 2)) {
 		FHDBG("error input format\n");
 		return -EINVAL;
