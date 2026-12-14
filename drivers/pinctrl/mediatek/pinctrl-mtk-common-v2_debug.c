@@ -36,11 +36,18 @@ static void mtk_gpio_find_mtk_pinctrl_dev(void)
 	do {
 		gdesc = gpio_to_desc(pin);
 
-		if (gdesc
-		 && !strncmp(pinctrl_paris_modname,
+		if (!gdesc)
+			break;
+
+		pin += gdesc->gdev->chip->ngpio;
+
+		if (!strncmp(pinctrl_paris_modname,
 				gdesc->gdev->chip->label,
 				strlen(pinctrl_paris_modname))) {
 			hw = gpiochip_get_data(gdesc->gdev->chip);
+			if (!hw || !hw->dev || !hw->dev->parent)
+				continue;
+
 			if (!strcmp(hw->dev->parent->kobj.name, "soc") ||
 			    !strcmp(hw->dev->parent->kobj.name, "platform")) {
 				if (hw->soc->bias_get_combo &&
@@ -50,9 +57,6 @@ static void mtk_gpio_find_mtk_pinctrl_dev(void)
 				}
 			}
 		}
-
-		if (gdesc)
-			pin += gdesc->gdev->chip->ngpio;
 
 	} while (gdesc);
 

@@ -603,6 +603,12 @@ ssize_t mtk_pctrl_show_one_pin(struct mtk_pinctrl *hw,
 		return 0;
 
 	pinmux = mtk_pctrl_get_pinmux(hw, gpio);
+	if (pinmux < 0) {
+		len += snprintf(buf + len, bufLen - len,
+			"%03d: XXXXXXXXXX", gpio);
+		return len;
+	}
+
 	if (pinmux >= hw->soc->nfuncs)
 		pinmux -= hw->soc->nfuncs;
 
@@ -1022,6 +1028,8 @@ int mtk_paris_pinctrl_probe(struct platform_device *pdev)
 	hw->nbase = i;
 	hw->base = devm_kmalloc_array(&pdev->dev, i, sizeof(*hw->base),
 		GFP_KERNEL | __GFP_ZERO);
+	if (!hw->base)
+		return -ENOMEM;
 	if (IS_ERR(hw->base))
 		return PTR_ERR(hw->base);
 	for (i = 0; i < hw->nbase; i++) {
