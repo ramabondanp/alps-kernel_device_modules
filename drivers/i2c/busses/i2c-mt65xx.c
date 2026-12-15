@@ -1924,7 +1924,8 @@ static int mtk_i2c_do_transfer(struct mtk_i2c *i2c, struct i2c_msg *msgs,
 	dma_addr_t wpaddr = 0;
 	bool isDMA = false;
 	int i = 0;
-	int ret;
+	int ret = 0;
+	unsigned long time_left;
 	u32 intr_stata;
 	u32 intr_mask;
 	u32 intr_statb;
@@ -2148,10 +2149,8 @@ static int mtk_i2c_do_transfer(struct mtk_i2c *i2c, struct i2c_msg *msgs,
 
 			wpaddr = dma_map_single(i2c->dev, msgs->buf,
 						msgs->len, DMA_TO_DEVICE);
-			if (dma_mapping_error(i2c->dev, wpaddr)) {
-				kfree(msgs->buf);
+			if (dma_mapping_error(i2c->dev, wpaddr))
 				return -ENOMEM;
-			}
 
 			if (i2c->dev_comp->max_dma_support > 32) {
 				reg_4g_mode = upper_32_bits(wpaddr);
@@ -2266,47 +2265,18 @@ static int mtk_i2c_do_transfer(struct mtk_i2c *i2c, struct i2c_msg *msgs,
 		mtk_i2c_write(i2c, i2c->irq_stat, OFFSET_INTR_STAT);
 
 		if (i2c->irq_stat)
-			ret = 1;
+			time_left = 1;
 		else
-			ret = 0;
+			time_left = 0;
 	} else {
-		ret = wait_for_completion_timeout(&i2c->msg_complete,
+		time_left = wait_for_completion_timeout(&i2c->msg_complete,
 				i2c->adap.timeout);
 			/* Clear interrupt mask */
 		mtk_i2c_write(i2c, ~(restart_flag | I2C_CONFERR | I2C_HS_NACKERR | I2C_ACKERR |
 			I2C_ARB_LOST | I2C_TRANSAC_COMP), OFFSET_INTR_MASK);
 	}
 
-	if (isDMA == true) {
-		if (i2c->op == I2C_MASTER_WR) {
-			dma_unmap_single(i2c->dev, wpaddr,
-					 msgs->len, DMA_TO_DEVICE);
-
-			i2c_put_dma_safe_msg_buf(dma_wr_buf, msgs, true);
-		} else if (i2c->op == I2C_MASTER_RD) {
-			dma_unmap_single(i2c->dev, rpaddr,
-					 msgs->len, DMA_FROM_DEVICE);
-
-			i2c_put_dma_safe_msg_buf(dma_rd_buf, msgs, true);
-		} else if (i2c->op == I2C_MASTER_CONTINUOUS_WR) {
-			dma_unmap_single(i2c->dev, wpaddr,
-					 msgs->len, DMA_TO_DEVICE);
-		} else if (i2c->op == I2C_MASTER_WRRD) {
-			dma_unmap_single(i2c->dev, wpaddr, msgs->len,
-					 DMA_TO_DEVICE);
-			dma_unmap_single(i2c->dev, rpaddr, (msgs + 1)->len,
-					 DMA_FROM_DEVICE);
-
-			i2c_put_dma_safe_msg_buf(dma_wr_buf, msgs, true);
-			i2c_put_dma_safe_msg_buf(dma_rd_buf, (msgs + 1), true);
-		}
-	}
-
-	if (i2c->op == I2C_MASTER_CONTINUOUS_WR) {
-		kfree(msgs->buf);
-	}
-
-	if (ret == 0) {
+	if (time_left == 0) {
 		u32 start_reg = mtk_i2c_read(i2c, OFFSET_START);
 
 		intr_stata = mtk_i2c_read(i2c, OFFSET_INTR_STAT);
@@ -2343,8 +2313,8 @@ static int mtk_i2c_do_transfer(struct mtk_i2c *i2c, struct i2c_msg *msgs,
 		dev_info(i2c->dev, "intr_stata=0x%x, intr_mask=0x%x, intr_statb=0x%x,last_addr=0x%x,poll_en=%d\n",
 			intr_stata, intr_mask, intr_statb, i2c->last_addr, poll_en);
 
-		return -ETIMEDOUT;
-
+		ret = -ETIMEDOUT;
+		goto dma_unmap;
 	}
 
 	if (i2c->irq_stat & (I2C_HS_NACKERR | I2C_ACKERR)) {
@@ -2355,7 +2325,8 @@ static int mtk_i2c_do_transfer(struct mtk_i2c *i2c, struct i2c_msg *msgs,
 			mtk_i2c_write_shadow(i2c, I2C_RESUME_ARBIT, OFFSET_START);
 			dev_info(i2c->dev, "bus channel transferred\n");
 		}
-		return -ENXIO;
+		ret = -ENXIO;
+		goto dma_unmap;
 	}
 	if ((i2c->op != I2C_MASTER_WR) &&
 			(i2c->op != I2C_MASTER_CONTINUOUS_WR) && (isDMA == false)) {
@@ -2379,7 +2350,33 @@ static int mtk_i2c_do_transfer(struct mtk_i2c *i2c, struct i2c_msg *msgs,
 
 	i2c->last_addr = mtk_i2c_read(i2c, OFFSET_SLAVE_ADDR1);
 
-	return 0;
+dma_unmap:
+	if (isDMA == true) {
+		if (i2c->op == I2C_MASTER_WR) {
+			dma_unmap_single(i2c->dev, wpaddr,
+					 msgs->len, DMA_TO_DEVICE);
+
+			i2c_put_dma_safe_msg_buf(dma_wr_buf, msgs, true);
+		} else if (i2c->op == I2C_MASTER_RD) {
+			dma_unmap_single(i2c->dev, rpaddr,
+					 msgs->len, DMA_FROM_DEVICE);
+
+			i2c_put_dma_safe_msg_buf(dma_rd_buf, msgs, ret == 0);
+		} else if (i2c->op == I2C_MASTER_CONTINUOUS_WR) {
+			dma_unmap_single(i2c->dev, wpaddr,
+					 msgs->len, DMA_TO_DEVICE);
+		} else if (i2c->op == I2C_MASTER_WRRD) {
+			dma_unmap_single(i2c->dev, wpaddr, msgs->len,
+					 DMA_TO_DEVICE);
+			dma_unmap_single(i2c->dev, rpaddr, (msgs + 1)->len,
+					 DMA_FROM_DEVICE);
+
+			i2c_put_dma_safe_msg_buf(dma_wr_buf, msgs, true);
+			i2c_put_dma_safe_msg_buf(dma_rd_buf, (msgs + 1), ret == 0);
+		}
+	}
+
+	return ret;
 }
 
 static int mtk_i2c_transfer(struct i2c_adapter *adap,
@@ -2465,6 +2462,7 @@ static int mtk_i2c_transfer(struct i2c_adapter *adap,
 
 			i2c->ignore_restart_irq = false;
 			ret = mtk_i2c_do_transfer(i2c, multi_msg, num, 0);
+			kfree(dma_multi_wr_buf);
 			if (ret < 0)
 				goto err_exit;
 			ret = num;
@@ -2929,15 +2927,6 @@ static int mtk_i2c_probe(struct platform_device *pdev)
 		}
 	}
 
-	if (i2c->dev_comp->max_dma_support > 32) {
-		ret = dma_set_mask(&pdev->dev,
-				DMA_BIT_MASK(i2c->dev_comp->max_dma_support));
-		if (ret) {
-			dev_err(&pdev->dev, "dma_set_mask return error.\n");
-			return ret;
-		}
-	}
-
 #ifdef CONFIG_FPGA_EARLY_PORTING
 	mtk_i2c_fpga_clock_enable(i2c);
 #endif
@@ -2961,15 +2950,20 @@ static int mtk_i2c_probe(struct platform_device *pdev)
 	if (ret < 0) {
 		dev_err(&pdev->dev,
 			"Request I2C IRQ %d fail\n", irq);
-		return ret;
+		goto err_pm_disable;
 	}
 
 	i2c_set_adapdata(&i2c->adap, i2c);
 	ret = i2c_add_adapter(&i2c->adap);
 	if (ret)
-		return ret;
+		goto err_pm_disable;
 
 	return 0;
+
+err_pm_disable:
+	pm_runtime_dont_use_autosuspend(&pdev->dev);
+	pm_runtime_disable(&pdev->dev);
+	return ret;
 }
 
 static void mtk_i2c_remove(struct platform_device *pdev)
