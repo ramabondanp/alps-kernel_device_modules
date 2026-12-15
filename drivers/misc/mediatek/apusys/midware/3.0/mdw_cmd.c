@@ -975,8 +975,6 @@ static int mdw_cmd_ioctl_run(struct mdw_fpriv *mpriv, union mdw_cmd_args *args)
 			ret = -EUSERS;
 			goto delete_cmd;
 		}
-		/* return input fence wait_fd (enq does NOT use fence) */
-		fd = wait_fd;
 	} else if (in->op == MDW_CMD_IOCTL_RUN_STALE && prev_c) {
 		/* run stale, set prev as current cmd */
 		c = prev_c;
@@ -985,6 +983,15 @@ static int mdw_cmd_ioctl_run(struct mdw_fpriv *mpriv, union mdw_cmd_args *args)
 	} else {
 		mdw_drv_err("unexcept operation op(%d) id(%lld)\n", in->op, in->id);
 		ret = -EINVAL;
+		goto out;
+	}
+
+	if (in->op == MDW_CMD_IOCTL_ENQ) {
+		/* return input fence wait_fd (enq does NOT use fence) */
+		memset(args, 0, sizeof(*args));
+		args->out.exec.fence = wait_fd;
+		args->out.exec.id = c->id;
+		args->out.exec.ext_id = c->ext_id;
 		goto out;
 	}
 
