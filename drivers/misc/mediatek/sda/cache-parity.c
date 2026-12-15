@@ -706,7 +706,7 @@ static int __probe_v3(struct platform_device *pdev)
 			cache_parity.record[i].v3.cpu = nr_cpu_ids;
 
 		ret = devm_request_irq(&pdev->dev, irq, cache_parity_isr_v3,
-				IRQF_TRIGGER_NONE | IRQF_ONESHOT,
+				IRQF_TRIGGER_NONE,
 				"cache_parity", NULL);
 		if (ret) {
 			dev_err(&pdev->dev,
@@ -775,7 +775,7 @@ static int __probe_v2(struct platform_device *pdev)
 			cache_parity.record[i].v2.cpu = nr_cpu_ids;
 
 		ret = devm_request_irq(&pdev->dev, irq, cache_parity_isr_v2,
-				IRQF_TRIGGER_NONE | IRQF_ONESHOT,
+				IRQF_TRIGGER_NONE,
 				"cache_parity", NULL);
 		if (ret) {
 			dev_err(&pdev->dev,
