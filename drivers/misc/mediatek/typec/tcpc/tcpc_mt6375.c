@@ -1651,9 +1651,9 @@ static int mt6375_set_cc(struct tcpc_device *tcpc, int pull)
 		if (pull == TYPEC_CC_RP &&
 		    tcpc->typec_state == typec_attached_src) {
 			if (tcpc->typec_polarity)
-				pull1 = TYPEC_CC_RD;
+				pull1 = TYPEC_CC_OPEN;
 			else
-				pull2 = TYPEC_CC_RD;
+				pull2 = TYPEC_CC_OPEN;
 		}
 		data = TCPC_V10_REG_ROLE_CTRL_RES_SET(0, rp_lvl, pull1, pull2);
 		ret = mt6375_write8(ddata, TCPC_V10_REG_ROLE_CTRL, data);
@@ -1956,6 +1956,9 @@ static int mt6375_set_water_protection(struct tcpc_device *tcpc, bool en)
 {
 	int ret = 0;
 	struct mt6375_tcpc_data *ddata = tcpc_get_dev_data(tcpc);
+
+	if (en)
+		cancel_delayed_work(&ddata->wd_polling_dwork);
 
 	ret = mt6375_enable_wd_protection(ddata, en);
 #if CONFIG_WD_DURING_PLUGGED_IN
