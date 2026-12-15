@@ -587,7 +587,7 @@ static ssize_t reviser_dbg_write_op(struct file *file, const char __user *user_b
 #define MAX_ARG 5
 	struct reviser_dev_info *rdv = file->private_data;
 	char *tmp, *token, *cursor;
-	uint32_t argv[MAX_ARG];
+	uint32_t argv[MAX_ARG] = { 0 };
 	int ret, i;
 
 	tmp = kzalloc(count + 1, GFP_KERNEL);
