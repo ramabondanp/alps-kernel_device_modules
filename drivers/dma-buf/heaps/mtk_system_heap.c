@@ -82,13 +82,15 @@ struct system_heap_buffer {
 static bool smmu_v3_enable;
 static const struct dma_map_ops *smmu_dma_ops;
 static struct iova_cache_data *get_iova_cache(struct system_heap_buffer *buffer,
-					      u64 tab_id, bool coherent)
+					      u64 tab_id, bool coherent,
+					      enum dma_data_direction direction)
 {
 	struct iova_cache_data *cache_data;
 
 	list_for_each_entry(cache_data, &buffer->iova_caches, iova_caches) {
 		if ((cache_data->tab_id == tab_id) &&
-		    (cache_data->coherent == coherent))
+		    (cache_data->coherent == coherent) &&
+		    (cache_data->direction == direction))
 			return cache_data;
 	}
 	return NULL;
@@ -267,7 +269,7 @@ static int fill_buffer_info(struct system_heap_buffer *buffer,
 	if (smmu_v3_enable && !fwspec)
 		return 0;
 
-	cache_data = get_iova_cache(buffer, tab_id, coherent);
+	cache_data = get_iova_cache(buffer, tab_id, coherent, dir);
 	if (cache_data != NULL && cache_data->mapped[dom_id]) {
 		struct device *dev = cache_data->dev_info[dom_id].dev;
 
@@ -301,6 +303,7 @@ static int fill_buffer_info(struct system_heap_buffer *buffer,
 		}
 		cache_data->tab_id = tab_id;
 		cache_data->coherent = coherent;
+		cache_data->direction = dir;
 		list_add(&cache_data->iova_caches, &buffer->iova_caches);
 	}
 
@@ -454,10 +457,10 @@ static struct sg_table *mtk_mm_heap_map_dma_buf(struct dma_buf_attachment *attac
 	if (fwspec && !smmu_v3_enable) {
 		dom_id = MTK_M4U_TO_DOM(fwspec->ids[0]);
 		tab_id = MTK_M4U_TO_TAB(fwspec->ids[0]);
-		cache_data = get_iova_cache(buffer, tab_id, coherent);
+		cache_data = get_iova_cache(buffer, tab_id, coherent, direction);
 	} else if (fwspec && smmu_v3_enable) {
 		tab_id = get_smmu_tab_id_for_dev_ssid(attachment->dev, ssid);
-		cache_data = get_iova_cache(buffer, tab_id, coherent);
+		cache_data = get_iova_cache(buffer, tab_id, coherent, direction);
 		dom_id = 0;
 	}
 
