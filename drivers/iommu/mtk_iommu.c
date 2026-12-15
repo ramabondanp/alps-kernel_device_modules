@@ -1936,6 +1936,26 @@ static int mtk_iommu_map(struct iommu_domain *domain, unsigned long iova,
 	/* retry if atomic alloc memory fail, most wait 4ms at atomic or 64ms at normal. */
 	while (ret == -ENOMEM && (gfp & GFP_ATOMIC) != 0 && retry_count < 8) {
 		pr_info("%s, retry map alloc memory %d\n", __func__, retry_count + 1);
+		/*
+		 * If map_pages failed with -ENOMEM, it may have partially mapped some pages.
+		 * We need to unmap any successfully mapped pages before retrying to avoid
+		 * errors on retry.
+		 */
+		if (*mapped > 0) {
+			size_t unmapped = 0;
+
+			pr_info("%s, Partial unmap, iova: 0x%lx, mapped: 0x%zx, size: 0x%zx\n",
+				__func__, iova, *mapped, pgsize * pgcount);
+			unmapped = iommu_unmap(domain, iova, *mapped);
+			if (unmapped != *mapped) {
+				pr_info("%s, failed to unmap, mapped: 0x%zx, unmapped: 0x%zx\n",
+					__func__, *mapped, unmapped);
+				ret = -EINVAL;
+				break;
+			}
+
+			*mapped = 0;
+		}
 		if (in_atomic() || irqs_disabled() || in_interrupt()) {
 			ret = dom->iop->map_pages(dom->iop, iova, paddr, pgsize, pgcount, prot,
 					gfp, mapped);
