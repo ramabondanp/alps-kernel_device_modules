@@ -1325,6 +1325,17 @@ static void scp_write_reset_register_with_retry(int cpu_id)
 void scp_wdt_reset(int cpu_id)
 {
 	int scp_awake_flag = 0;
+	int ret;
+	struct scpctl_cmd_s cmd;
+	char *prompt = "[SCPCTL]:";
+
+	cmd.type = SCPCTL_DEBUG_LOGIN;
+	cmd.op = SCP_DEBUG_MAGIC_PATTERN;
+	ret = mtk_ipi_send(&scp_ipidev, IPI_OUT_SCPCTL_1, 0, &cmd,
+			PIN_OUT_SIZE_SCPCTL_1, 0);
+	if (ret != IPI_ACTION_DONE)
+		pr_notice("%s failed, %d\n", prompt, ret);
+	mdelay(10);
 
 	/* Need to awawke scp avoid peri off */
 	if (scp_awake_lock((void *)SCP_A_ID) == -1) {
