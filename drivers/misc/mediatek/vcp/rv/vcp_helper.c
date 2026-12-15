@@ -1117,6 +1117,8 @@ extern unsigned int mt_get_fmeter_freq(unsigned int id, enum FMETER_TYPE type);
 int vcp_enable_pm_clk(enum feature_id id)
 {
 	int ret = 0;
+	int clk_ret;
+	int pm_ret;
 	struct slp_ctrl_data ipi_data;
 
 	if (!vcp_support)
@@ -1133,23 +1135,42 @@ int vcp_enable_pm_clk(enum feature_id id)
 	if (pwclkcnt == 0) {
 		if (!vcp_ao) {
 			if (!IS_ERR(vcp26m)) {
-				ret |= clk_prepare_enable(vcp26m);
-				if (ret)
+				clk_ret = clk_prepare_enable(vcp26m);
+				if (clk_ret) {
+					if (!ret)
+						ret = clk_ret;
 					pr_debug("[VCP] %s: clk_prepare_enable vcp26m\n", __func__);
+				}
 			}
 			if (!IS_ERR(vcpclk)) {
-				ret |= clk_prepare_enable(vcpclk);
-				if (ret)
+				clk_ret = clk_prepare_enable(vcpclk);
+				if (clk_ret) {
+					if (!ret)
+						ret = clk_ret;
 					pr_debug("[VCP] %s: clk_prepare_enable vcpclk\n", __func__);
+				}
 			}
 			if (!IS_ERR(vcpsel)) {
-				ret |= clk_prepare_enable(vcpsel);
-				if (ret)
+				clk_ret = clk_prepare_enable(vcpsel);
+				if (clk_ret) {
+					if (!ret)
+						ret = clk_ret;
 					pr_debug("[VCP] %s: clk_prepare_enable vcpsel\n", __func__);
+				}
 			}
-			ret |= pm_runtime_get_sync(vcp_power_devs);
-			if (ret)
+			/*
+			 * pm_runtime_get_sync() returns 1 when the device is
+			 * already active; only negative values are errors.
+			 */
+			pm_ret = pm_runtime_get_sync(vcp_power_devs);
+			if (pm_ret < 0) {
+				if (!ret)
+					ret = pm_ret;
 				pr_debug("[VCP] %s: pm_runtime_get_sync\n", __func__);
+			} else if (pm_ret > 0) {
+				pr_debug("[VCP] %s: pm_runtime_get_sync already active\n",
+					__func__);
+			}
 		}
 
 		vcp_enable_dapc();
@@ -1170,7 +1191,7 @@ int vcp_enable_pm_clk(enum feature_id id)
 		pwclkcnt, mt_get_fmeter_freq(vcpreg.fmeter_ck, vcpreg.fmeter_type));
 #endif
 	mutex_unlock(&vcp_pw_clk_mutex);
-	return ret;
+	return ret < 0 ? ret : 0;
 }
 
 int vcp_disable_pm_clk(enum feature_id id)

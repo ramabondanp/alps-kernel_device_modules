@@ -162,7 +162,7 @@ int mtk_mmqos_enable_vcp(const bool enable)
 	if (enable) {
 		if (!vcp_power) {
 			ret = vcp_register_feature_ex(MMQOS_FEATURE_ID);
-			if (ret)
+			if (ret < 0)
 				goto enable_vcp_end;
 		}
 		vcp_power += 1;
@@ -173,21 +173,21 @@ int mtk_mmqos_enable_vcp(const bool enable)
 		}
 		if (vcp_power == 1) {
 			ret = vcp_deregister_feature_ex(MMQOS_FEATURE_ID);
-			if (ret)
+			if (ret < 0)
 				goto enable_vcp_end;
 		}
 		vcp_power -= 1;
 	}
 
 enable_vcp_end:
-	if (ret)
+	if (ret < 0)
 		MMQOS_ERR("ret:%d enable:%d vcp_power:%d",
 			ret, enable, vcp_power);
 	if (log_level & log_vcp_pwr)
 		MMQOS_DBG("ret:%d enable:%d vcp_power:%d",
 			ret, enable, vcp_power);
 	mutex_unlock(&mmqos_vcp_pwr_mutex);
-	return ret;
+	return ret < 0 ? ret : 0;
 }
 EXPORT_SYMBOL_GPL(mtk_mmqos_enable_vcp);
 
@@ -214,7 +214,7 @@ int mmqos_vcp_init_thread(void *data)
 	struct iommu_domain *domain;
 	int retry = 0;
 
-	while (mtk_mmqos_enable_vcp(true)) {
+	while (mtk_mmqos_enable_vcp(true) < 0) {
 		if (++retry > 100) {
 			MMQOS_ERR("vcp is not power on yet");
 			return -ETIMEDOUT;
