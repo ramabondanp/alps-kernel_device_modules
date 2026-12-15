@@ -994,7 +994,7 @@ void scp_crash_log_move_to_buf(enum scp_core_id scp_id)
 		if (w_pos >= DRAM_BUF_LEN) {
 			pr_notice("[SCP] %s(): w_pos >= DRAM_BUF_LEN, w_pos=%u",
 				__func__, w_pos);
-			return;
+			goto exit;
 		}
 
 		/* copy to dram buffer */
