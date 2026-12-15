@@ -941,7 +941,6 @@ static int mdw_cmd_ioctl_run(struct mdw_fpriv *mpriv, union mdw_cmd_args *args)
 	struct mdw_cmd_in *in = (struct mdw_cmd_in *)args;
 	struct mdw_cmd *c = NULL, *prev_c = NULL;
 	struct sync_file *sync_file = NULL;
-	struct dma_fence *f = NULL;
 	int ret = 0, fd = 0, wait_fd = 0, run_ret = 0;
 	unsigned long timeout = msecs_to_jiffies(MDW_CMD_TIMEOUT_MS);
 
@@ -1032,7 +1031,6 @@ static int mdw_cmd_ioctl_run(struct mdw_fpriv *mpriv, union mdw_cmd_args *args)
 		/* assign dma_fence */
 		mdw_drv_debug("fence(%p/%p)\n", (void *)c->fence,
 			(void *)&c->fence->base_fence);
-		f = &c->fence->base_fence;
 
 		/* create sync file*/
 		sync_file = sync_file_create(&c->fence->base_fence);
@@ -1063,8 +1061,8 @@ static int mdw_cmd_ioctl_run(struct mdw_fpriv *mpriv, union mdw_cmd_args *args)
 			mdw_flw_debug("wait fence, fd(%d)\n", wait_fd);
 			if (c->wait_fence->ops->get_timeline_name && c->wait_fence->ops->get_driver_name) {
 				mdw_flw_debug("wait fence, fence name(%s-%s)\n",
-					c->wait_fence->ops->get_driver_name(f),
-					c->wait_fence->ops->get_timeline_name(f));
+					c->wait_fence->ops->get_driver_name(c->wait_fence),
+					c->wait_fence->ops->get_timeline_name(c->wait_fence));
 			}
 		}
 
