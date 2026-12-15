@@ -196,6 +196,11 @@ static int _send_msg(enum conap_scp_drv_type drv_type, uint16_t msg_id,
 	int wait_ret;
 	int ret;
 	const unsigned int ipi_msg_data_sz = conap_scp_ipi_msg_sz();
+	/*
+	 * Each failed data send can spend ~120 ms in IPI retries; 60
+	 * failures stay within the 20 s caller timeout.
+	 */
+	int retry = 60;
 
 	if (!conap_scp_ipi_is_scp_ready()) {
 		pr_warn("[%s] scp is not ready", __func__);
@@ -227,7 +232,9 @@ static int _send_msg(enum conap_scp_drv_type drv_type, uint16_t msg_id,
 		ret = conap_scp_ipi_send_data(drv_type, msg_id, msg_sz,
 				(msg_buf != NULL ? &(msg_buf[sent_len]) : NULL), sz);
 		if (ret < 0) {
-			pr_warn("[%s] ipi_send fail, rety", __func__);
+			pr_warn("[%s] ipi_send fail, retry(%d)", __func__, retry);
+			if (--retry <= 0)
+				return CONN_TIMEOUT;
 			continue;
 		}
 		sent_len += ret;
