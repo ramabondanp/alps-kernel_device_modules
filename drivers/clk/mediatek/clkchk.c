@@ -172,6 +172,12 @@ struct provider_clk *get_all_provider_clks(bool is_internal)
 		if (clkdbg_pvd_clks[0].ck != NULL)
 			return clkdbg_pvd_clks;
 
+		if (in_interrupt() || irqs_disabled()) {
+			pr_notice_once("[clkchk] %s: called from atomic context, returning empty array\n",
+				       __func__);
+			return clkdbg_pvd_clks;
+		}
+
 		temp_clks = &clkdbg_pvd_clks[0];
 	}
 
@@ -377,7 +383,7 @@ static const char *ccf_state(struct provider_clk *pvdck)
 	return "disabled";
 }
 
-static void dump_enabled_clks(struct provider_clk *pvdck)
+static bool chk_and_dump_enabled_clks(struct provider_clk *pvdck)
 {
 	const char * const *pll_names;
 	const char *c_name;
@@ -391,21 +397,22 @@ static void dump_enabled_clks(struct provider_clk *pvdck)
 	u8 valid = 0;
 
 	if (pvdck == NULL)
-		return;
+		return false;
 
 	c_hw = __clk_get_hw(pvdck->ck);
+	if (IS_ERR_OR_NULL(c_hw))
+		return false;
 
 	/* If SW ref_count=0 (PLL/CG) or HW disabled (Mux), skip dump clk. */
 	if (!clkchk_pvdck_is_enabled(pvdck))
-		return;
+		return false;
 
 	if (clkchk_ops == NULL || clkchk_ops->get_off_pll_names == NULL)
-		return;
-
-	if (IS_ERR_OR_NULL(c_hw))
-		return;
+		return false;
 
 	c_name = clk_hw_get_name(c_hw);
+	if (IS_ERR_OR_NULL(c_name))
+		return false;
 
 	/* mux parent > 1 */
 	if (clk_hw_get_num_parents(c_hw) > 1) {
@@ -422,7 +429,7 @@ static void dump_enabled_clks(struct provider_clk *pvdck)
 
 		if (valid) {
 			mux = container_of(c_hw, struct mtk_clk_mux, hw);
-			if (!IS_ERR_OR_NULL(mux) && mux->data) {
+			if (mux && mux->data) {
 				index = mux->data->ops->get_parent(c_hw);
 				p_hw = clk_hw_get_parent_by_index(c_hw, index);
 			}
@@ -431,12 +438,17 @@ static void dump_enabled_clks(struct provider_clk *pvdck)
 		p_hw = clk_hw_get_parent(c_hw);
 
 	if (IS_ERR_OR_NULL(p_hw))
-		return;
+		return false;
 
 	p_name = clk_hw_get_name(c_hw);
 	comp_name = clk_hw_get_name(p_hw);
+	if (IS_ERR_OR_NULL(p_name) || IS_ERR_OR_NULL(comp_name))
+		return false;
+
 	while (strcmp(comp_name, "clk26m")) {
 		p_name = clk_hw_get_name(p_hw);
+		if (IS_ERR_OR_NULL(p_name))
+			return false;
 		/* mux parent > 1 */
 		if (clk_hw_get_num_parents(p_hw) > 1) {
 			valid = 0;
@@ -455,18 +467,20 @@ static void dump_enabled_clks(struct provider_clk *pvdck)
 				break;
 
 			mux = container_of(p_hw, struct mtk_clk_mux, hw);
-			if (!IS_ERR_OR_NULL(mux) && mux->data) {
+			if (mux && mux->data) {
 				index = mux->data->ops->get_parent(p_hw);
 				p_hw = clk_hw_get_parent_by_index(p_hw, index);
 			} else
-				return;
+				return false;
 		} else
 			p_hw = clk_hw_get_parent(p_hw);
 		/* if cannot get parent hw, then returned */
 		if (IS_ERR_OR_NULL(p_hw))
-			return;
+			return false;
 
 		comp_name = clk_hw_get_name(p_hw);
+		if (IS_ERR_OR_NULL(comp_name))
+			return false;
 	}
 
 	pll_names = clkchk_ops->get_off_pll_names();
@@ -480,9 +494,11 @@ static void dump_enabled_clks(struct provider_clk *pvdck)
 					clkchk_pvdck_is_enabled(pvdck),
 					clk_hw_get_rate(c_hw),
 					p_hw ? clk_hw_get_name(p_hw) : "None");
-			break;
+			return true;
 		}
 	}
+
+	return false;
 }
 
 /* if exist pll on, return true */
@@ -745,10 +761,15 @@ static void clkchk_check_apmixed_sta(bool bug_on)
 static int clk_chk_dev_pm_suspend(struct device *dev)
 {
 	struct provider_clk *pvdck = get_all_provider_clks(true);
+	int valid = 0;
 
 	if (check_pll_off() && check_mux_off()) {
 		for (; pvdck->ck != NULL; pvdck++)
-			dump_enabled_clks(pvdck);
+			if (chk_and_dump_enabled_clks(pvdck))
+				valid++;
+
+		if (!valid)
+			return 0;
 
 		/* go -1 means call system retry dev pm suspend, allow do twice */
 		if (!clkchk_is_retry_bug_on(false))
