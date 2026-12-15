@@ -131,6 +131,10 @@ xhci_sideband_add_endpoint_(struct xhci_sideband_ *sb,
 	unsigned int ep_index;
 
 	mutex_lock(&sb->mutex);
+	if (!sb->vdev) {
+		mutex_unlock(&sb->mutex);
+		return -ENODEV;
+	}
 	ep_index = xhci_get_endpoint_index_(&host_ep->desc);
 	ep = &sb->vdev->eps[ep_index];
 

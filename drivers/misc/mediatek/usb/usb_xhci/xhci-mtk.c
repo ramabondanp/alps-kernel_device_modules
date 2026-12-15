@@ -357,6 +357,7 @@ static ssize_t xhci_mtk_testmode_write(struct file *file,  const char __user *ub
 	u32 __iomem *addr;
 	int i;
 
+	memset(buf, 0, sizeof(buf));
 	if (copy_from_user(&buf, ubuf, min_t(size_t, sizeof(buf) - 1, count)))
 		return -EFAULT;
 
