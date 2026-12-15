@@ -335,8 +335,10 @@ static int set_aputop_func_param(const char *buf,
 
 	mutex_lock(&aputop_func_mtx);
 
-	if (check_pwr_data())
+	if (check_pwr_data()) {
+		mutex_unlock(&aputop_func_mtx);
 		return -ENODEV;
+	}
 
 	memset(&aputop, 0, sizeof(struct aputop_func_param));
 
@@ -348,6 +350,7 @@ static int set_aputop_func_param(const char *buf,
 	if (arg_cnt < 0 || arg_cnt > 5) {
 		pr_notice("%s invalid input: %s, arg_cnt(%d)\n",
 				__func__, buf, arg_cnt);
+		mutex_unlock(&aputop_func_mtx);
 		return -EINVAL;
 	}
 
