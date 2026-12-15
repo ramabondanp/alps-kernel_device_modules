@@ -1395,13 +1395,18 @@ static int ufs_mtk_vreg_fix_vcc(struct ufs_hba *hba)
 
 	if (of_property_read_bool(np, "mediatek,ufs-vcc-by-num")) {
 		ufs_mtk_get_vcc_num(host->host_id, res);
-		if (res.a1 > UFS_VCC_NONE && res.a1 < UFS_VCC_MAX)
-			snprintf(vcc_name, MAX_VCC_NAME, "vcc-opt%lu", res.a1);
-		else
+		if (res.a1 > UFS_VCC_NONE && res.a1 < UFS_VCC_MAX) {
+			err = snprintf(vcc_name, MAX_VCC_NAME, "vcc-opt%lu", res.a1);
+			if (err < 0 || err >= MAX_VCC_NAME)
+				return -EINVAL;
+		} else {
 			return -ENODEV;
+		}
 	} else if (of_property_read_bool(np, "mediatek,ufs-vcc-by-ver")) {
 		ver = (hba->dev_info.wspecversion & 0xF00) >> 8;
-		snprintf(vcc_name, MAX_VCC_NAME, "vcc-ufs%u", ver);
+		err = snprintf(vcc_name, MAX_VCC_NAME, "vcc-ufs%u", ver);
+		if (err < 0 || err >= MAX_VCC_NAME)
+			return -EINVAL;
 	} else {
 		return 0;
 	}
@@ -3279,15 +3284,15 @@ static int ufs_mtk_config_mcq(struct ufs_hba *hba, bool irq)
 	struct ufs_mtk_host *host = ufshcd_get_variant(hba);
 	int ret = 0;
 
+	/* Disable irq option register */
+	ufshcd_rmwl(hba, MCQ_INTR_EN_MSK, 0, REG_UFS_MMIO_OPT_CTRL_0);
+
 	if (!host->mcq_set_intr) {
-		/* Disable irq option register */
-		ufshcd_rmwl(hba, MCQ_INTR_EN_MSK, 0, REG_UFS_MMIO_OPT_CTRL_0);
-
-		if (irq)
+		if (irq) {
 			ret = ufs_mtk_config_mcq_irq(hba);
-
-		if (ret)
-			return ret;
+			if (ret)
+				return ret;
+		}
 
 		host->mcq_set_intr = true;
 	}
@@ -3513,15 +3518,19 @@ static int ufs_mtk_system_suspend(struct device *dev)
 	}
 
 	ret = ufshcd_system_suspend(dev);
+	if (ret)
+		goto out;
 
 	if (pm_runtime_suspended(hba->dev))
 		goto out;
 
-	if (!ret)
+	/* Cannot enter low power mode or turn off MTCMOS if active */
+	if (!ufshcd_is_ufs_dev_active(hba)) {
 		ufs_mtk_dev_vreg_set_lpm(hba, true);
 
-	if (!ret && ufs_mtk_is_rtff_mtcmos(hba))
-		ufs_mtk_mtcmos_ctrl(host->host_id, false, res);
+		if (ufs_mtk_is_rtff_mtcmos(hba))
+			ufs_mtk_mtcmos_ctrl(host->host_id, false, res);
+	}
 out:
 	if ((host->host_id == 0) && ret)
 		up(&host->rpmb_sem);
@@ -3539,10 +3548,12 @@ static int ufs_mtk_system_resume(struct device *dev)
 	if (pm_runtime_suspended(hba->dev))
 		goto out;
 
-	if (ufs_mtk_is_rtff_mtcmos(hba))
-		ufs_mtk_mtcmos_ctrl(host->host_id, true, res);
+	if (!ufshcd_is_ufs_dev_active(hba)) {
+		if (ufs_mtk_is_rtff_mtcmos(hba))
+			ufs_mtk_mtcmos_ctrl(host->host_id, true, res);
 
-	ufs_mtk_dev_vreg_set_lpm(hba, false);
+		ufs_mtk_dev_vreg_set_lpm(hba, false);
+	}
 
 out:
 	ret = ufshcd_system_resume(dev);
@@ -3569,10 +3580,13 @@ static int ufs_mtk_runtime_suspend(struct device *dev)
 	if (ret)
 		return ret;
 
-	ufs_mtk_dev_vreg_set_lpm(hba, true);
+	/* Cannot enter low power mode or turn off MTCMOS if active */
+	if (!ufshcd_is_ufs_dev_active(hba)) {
+		ufs_mtk_dev_vreg_set_lpm(hba, true);
 
-	if (ufs_mtk_is_rtff_mtcmos(hba))
-		ufs_mtk_mtcmos_ctrl(host->host_id, false, res);
+		if (ufs_mtk_is_rtff_mtcmos(hba))
+			ufs_mtk_mtcmos_ctrl(host->host_id, false, res);
+	}
 
 	if (host->phy_dev)
 		pm_runtime_put_sync(host->phy_dev);
@@ -3587,13 +3601,16 @@ static int ufs_mtk_runtime_resume(struct device *dev)
 	struct ufs_mtk_host *host = ufshcd_get_variant(hba);
 	struct arm_smccc_res res;
 
-	if (ufs_mtk_is_rtff_mtcmos(hba))
-		ufs_mtk_mtcmos_ctrl(host->host_id, true, res);
+	if (!ufshcd_is_ufs_dev_active(hba)) {
+		if (ufs_mtk_is_rtff_mtcmos(hba))
+			ufs_mtk_mtcmos_ctrl(host->host_id, true, res);
+	}
 
 	if (host->phy_dev)
 		pm_runtime_get_sync(host->phy_dev);
 
-	ufs_mtk_dev_vreg_set_lpm(hba, false);
+	if (!ufshcd_is_ufs_dev_active(hba))
+		ufs_mtk_dev_vreg_set_lpm(hba, false);
 
 	ret = ufshcd_runtime_resume(dev);
 
