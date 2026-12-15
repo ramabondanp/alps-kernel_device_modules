@@ -73,7 +73,7 @@ struct mtk_mbox_device scp_mboxdev = {
 	.count = 0,
 	.recv_count = 0,
 	.send_count = 0,
-	.post_cb = (mbox_rx_cb_t)scp_clr_spm_reg,
+	.pre_cb = (mbox_rx_cb_t)scp_clr_spm_reg,
 };
 
 struct mtk_ipi_device scp_ipidev = {
