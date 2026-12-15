@@ -1028,7 +1028,7 @@ static bool mtk_rtc_check_set_time(struct mt6685_rtc *rtc, struct rtc_time *tm,
 		ret = rtc_bulk_read(rtc, rtc->addr_base + rtc_time_reg,
 				       latest, RTC_OFFSET_COUNT * 2);
 		if (ret < 0)
-			return ret;
+			return false;
 
 		for (i = 0; i < RTC_OFFSET_COUNT; i++) {
 			if (i == RTC_OFFSET_DOW)
@@ -1041,11 +1041,11 @@ static bool mtk_rtc_check_set_time(struct mt6685_rtc *rtc, struct rtc_time *tm,
 			if (j == retry_time) {
 				ret = rtc_read(rtc, rtc->data->hwid, &hwid);
 				if (ret < 0)
-					return ret;
+					return false;
 
 				ret = rtc_read(rtc, RG_RTC_MCLK_PDN, &mclk);
 				if (ret < 0)
-					return ret;
+					return false;
 				mclk = mclk >> RG_RTC_MCLK_PDN_STA_SHIFT & RG_RTC_MCLK_PDN_STA_MASK;
 
 				if (rtc->data->chip_version == MT6685_SERIES ||
@@ -1054,7 +1054,7 @@ static bool mtk_rtc_check_set_time(struct mt6685_rtc *rtc, struct rtc_time *tm,
 						rtc->addr_base + RTC_SPAR_MACRO, &prot_key);
 
 					if (ret < 0)
-						return ret;
+						return false;
 
 					prot_key =
 						prot_key >> SPAR_PROT_STAT_SHIFT
@@ -1177,6 +1177,7 @@ err_exit:
 static int mtk_rtc_set_alarm(struct device *dev, struct rtc_wkalrm *alm)
 {
 	struct rtc_time *tm = &alm->time;
+	struct rtc_time orig_tm;
 	struct mt6685_rtc *rtc = dev_get_drvdata(dev);
 	int ret = 0, result = 0;
 	u16 data[RTC_OFFSET_COUNT];
@@ -1191,6 +1192,8 @@ static int mtk_rtc_set_alarm(struct device *dev, struct rtc_wkalrm *alm)
 		target = ktime_add_ns(target, NSEC_PER_SEC);
 		*tm = rtc_ktime_to_tm(target);
 	}
+
+	orig_tm = *tm;
 
 	tm->tm_year -= RTC_MIN_YEAR_OFFSET;
 	tm->tm_mon++;
@@ -1212,18 +1215,20 @@ static int mtk_rtc_set_alarm(struct device *dev, struct rtc_wkalrm *alm)
 		/* enable power-on alarm with logo */
 		mtk_rtc_save_pwron_time(rtc, true, tm);
 		memcpy(&p_alm, alm, sizeof(struct rtc_wkalrm));
+		p_alm.time = orig_tm;
 		break;
 	case 4:
 		/* disable power-on alarm */
 		mtk_rtc_save_pwron_time(rtc, false, tm);
 		memcpy(&p_alm, alm, sizeof(struct rtc_wkalrm));
+		p_alm.time = orig_tm;
 		break;
 	default:
 		break;
 	}
 
 	if (alm->enabled == 1) {
-		scheduled = rtc_tm_to_time64(tm);
+		scheduled = rtc_tm_to_time64(&orig_tm);
 		if (p_alm.enabled == 3) {
 			p_now = rtc_tm_to_time64(&p_alm.time);
 			if (scheduled >= p_now) {
@@ -1300,6 +1305,7 @@ static int mtk_rtc_set_alarm(struct device *dev, struct rtc_wkalrm *alm)
 	if ((alm->enabled == 3) || (alm->enabled == 4))
 		rtc_update_irq(rtc->rtc_dev, 1, RTC_IRQF | RTC_AF);
 exit:
+	*tm = orig_tm;
 	mutex_unlock(&rtc->lock);
 	mutex_unlock(&rtc_shutdown_lock);
 	power_down_mclk(rtc);
@@ -1568,7 +1574,9 @@ static int mtk_rtc_probe(struct platform_device *pdev)
 
 	power_on_mclk(rtc);
 	power_down_mclk(rtc);
+	mutex_lock(&rtc_shutdown_lock);
 	rtc_is_shutdown = 0;
+	mutex_unlock(&rtc_shutdown_lock);
 	return 0;
 }
 
