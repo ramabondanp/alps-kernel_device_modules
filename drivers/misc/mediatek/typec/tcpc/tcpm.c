@@ -1553,8 +1553,12 @@ EXPORT_SYMBOL(tcpm_inquire_pd_charging_policy);
 uint8_t tcpm_inquire_pd_charging_policy_default(struct tcpc_device *tcpc)
 {
 	struct pd_port *pd_port = &tcpc->pd_port;
+	uint8_t ret = DPM_CHARGING_POLICY_MAX_POWER_LVIC;
 
-	return pd_port->dpm_charging_policy_default;
+	mutex_lock(&pd_port->pd_lock);
+	ret = pd_port->dpm_charging_policy_default;
+	mutex_unlock(&pd_port->pd_lock);
+	return ret;
 }
 EXPORT_SYMBOL(tcpm_inquire_pd_charging_policy_default);
 
@@ -1562,7 +1566,7 @@ int tcpm_reset_pd_charging_policy(struct tcpc_device *tcpc,
 	const struct tcp_dpm_event_cb_data *cb_data)
 {
 	return tcpm_set_pd_charging_policy(
-		tcpc, tcpc->pd_port.dpm_charging_policy_default, cb_data);
+		tcpc, tcpm_inquire_pd_charging_policy_default(tcpc), cb_data);
 }
 EXPORT_SYMBOL(tcpm_reset_pd_charging_policy);
 
@@ -2056,14 +2060,13 @@ static const char * const bk_event_ret_name[] = {
 static inline void tcpm_dpm_bk_copy_data(struct pd_port *pd_port)
 {
 	uint8_t size = pd_port->tcpm_bk_cb_data_max;
+	uint32_t *payload = pd_get_msg_data_payload(pd_port);
 
 	if (size >= pd_get_msg_data_size(pd_port))
 		size = pd_get_msg_data_size(pd_port);
 
-	if (pd_port->tcpm_bk_cb_data != NULL) {
-		memcpy(pd_port->tcpm_bk_cb_data,
-			pd_get_msg_data_payload(pd_port), size);
-	}
+	if (pd_port->tcpm_bk_cb_data && payload)
+		memcpy(pd_port->tcpm_bk_cb_data, payload, size);
 }
 #endif	/* CONFIG_USB_PD_TCPM_CB_2ND */
 

@@ -127,6 +127,12 @@ static inline int typec_enable_vconn(struct tcpc_device *tcpc)
 	if (tcpc->tcpc_vconn_supply == TCPC_VCONN_SUPPLY_NEVER)
 		return 0;
 
+#if IS_ENABLED(CONFIG_USB_POWER_DELIVERY)
+	if (tcpc->pd_port.pe_data.pd_prev_connected &&
+	    !tcpm_inquire_pd_vconn_role(tcpc))
+		return 0;
+#endif	/* CONFIG_USB_POWER_DELIVERY */
+
 	return tcpci_set_vconn(tcpc, true);
 }
 
@@ -1243,10 +1249,13 @@ static inline bool typec_is_ignore_cc_change(struct tcpc_device *tcpc)
 		return true;
 
 #if IS_ENABLED(CONFIG_USB_POWER_DELIVERY)
+	mutex_lock(&tcpc->access_lock);
 	if (tcpc->pd_wait_pr_swap_complete) {
+		mutex_unlock(&tcpc->access_lock);
 		TYPEC_DBG("[PR.Swap] Ignore CC_Alert\n");
 		return true;
 	}
+	mutex_unlock(&tcpc->access_lock);
 #endif /* CONFIG_USB_POWER_DELIVERY */
 
 #if CONFIG_TYPEC_CAP_TRY_SOURCE
@@ -1431,10 +1440,13 @@ int tcpc_typec_handle_timeout(struct tcpc_device *tcpc, uint32_t timer_id)
 	}
 
 #if IS_ENABLED(CONFIG_USB_POWER_DELIVERY)
+	mutex_lock(&tcpc->access_lock);
 	if (tcpc->pd_wait_pr_swap_complete) {
+		mutex_unlock(&tcpc->access_lock);
 		TYPEC_DBG("[PR.Swap] Ignore timer_evt\n");
 		return 0;
 	}
+	mutex_unlock(&tcpc->access_lock);
 #endif	/* CONFIG_USB_POWER_DELIVERY */
 
 	switch (timer_id) {
@@ -1547,10 +1559,13 @@ static inline int typec_handle_vbus_present(struct tcpc_device *tcpc)
 static inline int typec_attached_snk_vbus_absent(struct tcpc_device *tcpc)
 {
 #if CONFIG_TYPEC_DIRECT_CHARGE
+	mutex_lock(&tcpc->access_lock);
 	if (tcpc->typec_during_direct_charge && !tcpci_check_vsafe0v(tcpc)) {
+		mutex_unlock(&tcpc->access_lock);
 		TYPEC_DBG("Ignore vbus_absent(snk), DirectCharge\n");
 		return 0;
 	}
+	mutex_unlock(&tcpc->access_lock);
 #endif	/* CONFIG_TYPEC_DIRECT_CHARGE */
 #if IS_ENABLED(CONFIG_USB_POWER_DELIVERY)
 	if (tcpc->pd_wait_hard_reset_complete &&
@@ -1575,10 +1590,13 @@ static inline int typec_attached_snk_vbus_absent(struct tcpc_device *tcpc)
 static inline int typec_handle_vbus_absent(struct tcpc_device *tcpc)
 {
 #if IS_ENABLED(CONFIG_USB_POWER_DELIVERY)
+	mutex_lock(&tcpc->access_lock);
 	if (tcpc->pd_wait_pr_swap_complete) {
+		mutex_unlock(&tcpc->access_lock);
 		TYPEC_DBG("[PR.Swap] Ignore vbus_absent\n");
 		return 0;
 	}
+	mutex_unlock(&tcpc->access_lock);
 #endif	/* CONFIG_USB_POWER_DELIVERY */
 
 	switch (tcpc->typec_state) {

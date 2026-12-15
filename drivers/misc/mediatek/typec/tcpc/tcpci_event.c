@@ -395,6 +395,16 @@ void pd_event_buf_reset(struct tcpc_device *tcpc)
 
 /*----------------------------------------------------------------------------*/
 
+static inline bool __pd_put_free_event(
+	struct tcpc_device *tcpc, struct pd_event *evt)
+{
+	bool ret = __pd_put_event(tcpc, evt);
+
+	if (!ret)
+		__pd_free_event(tcpc, evt);
+	return ret;
+}
+
 static inline bool __pd_put_hw_event(
 	struct tcpc_device *tcpc, uint8_t hw_event)
 {
@@ -403,12 +413,8 @@ static inline bool __pd_put_hw_event(
 		.msg = hw_event,
 		.pd_msg = NULL,
 	};
-	bool ret;
 
-	ret = __pd_put_event(tcpc, &evt);
-	if (!ret)
-		__pd_free_event(tcpc, &evt);
-	return ret;
+	return __pd_put_free_event(tcpc, &evt);
 }
 
 static inline bool __pd_put_pe_event(
@@ -419,12 +425,8 @@ static inline bool __pd_put_pe_event(
 		.msg = pe_event,
 		.pd_msg = NULL,
 	};
-	bool ret;
 
-	ret = __pd_put_event(tcpc, &evt);
-	if (!ret)
-		__pd_free_event(tcpc, &evt);
-	return ret;
+	return __pd_put_free_event(tcpc, &evt);
 }
 
 bool __pd_put_cc_attached_event(
@@ -448,7 +450,7 @@ bool __pd_put_cc_attached_event(
 		break;
 	}
 
-	return __pd_put_event(tcpc, &evt);
+	return __pd_put_free_event(tcpc, &evt);
 }
 
 bool pd_put_cc_attached_event(
@@ -803,10 +805,11 @@ void pd_notify_pe_reset_protocol(struct pd_port *pd_port)
 {
 	struct tcpc_device *tcpc = pd_port->tcpc;
 
-	if (!tcpc->pd_wait_pr_swap_complete)
-		return;
-
 	mutex_lock(&tcpc->access_lock);
+	if (!tcpc->pd_wait_pr_swap_complete) {
+		mutex_unlock(&tcpc->access_lock);
+		return;
+	}
 	tcpc->pd_wait_pr_swap_complete = false;
 	mutex_unlock(&tcpc->access_lock);
 
@@ -822,8 +825,12 @@ void pd_notify_pe_cancel_pr_swap(struct pd_port *pd_port)
 {
 	struct tcpc_device *tcpc = pd_port->tcpc;
 
-	if (!tcpc->pd_wait_pr_swap_complete)
+	mutex_lock(&tcpc->access_lock);
+	if (!tcpc->pd_wait_pr_swap_complete) {
+		mutex_unlock(&tcpc->access_lock);
 		return;
+	}
+	mutex_unlock(&tcpc->access_lock);
 
 	pd_port->pe_data.during_swap = false;
 	pd_notify_pe_reset_protocol(pd_port);
