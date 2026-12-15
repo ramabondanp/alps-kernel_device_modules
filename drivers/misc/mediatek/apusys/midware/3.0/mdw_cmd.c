@@ -1104,6 +1104,8 @@ remove_idr:
 		mdw_drv_warn("remove id(%d) conflict\n", c->id);
 	mutex_unlock(&c->mtx);
 	up(&c->exec_sem);
+	/* drop the execution reference taken before the RUN block */
+	c->put_ref(c);
 delete_cmd:
 	mdw_cmd_delete(c);
 out:
