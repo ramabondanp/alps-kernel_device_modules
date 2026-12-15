@@ -65,8 +65,8 @@ static int __reviser_get_sgt(const char *buf,
 		return -ENOMEM;
 
 	p = buf - offset_in_page(buf);
-	LOG_DBG_RVR_MEM("start p: %llx buf: %llx\n",
-			(uint64_t)p, (uint64_t)buf);
+	LOG_DBG_RVR_MEM("start p: %p buf: %p\n",
+			(void *)p, (void *)buf);
 
 	for (index = 0; index < nr_pages; index++) {
 		if (is_vmalloc_addr(p))

@@ -7,6 +7,7 @@
 #define __MTK_APU_MDW_H__
 
 #include <linux/miscdevice.h>
+#include <linux/atomic.h>
 #include <linux/iopoll.h>
 #include <linux/irqreturn.h>
 #include <linux/dma-fence.h>
@@ -287,6 +288,7 @@ struct mdw_device {
 
 	atomic_t pwr_usage;
 	atomic_t ipi_usage;
+	atomic64_t session_id_cnt;
 };
 
 struct mdw_fpriv {
@@ -309,6 +311,9 @@ struct mdw_fpriv {
 
 	/* cmd execute id counter */
 	uint32_t counter;
+
+	/* session id */
+	uint64_t id;
 };
 
 struct mdw_exec_info {

@@ -17,14 +17,14 @@
 #include "mdw_cmd.h"//for cmd invoke
 
 #define mdw_mem_show(m) \
-	mdw_mem_debug("mem(0x%llx/0x%llx/0x%llx)(%d)(%llu/%llu/0x%llx)(%p)(%d)(%u)\n", \
-		(uint64_t)m->mpriv, (uint64_t)m, (uint64_t)APU_SYSMEM_GET_DMABUF(m->sysbuf), \
+	mdw_mem_debug("mem(0x%llx/%p/%p)(%d)(%llu/%llu/0x%llx)(%p)(%d)(%u)\n", \
+		m->mpriv->id, (void *)m, (void *)APU_SYSMEM_GET_DMABUF(m->sysbuf), \
 		m->mem_type, m->size, m->align, m->flags, m->vaddr, \
 		kref_read(&m->ref), task_pid_nr(current))
 
 #define mdw_map_show(m) \
-	mdw_mem_debug("map(0x%llx/0x%llx/0x%llx)(%d/0x%llx)(%p/0x%llx/%llu)(%d)(%u)\n", \
-		(uint64_t)m->mpriv, (uint64_t)m, (uint64_t)APU_SYSMEM_GET_DMABUF(m->sysmap), \
+	mdw_mem_debug("map(0x%llx/%p/%p)(%d/0x%llx)(%p/0x%llx/%llu)(%d)(%u)\n", \
+		m->mpriv->id, (void *)m, (void *)APU_SYSMEM_GET_DMABUF(m->sysmap), \
 		m->buf_type, m->flags, m->vaddr, m->device_va, m->size, \
 		kref_read(&m->ref), task_pid_nr(current))
 
@@ -46,8 +46,8 @@ static struct mdw_mem_map *mdw_mem_get_map_by_handle(struct mdw_fpriv *mpriv, in
 			mdw_map_show(map);
 			goto put_dbuf;
 		} else {
-			mdw_mem_debug("found same dbuf but diff params: dbuf(0x%llx/0x%llx) dva(0x%llx/0x%llx) find next\n",
-				(uint64_t)dbuf, (uint64_t)APU_SYSMEM_GET_DMABUF(map->sysmap),
+			mdw_mem_debug("found same dbuf but diff params: dbuf(%p/%p) dva(0x%llx/0x%llx) find next\n",
+				(void *)dbuf, (void *)APU_SYSMEM_GET_DMABUF(map->sysmap),
 				device_va, map->device_va);
 		}
 	}
@@ -92,7 +92,7 @@ struct mdw_mem *mdw_mem_get_mem_by_device_dbuf(struct dma_buf *dbuf)
 {
 	struct mdw_mem *m = NULL;
 
-	mdw_mem_debug("dbuf 0x%llx\n", (uint64_t)dbuf);
+	mdw_mem_debug("dbuf %p\n", (void *)dbuf);
 
 	hash_for_each_possible(mdw_dev->u_mem_hash, m, device_node, (uint64_t)dbuf) {
 		if (m->dbuf == dbuf) {
@@ -169,7 +169,8 @@ static void mdw_mem_release(struct kref *ref)
 
 	ret = m->mpriv->mem_allocator->free(m->mpriv->mem_allocator, m->sysbuf);
 	if (ret) {
-		mdw_drv_err("delete mem failed(%d) dbuf(0x%llx) size(%llu)\n", ret, (uint64_t)m->dbuf, m->size);
+		mdw_drv_err("delete mem failed(%d) dbuf(%p) size(%llu)\n", ret,
+			(void *)m->dbuf, m->size);
 		mdw_exception("delete mem failed\n");
 	}
 
@@ -267,7 +268,8 @@ static void mdw_map_release(struct kref *ref)
 
 	ret = map->mpriv->mem_allocator->unmap(map->mpriv->mem_allocator, map->sysmap);
 	if (ret) {
-		mdw_drv_err("unmap failed(%d) dbuf(0x%llx) size(%llu)\n", ret, (uint64_t)map->dbuf, map->size);
+		mdw_drv_err("unmap failed(%d) dbuf(%p) size(%llu)\n", ret,
+			(void *)map->dbuf, map->size);
 		mdw_exception("unmap failed\n");
 	}
 
@@ -373,8 +375,8 @@ int mdw_mem_flush(struct mdw_fpriv *mpriv, struct mdw_mem_map *map)
 		goto out;
 	}
 
-	mdw_mem_debug("flush(0x%llx/0x%llx/0x%llx) (%p/0x%llx/%llu)\n",
-		(uint64_t)map->mpriv, (uint64_t)map, (uint64_t)map->dbuf,
+	mdw_mem_debug("flush(0x%llx/%p/%p) (%p/0x%llx/%llu)\n",
+		map->mpriv->id, (void *)map, (void *)map->dbuf,
 		map->vaddr, map->device_va, map->size);
 
 out:
@@ -419,8 +421,8 @@ int mdw_mem_invalidate(struct mdw_fpriv *mpriv, struct mdw_mem_map *map)
 		goto out;
 	}
 
-	mdw_mem_debug("flush(0x%llx/0x%llx/0x%llx) (%p/0x%llx/%llu)\n",
-		(uint64_t)map->mpriv, (uint64_t)map, (uint64_t)map->dbuf,
+	mdw_mem_debug("flush(0x%llx/%p/%p) (%p/0x%llx/%llu)\n",
+		map->mpriv->id, (void *)map, (void *)map->dbuf,
 		map->vaddr, map->device_va, map->size);
 
 out:
@@ -439,7 +441,7 @@ static int mdw_mem_gen_handle(struct mdw_mem *m)
 	fd =  dma_buf_fd(m->dbuf,
 		(O_RDWR | O_CLOEXEC) & ~O_ACCMODE);
 	if (fd < 0)
-		mdw_drv_err("create handle for dmabuf(0x%llx) fail\n", (uint64_t)m->dbuf);
+		mdw_drv_err("create handle for dmabuf(%p) fail\n", (void *)m->dbuf);
 
 	get_dma_buf(m->dbuf);
 
@@ -547,7 +549,7 @@ static int mdw_mem_ioctl_alloc_fb(struct mdw_fpriv *mpriv,
 		in->alloc_fb.total_vlm_size, in->alloc_fb.num_subcmds);
 	mdw_trace_begin("apummu:alloc dram fb|size:%u",
 		in->alloc_fb.total_vlm_size);
-	ret = mdw_apu_mem_fallback_alloc((uint64_t)mpriv, in->alloc_fb.total_vlm_size,
+	ret = mdw_apu_mem_fallback_alloc(mpriv->id, in->alloc_fb.total_vlm_size,
 		in->alloc_fb.num_subcmds);
 	mdw_trace_end();
 
@@ -633,7 +635,7 @@ int mdw_mem_ioctl(struct mdw_fpriv *mpriv, void *data)
 	union mdw_mem_args *args = (union mdw_mem_args *)data;
 	int ret = 0;
 
-	mdw_flw_debug("s(0x%llx) op::%d\n", (uint64_t)mpriv, args->in.op);
+	mdw_flw_debug("s(0x%llx) op::%d\n", mpriv->id, args->in.op);
 	switch (args->in.op) {
 	case MDW_MEM_IOCTL_ALLOC:
 		ret = mdw_mem_ioctl_alloc(mpriv, args);
@@ -697,7 +699,7 @@ int apusys_mem_validate_by_cmd(void *session, void *cmd, uint64_t eva, uint32_t 
 		ret = mdw_cmd_invoke_map(c, map);
 		if (ret) {
 			mdw_drv_err("s(0x%llx)c(0x%llx)m(0x%llx/%u)get map fail(%d)\n",
-				(uint64_t)session, (uint64_t)cmd, eva, size, ret);
+				mpriv->id, c->kid, eva, size, ret);
 		}
 
 		return ret;
@@ -752,8 +754,8 @@ static struct mdw_mem_map *mdw_mem_query_map_by_device_kva(uint64_t kva)
 		if (kva >= (uint64_t)map->vaddr &&
 			kva < (uint64_t)map->vaddr + map->size) {
 
-			mdw_mem_debug("query iova (0x%llx->0x%llx)\n",
-				kva, (uint64_t)map);
+			mdw_mem_debug("query iova (%p->%p)\n",
+				(void *)kva, (void *)map);
 			mutex_unlock(&mdw_dev->mctl_mtx);
 			return map;
 		}
@@ -776,7 +778,7 @@ int apusys_mem_flush_kva(void *kva, uint32_t size)
 	}
 
 	ret = mdw_mem_flush(map->mpriv, map);
-	mdw_mem_debug("flush kva 0x%llx\n", (uint64_t)kva);
+	mdw_mem_debug("flush kva %p\n", kva);
 
 out:
 	return ret;
@@ -796,7 +798,7 @@ int apusys_mem_invalidate_kva(void *kva, uint32_t size)
 
 	ret = mdw_mem_invalidate(map->mpriv, map);
 
-	mdw_mem_debug("invalidate kva 0x%llx\n", (uint64_t)kva);
+	mdw_mem_debug("invalidate kva %p\n", kva);
 out:
 	return ret;
 }
@@ -814,8 +816,8 @@ uint64_t apusys_mem_query_kva(uint64_t device_va)
 				break;
 
 			kva = (uint64_t)map->vaddr + (device_va - map->device_va);
-			mdw_mem_debug("query kva (0x%llx->0x%llx)\n",
-				device_va, kva);
+			mdw_mem_debug("query kva (0x%llx->%p)\n",
+				device_va, (void *)kva);
 		}
 	}
 	mutex_unlock(&mdw_dev->mctl_mtx);
@@ -836,8 +838,8 @@ uint64_t apusys_mem_query_iova(uint64_t kva)
 				break;
 
 			eva = map->device_va + (kva - (uint64_t)map->vaddr);
-			mdw_mem_debug("query eva (0x%llx->0x%llx)\n",
-				kva, eva);
+			mdw_mem_debug("query eva (%p->0x%llx)\n",
+				(void *)kva, eva);
 		}
 	}
 	mutex_unlock(&mdw_dev->mctl_mtx);

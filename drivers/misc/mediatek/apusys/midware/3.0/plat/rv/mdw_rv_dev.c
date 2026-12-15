@@ -33,7 +33,8 @@ static int mdw_rv_dev_msg_insert(struct mdw_rv_dev *mrdev,
 		return -EUSERS;
 	}
 
-	mdw_drv_debug("insert msg(%pK/%pK) sync id(%llu)\n", s_msg, &s_msg->msg.sync_id, s_msg->msg.sync_id);
+	mdw_drv_debug("insert msg(%p/%p) sync id(%llu)\n", (void *)s_msg,
+		(void *)&s_msg->msg.sync_id, s_msg->msg.sync_id);
 
 	return 0;
 }
@@ -352,7 +353,7 @@ static void mdw_rv_ipi_cmplt_cmd(struct mdw_ipi_msg_sync *s_msg)
 	}
 	if (ret)
 		mdw_drv_err("s(0x%llx) c(0x%llx) ret(%d/0x%llx) time(%llu) pid(%d/%d)\n",
-			(uint64_t)c->mpriv, c->kid, ret, c->einfos->c.sc_rets,
+			c->mpriv->id, c->kid, ret, c->einfos->c.sc_rets,
 			c->einfos->c.total_us, c->pid, c->tgid);
 	c->enter_rv_cb_time = mrdev->enter_rv_cb_time;
 	c->rv_cb_time = mrdev->rv_cb_time;

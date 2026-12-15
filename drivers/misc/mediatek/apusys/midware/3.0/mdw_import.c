@@ -108,13 +108,13 @@ int mdw_apu_mem_free(uint32_t sid)
 
 int mdw_apu_mem_import(uint64_t session, uint32_t sid)
 {
-	mdw_flw_debug("s(0x%llx)sid(%u)\n", (uint64_t)session, sid);
+	mdw_flw_debug("s(0x%llx)sid(%u)\n", session, sid);
 	return apu_mem_import(session, sid);
 }
 
 int mdw_apu_mem_unimport(uint64_t session, uint32_t sid)
 {
-	mdw_flw_debug("s(0x%llx)sid(%u)\n", (uint64_t)session, sid);
+	mdw_flw_debug("s(0x%llx)sid(%u)\n", session, sid);
 	return apu_mem_unimport(session, sid);
 }
 
@@ -131,7 +131,7 @@ int mdw_apu_mem_map(uint64_t session, uint32_t sid, uint64_t *vaddr)
 
 int mdw_apu_mem_unmap(uint64_t session, uint32_t sid)
 {
-	mdw_flw_debug("s(0x%llx)sid(%u)\n", (uint64_t)session, sid);
+	mdw_flw_debug("s(0x%llx)sid(%u)\n", session, sid);
 	return apu_mem_unmap(session, sid);
 }
 
