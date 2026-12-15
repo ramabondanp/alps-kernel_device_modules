@@ -631,9 +631,10 @@ int ccci_rpc_remap_queue(struct ccci_rpc_queue_mapping *remap)
 	spin_lock(channel->spinlock_channel);
 	if (channel->ioctl_or_rpc != 2) {
 		if (remap->lhif_q == LHIF_HWQ_AP_UL_Q0) {
-			/*normal queue, ioctl_or_rpc initial 0, no need to change*/
+			/*normal queue, clear IMS flag set by a previous Q1 remap*/
 			/*even normal queue, rps msg is sent*/
 			channel->hwqno = MD_HW_NORMAL_Q;
+			channel->ioctl_or_rpc = 0;
 			CCCI_NORMAL_LOG(0, RPC, "remap ccmni%d Tx to HW queue0\n",
 				remap->net_if);
 		} else if (remap->lhif_q == LHIF_HWQ_AP_UL_Q1) {
