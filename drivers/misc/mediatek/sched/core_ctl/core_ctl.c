@@ -1244,7 +1244,6 @@ int core_ctl_force_pause_request(unsigned int cpu, bool is_pause,
 	unsigned int test_req_mask;
 	struct cpu_data *cpu_stat;
 	struct cluster_data *cluster;
-	unsigned int force_paused_req;
 
 	if (cpu > nr_cpu_ids)
 		return -EINVAL;
@@ -1274,24 +1273,25 @@ int core_ctl_force_pause_request(unsigned int cpu, bool is_pause,
 	spin_lock_irqsave(&core_ctl_state_lock, flags);
 	cpu_stat = &per_cpu(cpu_state, cpu);
 	cluster = cpu_stat->cluster;
-	force_paused_req = cpu_stat->force_pause_req;
 	spin_unlock_irqrestore(&core_ctl_state_lock, flags);
 
 	if (is_pause) {
 		ret = core_ctl_pause_cpu(cpu);
 	} else {
-		test_req_mask = force_paused_req & (~request_mask);
-		if (test_req_mask == 0)
-			ret = core_ctl_resume_cpu(cpu);
-		else {
-			spin_lock_irqsave(&core_ctl_state_lock, flags);
-			cpu_stat->force_pause_req &= ~request_mask;
-			spin_unlock_irqrestore(&core_ctl_state_lock, flags);
+		/* Re-read the current mask so concurrent resumes cannot both defer. */
+		spin_lock_irqsave(&core_ctl_state_lock, flags);
+		test_req_mask = cpu_stat->force_pause_req & ~request_mask;
+		if (test_req_mask)
+			cpu_stat->force_pause_req = test_req_mask;
+		spin_unlock_irqrestore(&core_ctl_state_lock, flags);
+		if (test_req_mask) {
 			cpu_hotplug_enable();
 			pr_info("[Core Force Pause] others still need paused CPU#%d, paused=0x%lx, online=0x%lx, act=0x%lx, req[%d]=%u\n",
 				cpu, cpu_pause_mask->bits[0], cpu_online_mask->bits[0],
-				cpu_active_mask->bits[0], cpu, cpu_stat->force_pause_req);
+				cpu_active_mask->bits[0], cpu, test_req_mask);
 			return ret;
+		} else {
+			ret = core_ctl_resume_cpu(cpu);
 		}
 	}
 
