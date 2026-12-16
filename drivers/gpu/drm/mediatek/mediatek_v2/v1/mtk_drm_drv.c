@@ -9014,28 +9014,24 @@ int mtk_drm_get_mode_ext_info_ioctl(struct drm_device *dev, void *data,
 			GFP_KERNEL);
 	switch_mode_delay = kcalloc(1, sizeof(enum SWITCH_MODE_DELAY *)
 		* mtk_crtc->avail_modes_num, GFP_KERNEL);
-	for (i = 0;  i < mtk_crtc->avail_modes_num; i++) {
-		switch_mode_delay[i] =
-			kcalloc(1, sizeof(enum SWITCH_MODE_DELAY) * mtk_crtc->avail_modes_num,
-			GFP_KERNEL);
-	}
 	if (!total_offset || !real_te_duration || !switch_mode_delay) {
 		DDPPR_ERR("%s alloc mem fail\n", __func__);
 		kfree(real_te_duration);
 		kfree(total_offset);
-		for (i = 0;  i < mtk_crtc->avail_modes_num; i++)
-			kfree(switch_mode_delay[i]);
 		kfree(switch_mode_delay);
 		kfree(user_switch_mode_delay);
 		return -EFAULT;
 	}
 
 	for (i = 0;  i < mtk_crtc->avail_modes_num; i++) {
+		switch_mode_delay[i] =
+			kcalloc(1, sizeof(enum SWITCH_MODE_DELAY) * mtk_crtc->avail_modes_num,
+			GFP_KERNEL);
 		if (!switch_mode_delay[i]) {
 			DDPPR_ERR("%s alloc mem fail\n", __func__);
 			kfree(real_te_duration);
 			kfree(total_offset);
-			for (j = 0;  j < mtk_crtc->avail_modes_num; j++)
+			for (j = 0;  j < i; j++)
 				kfree(switch_mode_delay[j]);
 			kfree(switch_mode_delay);
 			kfree(user_switch_mode_delay);
