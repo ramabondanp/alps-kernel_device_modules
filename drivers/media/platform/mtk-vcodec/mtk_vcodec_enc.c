@@ -2088,6 +2088,48 @@ static int vidioc_venc_s_selection(struct file *file, void *priv,
 	return 0;
 }
 
+static void mtk_venc_put_qpmap(struct venc_frm_buf *frm)
+{
+	if (!frm->qpmap_dma)
+		return;
+
+	mtk_vcodec_dma_unmap_detach(frm->qpmap_dma, &frm->qpmap_dma_att,
+				    &frm->qpmap_sgt, DMA_TO_DEVICE);
+	dma_buf_put(frm->qpmap_dma);
+	frm->qpmap_dma = NULL;
+	frm->has_qpmap = false;
+	frm->is_aosp_qpmap = false;
+}
+
+/* Failed QBUF may never reach buf_finish, or may have finished already. */
+static void mtk_venc_put_metadata(struct venc_frm_buf *frm)
+{
+	/* HDR and dynamic parameters can borrow the same metadata buffer. */
+	if (frm->metabuffer_dma) {
+		dma_buf_put(frm->metabuffer_dma);
+		frm->metabuffer_dma = NULL;
+	} else if (frm->meta_dma) {
+		mtk_vcodec_dma_unmap_detach(frm->meta_dma, &frm->buf_att,
+					    &frm->sgt, DMA_TO_DEVICE);
+		dma_buf_put(frm->meta_dma);
+	}
+	frm->meta_dma = NULL;
+	frm->dyparams_dma = NULL;
+	frm->has_meta = false;
+
+	mtk_venc_put_qpmap(frm);
+	if (frm->adab_dma) {
+		dma_buf_put(frm->adab_dma);
+		frm->adab_dma = NULL;
+	}
+	frm->has_adab = false;
+	if (frm->qprects_dma) {
+		dma_buf_put(frm->qprects_dma);
+		frm->qprects_dma = NULL;
+	}
+	frm->has_qprects = false;
+}
+
 static int vidioc_venc_qbuf(struct file *file, void *priv,
 			    struct v4l2_buffer *buf)
 {
@@ -2097,6 +2139,7 @@ static int vidioc_venc_qbuf(struct file *file, void *priv,
 	struct mtk_video_enc_buf *mtkbuf;
 	struct vb2_v4l2_buffer *vb2_v4l2;
 	struct dma_buf *dmabuf;
+	int ret = -EINVAL;
 
 	if (mtk_vcodec_is_state(ctx, MTK_STATE_ABORT)) {
 		mtk_v4l2_err("[%d] Call on QBUF after unrecoverable error",
@@ -2121,6 +2164,10 @@ static int vidioc_venc_qbuf(struct file *file, void *priv,
 			ctx->id, buf->index, vb2_get_bufmap_u64(vq), vb2_get_max_num_bufs(vq));
 		return -EINVAL;
 	}
+	/* Do not replace metadata belonging to an outstanding submission. */
+	if (vb->state != VB2_BUF_STATE_DEQUEUED)
+		return -EINVAL;
+
 	vb2_v4l2 = to_vb2_v4l2_buffer(vb);
 	mtkbuf = to_video_enc_buf(vb2_v4l2);
 
@@ -2201,15 +2248,6 @@ static int vidioc_venc_qbuf(struct file *file, void *priv,
 	} else
 		mtkbuf->flags &= ~NO_CACHE_INVALIDATE;
 
-	mtkbuf->frm_buf.has_qpmap = 0;
-	mtkbuf->frm_buf.has_qprects = 0;
-	mtkbuf->frm_buf.has_meta = 0;
-	mtkbuf->frm_buf.qpmap_dma = 0;
-	mtkbuf->frm_buf.qprects_dma = 0;
-	mtkbuf->frm_buf.metabuffer_dma = 0;
-	mtkbuf->frm_buf.dyparams_dma = 0;
-	mtkbuf->frm_buf.has_adab = 0;
-
 	if (buf->flags & V4L2_BUF_FLAG_QP_META &&
 		buf->reserved > 0 &&
 		buf->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE) {
@@ -2228,7 +2266,7 @@ static int vidioc_venc_qbuf(struct file *file, void *priv,
 
 		if (mtk_vcodec_dma_attach_map(dev, dmabuf, &mtkbuf->frm_buf.qpmap_dma_att, &mtkbuf->frm_buf.qpmap_sgt,
 			&mtkbuf->frm_buf.qpmap_dma_addr, DMA_TO_DEVICE, __func__, __LINE__))
-			return -EINVAL;
+			goto err_metadata;
 
 		mtkbuf->frm_buf.has_qpmap = 1;
 		mtk_v4l2_debug(1, "[%d] Have Qpmap fd, buf->index:%d, qpmap_dma:%p, fd:%u",
@@ -2250,7 +2288,7 @@ static int vidioc_venc_qbuf(struct file *file, void *priv,
 		if (IS_ERR(dmabuf)) {
 			mtk_v4l2_err("%s metabuffer_dma is err 0x%lx\n", __func__, PTR_ERR(dmabuf));
 			mtk_venc_queue_error_event(ctx);
-			return -EINVAL;
+			goto err_metadata;
 		}
 
 		dev = ctx->m2m_ctx->cap_q_ctx.q.dev;
@@ -2259,7 +2297,7 @@ static int vidioc_venc_qbuf(struct file *file, void *priv,
 		if (mtk_vcodec_dma_attach_map(dev, dmabuf, &meta_buf_att, &meta_sgt,
 			&mtkbuf->frm_buf.metabuffer_addr, DMA_TO_DEVICE, __func__, __LINE__)) {
 			dma_buf_put(dmabuf);
-			return -EINVAL;
+			goto err_metadata;
 		}
 
 		//check required size before doing va mapping
@@ -2267,7 +2305,7 @@ static int vidioc_venc_qbuf(struct file *file, void *priv,
 			mtk_v4l2_err("V4L2_BUF_FLAG_HAS_META dma size check failed");
 			mtk_vcodec_dma_unmap_detach(dmabuf, &meta_buf_att, &meta_sgt, DMA_TO_DEVICE);
 			dma_buf_put(dmabuf);
-			return -EINVAL;
+			goto err_metadata;
 		}
 
 		if (!dma_buf_vmap_unlocked(dmabuf, &meta_map)) {
@@ -2276,7 +2314,7 @@ static int vidioc_venc_qbuf(struct file *file, void *priv,
 			mtk_v4l2_err("V4L2_BUF_FLAG_HAS_META meta_va is NULL");
 			mtk_vcodec_dma_unmap_detach(dmabuf, &meta_buf_att, &meta_sgt, DMA_TO_DEVICE);
 			dma_buf_put(dmabuf);
-			return -EINVAL;
+			goto err_metadata;
 		}
 		mtkbuf->frm_buf.metabuffer_dma = dmabuf;
 		mtk_v4l2_debug(2, "V4L2_BUF_FLAG_HAS_META  buf->reserved:%d dma_buf=%p, DMA=%pad",
@@ -2322,6 +2360,7 @@ static int vidioc_venc_qbuf(struct file *file, void *priv,
 						dma_buf_put(dmabuf);
 						continue;
 					}
+					mtk_venc_put_qpmap(&mtkbuf->frm_buf);
 					mtkbuf->frm_buf.qpmap_dma = dmabuf;
 					mtkbuf->frm_buf.has_qpmap = 1;
 					mtkbuf->frm_buf.is_aosp_qpmap = (meta_desc.type == METADATA_ROI_QPOFFSET_MAP);
@@ -2343,6 +2382,8 @@ static int vidioc_venc_qbuf(struct file *file, void *priv,
 						continue;
 					}
 
+					if (mtkbuf->frm_buf.adab_dma)
+						dma_buf_put(mtkbuf->frm_buf.adab_dma);
 					mtkbuf->frm_buf.adab_dma = dmabuf;
 					mtkbuf->frm_buf.has_adab = 1;
 					mtk_v4l2_debug(2, "[%d] Have ADAB fd, buf->index:%d. adab_dma:%p, fd:%u",
@@ -2361,6 +2402,8 @@ static int vidioc_venc_qbuf(struct file *file, void *priv,
 						dma_buf_put(dmabuf);
 						continue;
 					}
+					if (mtkbuf->frm_buf.qprects_dma)
+						dma_buf_put(mtkbuf->frm_buf.qprects_dma);
 					mtkbuf->frm_buf.qprects_dma = dmabuf;
 					mtkbuf->frm_buf.qprects_meta_size = meta_desc.size;
 					mtkbuf->frm_buf.has_qprects = 1;
@@ -2391,7 +2434,13 @@ static int vidioc_venc_qbuf(struct file *file, void *priv,
 		mtk_vcodec_dma_unmap_detach(mtkbuf->frm_buf.metabuffer_dma, &meta_buf_att, &meta_sgt, DMA_TO_DEVICE);
 	}
 
-	return v4l2_m2m_qbuf(file, ctx->m2m_ctx, buf);
+	ret = v4l2_m2m_qbuf(file, ctx->m2m_ctx, buf);
+	if (!ret)
+		return 0;
+
+err_metadata:
+	mtk_venc_put_metadata(&mtkbuf->frm_buf);
+	return ret;
 }
 
 static int vidioc_venc_dqbuf(struct file *file, void *priv,
@@ -2848,46 +2897,7 @@ static void vb2ops_venc_buf_finish(struct vb2_buffer *vb)
 		}
 	}
 
-	if (mtkbuf->frm_buf.metabuffer_dma == NULL && !IS_ERR_OR_NULL(mtkbuf->frm_buf.meta_dma)) {
-		mtk_v4l2_debug(4, "dma_buf_put dma_buf=%p, DMA=%pad",
-			mtkbuf->frm_buf.meta_dma, &mtkbuf->frm_buf.meta_addr);
-		mtk_vcodec_dma_unmap_detach(
-			mtkbuf->frm_buf.meta_dma, &mtkbuf->frm_buf.buf_att, &mtkbuf->frm_buf.sgt, DMA_TO_DEVICE);
-		dma_buf_put(mtkbuf->frm_buf.meta_dma);
-		mtkbuf->frm_buf.meta_dma = NULL;
-	}
-
-	if (!IS_ERR_OR_NULL(mtkbuf->frm_buf.metabuffer_dma)) {
-		mtk_v4l2_debug(2, "dma_buf_put dma_buf=%p, DMA=%pad",
-			mtkbuf->frm_buf.metabuffer_dma, &mtkbuf->frm_buf.metabuffer_addr);
-		dma_buf_put(mtkbuf->frm_buf.metabuffer_dma);
-		mtkbuf->frm_buf.metabuffer_dma = NULL;
-	}
-
-	if (!IS_ERR_OR_NULL(mtkbuf->frm_buf.qpmap_dma)) {
-		mtk_v4l2_debug(2, "dma_buf_put qpmap_dma=%p, DMA=%pad",
-			mtkbuf->frm_buf.qpmap_dma, &mtkbuf->frm_buf.qpmap_dma_addr);
-		mtk_vcodec_dma_unmap_detach(mtkbuf->frm_buf.qpmap_dma,
-			&mtkbuf->frm_buf.qpmap_dma_att, &mtkbuf->frm_buf.qpmap_sgt, DMA_TO_DEVICE);
-		dma_buf_put(mtkbuf->frm_buf.qpmap_dma);
-		mtkbuf->frm_buf.qpmap_dma = NULL;
-	}
-
-	if (!IS_ERR_OR_NULL(mtkbuf->frm_buf.adab_dma)) {
-		mtk_v4l2_debug(2, "dma_buf_put adab_dma=%p, DMA=%pad",
-			mtkbuf->frm_buf.adab_dma, &mtkbuf->frm_buf.adab_dma_addr);
-
-		dma_buf_put(mtkbuf->frm_buf.adab_dma);
-		mtkbuf->frm_buf.adab_dma = NULL;
-	}
-
-	if (!IS_ERR_OR_NULL(mtkbuf->frm_buf.qprects_dma)) {
-		mtk_v4l2_debug(2, "dma_buf_put qprects_dma=%p, DMA=%pad",
-			mtkbuf->frm_buf.qprects_dma, &mtkbuf->frm_buf.qprects_dma_addr);
-		dma_buf_put(mtkbuf->frm_buf.qprects_dma);
-		mtkbuf->frm_buf.qprects_dma = NULL;
-	}
-
+	mtk_venc_put_metadata(&mtkbuf->frm_buf);
 	vcodec_trace_end();
 }
 
