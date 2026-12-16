@@ -1651,6 +1651,67 @@ void binder_stop_vip_inherit(struct task_struct *p)
 	get_vip_t(p)->throttle_time = turbo_data->throttle_time_backup;
 	turbo_data->vip_prio_backup = 0;
 }
+
+#define VIP_INHERIT_THROTTLE_MS	12
+
+static void vip_binder_start_inherit(int pid, int prio)
+{
+	switch (prio) {
+	case WORKER_VIP:
+		set_task_basic_vip_and_throttle(pid, VIP_INHERIT_THROTTLE_MS);
+		break;
+	case MIN_PRIORITY_BASED_VIP ... MAX_PRIORITY_BASED_VIP:
+		set_task_priority_based_vip_and_throttle(pid, prio,
+							 VIP_INHERIT_THROTTLE_MS);
+		break;
+	case VVIP:
+		set_task_vvip_and_throttle(pid, VIP_INHERIT_THROTTLE_MS);
+		break;
+	default:
+		pr_warn_ratelimited("%s: invalid inherited VIP priority %d for pid %d\n",
+				    __func__, prio, pid);
+		break;
+	}
+}
+
+static void vip_binder_stop_inherit(int pid, int prio)
+{
+	switch (prio) {
+	case WORKER_VIP:
+		unset_task_basic_vip(pid);
+		break;
+	case MIN_PRIORITY_BASED_VIP ... MAX_PRIORITY_BASED_VIP:
+		unset_task_priority_based_vip(pid);
+		break;
+	case VVIP:
+		unset_task_vvip(pid);
+		break;
+	default:
+		pr_warn_ratelimited("%s: invalid inherited VIP priority %d for pid %d\n",
+				    __func__, prio, pid);
+		break;
+	}
+}
+
+static void init_vip_default_hooks(void)
+{
+	if (!set_td_hook)
+		set_td_hook = set_task_basic_vip;
+	if (!unset_td_hook)
+		unset_td_hook = unset_task_basic_vip;
+	if (!set_tgd_hook)
+		set_tgd_hook = set_tgid_vip;
+	if (!unset_tgd_hook)
+		unset_tgd_hook = unset_tgid_vip;
+	if (!turn_on_tgd_hook)
+		turn_on_tgd_hook = turn_on_tgid_vip;
+	if (!turn_off_tgd_hook)
+		turn_off_tgd_hook = turn_off_tgid_vip;
+	if (!binder_start_vip_inherit_hook)
+		binder_start_vip_inherit_hook = vip_binder_start_inherit;
+	if (!binder_stop_vip_inherit_hook)
+		binder_stop_vip_inherit_hook = vip_binder_stop_inherit;
+}
 #endif
 
 static bool binder_start_uclamp_inherit(struct task_struct *from,
@@ -2089,6 +2150,9 @@ static int __init init_vip_engine(void)
 		goto unregister_input;
 	}
 
+#if IS_ENABLED(CONFIG_MTK_SCHED_VIP_TASK)
+	init_vip_default_hooks();
+#endif
 	smp_store_release(&vip_ready, true);
 #if IS_ENABLED(CONFIG_MTK_TASK_TURBO)
 	tt_vip_enable_p = &tt_vip_enable;
