@@ -118,6 +118,20 @@ static void migrate_tasks(struct rq *dead_rq, struct rq_flags *rf)
 
 		next = pick_task(rq, rf);
 
+		/*
+		 * A higher-priority sched class may enqueue a task while the
+		 * rq lock is dropped during balance; retry the pick.
+		 */
+		if (unlikely(next == RETRY_TASK))
+			continue;
+
+		/*
+		 * Should never happen as idle class guarantees a task. If it
+		 * does, break out to avoid an infinite loop.
+		 */
+		if (unlikely(!next))
+			break;
+
 		if (trace_sched_pause_pick_task_enabled())
 			trace_sched_pause_pick_task(rq->cpu, next, cpu_pause_mask);
 
