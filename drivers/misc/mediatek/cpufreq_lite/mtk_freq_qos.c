@@ -14,12 +14,12 @@
 #include <linux/platform_device.h>
 #include <linux/proc_fs.h>
 #include <linux/jiffies.h>
-#include <linux/version.h>
+#include <linux/kconfig.h>
 #include "cpufreq-dbg-lite.h"
 #include "mtk_freq_qos.h"
 
 #define DEBUG 0
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 13, 0))
+#if IS_ENABLED(CONFIG_ANDROID_VENDOR_HOOKS)
 #define FREQ_QOS_VH_EXISTS 1
 #else
 #define FREQ_QOS_VH_EXISTS 0
