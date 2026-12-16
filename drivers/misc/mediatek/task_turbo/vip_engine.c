@@ -35,6 +35,13 @@ LIST_HEAD(vipServer_data_head);
 #define UCLAMP_MAX_VALUE	1024
 #define UCLAMP_MIN_VALUE	0
 
+enum vip_enable_mode {
+	VIPE_MODE_OFF = 0,
+	VIPE_MODE_ON,
+	VIPE_MODE_SPECIAL,
+	VIPE_MODE_MAX,
+};
+
 #if IS_ENABLED(CONFIG_MTK_SCHED_VIP_TASK)
 #define is_VIP_basic(vts) (vts->basic_vip)
 #define is_VVIP(vts) (vts->vvip)
@@ -54,7 +61,11 @@ static void init_turbo_attr(struct task_struct *p);
 static int avg_cpu_loading;
 static int cpu_loading_thres = 95;
 static int vip_util_thres = 80;
-static int tt_vip_enable;
+#if IS_ENABLED(CONFIG_MTK_SCHED_VIP_TASK)
+static int tt_vip_enable = VIPE_MODE_SPECIAL;
+#else
+static int tt_vip_enable = VIPE_MODE_OFF;
+#endif
 #if IS_ENABLED(CONFIG_MTK_SCHED_VIP_TASK)
 static int binder_vip_inheritance_enable = 1;
 static int binder_nonvip_inheritance_enable;
@@ -171,7 +182,7 @@ static int update_win_pid_status(const char *buf, const struct kernel_param *kp)
 	if (pid < 0 || pid > PID_MAX_DEFAULT)
 		return -EINVAL;
 
-	if (tt_vip_enable) {
+	if (tt_vip_enable == VIPE_MODE_ON) {
 		mutex_lock(&wi_lock);
 		if (status == 1 && wi_add_tgid_hook)
 			retval = wi_add_tgid_hook(pid);
@@ -204,22 +215,24 @@ EXPORT_SYMBOL(disable_tt_vip_hook);
  */
 static int enable_tt_vip(const char *buf, const struct kernel_param *kp)
 {
+	u64 enforced_mask;
 	int retval = 0, val = 0;
 
-	retval = kstrtouint(buf, 0, &val);
-
-	if (retval)
+	retval = kstrtoint(buf, 0, &val);
+	if (retval || val < VIPE_MODE_OFF || val >= VIPE_MODE_MAX)
 		return -EINVAL;
 
-	if (val < 0)
-		return -EINVAL;
+	tt_vip_enable = val;
 
-	tt_vip_enable = !!val;
+	if ((tt_vip_enable == VIPE_MODE_OFF ||
+	     tt_vip_enable == VIPE_MODE_SPECIAL) && disable_tt_vip_hook) {
+		mutex_lock(&enforced_qualified_lock);
+		enforced_mask = enforced_qualified_mask;
+		mutex_unlock(&enforced_qualified_lock);
+		disable_tt_vip_hook(enforced_mask);
+	}
 
-	if (!tt_vip_enable && disable_tt_vip_hook)
-		disable_tt_vip_hook(enforced_qualified_mask);
-
-	return retval;
+	return 0;
 }
 
 static const struct kernel_param_ops enable_tt_vip_ops = {
@@ -284,7 +297,7 @@ static int set_tgd(const char *buf, const struct kernel_param *kp)
 	if (set_tgd_param < 0 || set_tgd_param > PID_MAX_DEFAULT)
 		return -EINVAL;
 
-	if (set_tgd_hook && tt_vip_enable) {
+	if (set_tgd_hook && tt_vip_enable == VIPE_MODE_ON) {
 		set_tgd_hook(set_tgd_param);
 		trace_turbo_vip(INVALID_LOADING, INVALID_LOADING, "DEBUG set: tgd_hook:",
 						set_tgd_param, "-1", INVALID_VAL, enforced_qualified_mask);
@@ -352,7 +365,7 @@ static int set_td(const char *buf, const struct kernel_param *kp)
 	if (set_td_param < 0 || set_td_param > PID_MAX_DEFAULT)
 		return -EINVAL;
 
-	if (set_td_hook && tt_vip_enable) {
+	if (set_td_hook && tt_vip_enable == VIPE_MODE_ON) {
 		set_td_hook(set_td_param);
 		trace_turbo_vip(INVALID_LOADING, INVALID_LOADING, "DEBUG set: td_hook:",
 						set_td_param, "-1", INVALID_VAL, enforced_qualified_mask);
@@ -475,7 +488,7 @@ static int set_tdtgd(const char *buf, const struct kernel_param *kp)
 	if (set_tdtgd_param < 0 || set_tdtgd_param > PID_MAX_DEFAULT)
 		return -EINVAL;
 
-	if (set_tdtgd_hook && tt_vip_enable) {
+	if (set_tdtgd_hook && tt_vip_enable == VIPE_MODE_ON) {
 		rcu_read_lock();
 		p = find_task_by_vpid(set_tdtgd_param);
 		if (p)
@@ -619,7 +632,7 @@ int enforce_ct_to_vip(int val, int caller_id)
 
 	tmp_mask = enforced_qualified_mask;
 	mutex_unlock(&enforced_qualified_lock);
-	if (tmp_mask && val && tt_vip_enable)
+	if (tmp_mask && val && tt_vip_enable == VIPE_MODE_ON)
 		queue_work(system_highpri_wq, &tt_vip_worker);
 
 	trace_turbo_vip(INVALID_LOADING, INVALID_LOADING, "enforce:",
@@ -1456,7 +1469,8 @@ static void tt_input_event(struct input_handle *handle, unsigned int type,
 		return;
 
 	cur_touch_time = ktime_get();
-	if (tt_vip_enable && type == EV_KEY && code == BTN_TOUCH && value == TOUCH_DOWN) {
+	if (tt_vip_enable == VIPE_MODE_ON && type == EV_KEY &&
+	    code == BTN_TOUCH && value == TOUCH_DOWN) {
 		diff = cur_touch_time - cur_touch_down_time;
 		cur_touch_down_time = cur_touch_time;
 		if (diff >= TOUCH_SUSTAIN_MS) {
@@ -1714,12 +1728,12 @@ static void vip_set_priority(void *ignore, struct task_struct *from,
 		return;
 
 #if IS_ENABLED(CONFIG_MTK_SCHED_VIP_TASK)
-	if (binder_vip_inheritance_enable && tt_vip_enable &&
+	if (binder_vip_inheritance_enable && tt_vip_enable == VIPE_MODE_ON &&
 	    binder_start_vip_inherit_hook && binder_stop_vip_inherit_hook &&
 	    binder_start_vip_inherit(from, to))
 		*state |= MTK_BINDER_VIP;
 #endif
-	if (binder_vipServer_enable && tt_vip_enable)
+	if (binder_vipServer_enable && tt_vip_enable == VIPE_MODE_ON)
 		binder_start_set_vipServer(from, to);
 	if (binder_uclamp_inheritance_enable && binder_uclamp_inheritance_enable_authority &&
 	    uclamp_wq && binder_start_uclamp_inherit(from, to))
@@ -1812,7 +1826,7 @@ static void tt_tick(void *data, struct rq *rq)
 	if (!smp_load_acquire(&vip_ready))
 		return;
 
-	if (tt_vip_enable) {
+	if (tt_vip_enable == VIPE_MODE_ON) {
 		wallclock = ktime_get_ns();
 		if (!tt_vip_do_check(wallclock))
 			return;
@@ -1853,7 +1867,7 @@ EXPORT_SYMBOL(set_task_priority);
 
 void set_vip_ctrl_node(int pid, int vip_prio, unsigned int throttle_time)
 {
-	if (!tt_vip_enable)
+	if (tt_vip_enable == VIPE_MODE_OFF)
 		return;
 
 	switch (vip_prio) {
@@ -1922,10 +1936,14 @@ static int platform_vip_engine_probe(struct platform_device *pdev)
 	pr_info("%s called, read vip-enable\n", __func__);
 	ret = of_property_read_u32(pdev->dev.of_node,
 				"vip-enable", &retval);
-	if (!ret)
-		tt_vip_enable = retval;
-	else
+	if (!ret) {
+		if (retval >= VIPE_MODE_OFF && retval < VIPE_MODE_MAX)
+			tt_vip_enable = retval;
+		else
+			pr_warn("%s invalid vip-enable %d\n", __func__, retval);
+	} else {
 		pr_info("%s unable to get vip-enable\n", __func__);
+	}
 	return 0;
 }
 
