@@ -357,7 +357,7 @@ int ged_bridge_ge_alloc(
 {
 	psALLOC_OUT->ge_fd =
 		ged_ge_alloc(psALLOC_IN->region_num, psALLOC_IN->region_sizes);
-	psALLOC_OUT->eError = !!(psALLOC_OUT->ge_fd) ? GED_OK : GED_ERROR_OOM;
+	psALLOC_OUT->eError = (psALLOC_OUT->ge_fd >= 0) ? GED_OK : GED_ERROR_OOM;
 	return 0;
 }
 
