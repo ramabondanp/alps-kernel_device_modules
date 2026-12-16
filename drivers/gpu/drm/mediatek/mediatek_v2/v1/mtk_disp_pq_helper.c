@@ -514,6 +514,9 @@ static int disp_pq_get_table_index(struct drm_crtc *crtc, unsigned int pa)
 	unsigned int pa_base = pa & 0xFFFFF000;
 	int i;
 
+	if (!pa_base)
+		return -1;
+
 	for (i = 0; i < TUNING_REG_MAX; i++) {
 		if (pq_data->tuning_pa_table[i].pa_base == pa_base)
 			return i;
