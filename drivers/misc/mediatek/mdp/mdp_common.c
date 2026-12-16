@@ -1217,7 +1217,7 @@ const u32 isp_iwc_buf_size[] = {
 	CMDQ_SEC_ISP_DMGI_SIZE,
 };
 
-static void cmdq_mdp_fill_isp_meta(struct cmdqSecIspMeta *meta,
+static s32 cmdq_mdp_fill_isp_meta(struct cmdqSecIspMeta *meta,
 	struct iwc_cq_meta *iwc_msg1,
 	struct iwc_cq_meta2 *iwc_msg2,
 	bool from_userspace)
@@ -1255,13 +1255,16 @@ static void cmdq_mdp_fill_isp_meta(struct cmdqSecIspMeta *meta,
 		if (from_userspace) {
 			if (copy_from_user(bufs[i].va,
 				CMDQ_U32_PTR(meta->ispBufs[i].va),
-				meta->ispBufs[i].size))
+				meta->ispBufs[i].size)) {
 				CMDQ_ERR("fail to copy ispBufs [%d]\n", i);
+				return -EFAULT;
+			}
 		} else
 			memcpy(bufs[i].va,
 				(void *)(unsigned long)(meta->ispBufs[i].va),
 				meta->ispBufs[i].size);
 	}
+	return 0;
 }
 #endif
 
@@ -1301,10 +1304,19 @@ static s32 cmdq_mdp_setup_sec(struct cmdqCommandStruct *desc,
 			CMDQ_ERR("fail to alloc isp msg\n");
 			vfree(handle->sec_isp_msg1);
 			vfree(handle->sec_isp_msg2);
+			handle->sec_isp_msg1 = NULL;
+			handle->sec_isp_msg2 = NULL;
 			return -ENOMEM;
 		}
-		cmdq_mdp_fill_isp_meta(&desc->secData.ispMeta,
-			handle->sec_isp_msg1, handle->sec_isp_msg2, false);
+		if (cmdq_mdp_fill_isp_meta(&desc->secData.ispMeta,
+				handle->sec_isp_msg1, handle->sec_isp_msg2, false)) {
+			CMDQ_ERR("invalid isp buffer param, failed to copy\n");
+			vfree(handle->sec_isp_msg1);
+			vfree(handle->sec_isp_msg2);
+			handle->sec_isp_msg1 = NULL;
+			handle->sec_isp_msg2 = NULL;
+			return -EFAULT;
+		}
 		meta_type = CMDQ_METAEX_CQ;
 		cmdq_sec_pkt_set_payload(handle->pkt, 1,
 			sizeof(struct iwc_cq_meta), handle->sec_isp_msg1);
@@ -1453,6 +1465,7 @@ s32 cmdq_mdp_handle_sec_setup(struct cmdqSecDataStruct *secData,
 	u32 addr_meta_size;
 	struct cmdq_client *cl = NULL;
 	bool is_sec_meta_data_support;
+	s32 ret;
 
 	/* set secure data */
 	handle->secStatus = NULL;
@@ -1507,12 +1520,30 @@ s32 cmdq_mdp_handle_sec_setup(struct cmdqSecDataStruct *secData,
 			CMDQ_ERR("fail to alloc isp msg\n");
 			vfree(handle->sec_isp_msg1);
 			vfree(handle->sec_isp_msg2);
+			handle->sec_isp_msg1 = NULL;
+			handle->sec_isp_msg2 = NULL;
 			return -ENOMEM;
 		}
-		if (is_sec_meta_data_support)
-			cmdq_mdp_cmdqSecIspMeta_fd_to_handle(&secData->ispMeta);
-		cmdq_mdp_fill_isp_meta(&secData->ispMeta,
-			handle->sec_isp_msg1, handle->sec_isp_msg2, true);
+		if (is_sec_meta_data_support) {
+			ret = cmdq_mdp_cmdqSecIspMeta_fd_to_handle(&secData->ispMeta);
+			if (ret) {
+				CMDQ_ERR("invalid fd, failed to get dma_buf\n");
+				vfree(handle->sec_isp_msg1);
+				vfree(handle->sec_isp_msg2);
+				handle->sec_isp_msg1 = NULL;
+				handle->sec_isp_msg2 = NULL;
+				return -EINVAL;
+			}
+		}
+		if (cmdq_mdp_fill_isp_meta(&secData->ispMeta,
+				handle->sec_isp_msg1, handle->sec_isp_msg2, true)) {
+			CMDQ_ERR("invalid isp buffer param, failed to copy\n");
+			vfree(handle->sec_isp_msg1);
+			vfree(handle->sec_isp_msg2);
+			handle->sec_isp_msg1 = NULL;
+			handle->sec_isp_msg2 = NULL;
+			return -EINVAL;
+		}
 		meta_type = CMDQ_METAEX_CQ;
 		cmdq_sec_pkt_set_payload(handle->pkt, 1,
 			sizeof(struct iwc_cq_meta), handle->sec_isp_msg1);
@@ -1538,8 +1569,13 @@ s32 cmdq_mdp_handle_sec_setup(struct cmdqSecDataStruct *secData,
 			kfree(addr_meta);
 			return -EFAULT;
 		}
-		cmdq_mdp_init_secure_id(addr_meta, secData->addrMetadataCount,
+		ret = cmdq_mdp_init_secure_id(addr_meta, secData->addrMetadataCount,
 			cmdq_mdp_get_func()->mdpIsMtee(handle));
+		if (ret) {
+			CMDQ_ERR("%s error in secure_id init\n", __func__);
+			kfree(addr_meta);
+			return -EFAULT;
+		}
 		cmdq_sec_pkt_assign_metadata(handle->pkt,
 			secData->addrMetadataCount,
 			addr_meta);
@@ -1563,7 +1599,7 @@ s32 cmdq_mdp_handle_sec_setup(struct cmdqSecDataStruct *secData,
 #endif
 }
 
-void cmdq_mdp_cmdqSecIspMeta_fd_to_handle(struct cmdqSecIspMeta *ispMeta)
+s32 cmdq_mdp_cmdqSecIspMeta_fd_to_handle(struct cmdqSecIspMeta *ispMeta)
 {
 #ifdef CMDQ_SECURE_PATH_SUPPORT
 	struct dma_buf *buf;
@@ -1573,7 +1609,7 @@ void cmdq_mdp_cmdqSecIspMeta_fd_to_handle(struct cmdqSecIspMeta *ispMeta)
 		if (IS_ERR(buf)) {
 			CMDQ_ERR("%s: fail to get dma_buf:%ld, ispMeta->BpciHandle:%lld\n",
 				__func__, PTR_ERR(buf), ispMeta->BpciHandle);
-			return;
+			return -EINVAL;
 		}
 		ispMeta->BpciHandle = dmabuf_to_secure_handle(buf);
 		dma_buf_put(buf);
@@ -1583,7 +1619,7 @@ void cmdq_mdp_cmdqSecIspMeta_fd_to_handle(struct cmdqSecIspMeta *ispMeta)
 		if (IS_ERR(buf)) {
 			CMDQ_ERR("%s: fail to get dma_buf:%ld, ispMeta->LsciHandle:%lld\n",
 				__func__, PTR_ERR(buf), ispMeta->LsciHandle);
-			return;
+			return -EINVAL;
 		}
 		ispMeta->LsciHandle = dmabuf_to_secure_handle(buf);
 		dma_buf_put(buf);
@@ -1593,7 +1629,7 @@ void cmdq_mdp_cmdqSecIspMeta_fd_to_handle(struct cmdqSecIspMeta *ispMeta)
 		if (IS_ERR(buf)) {
 			CMDQ_ERR("%s: fail to get dma_buf:%ld, ispMeta->LceiHandle:%lld\n",
 				__func__, PTR_ERR(buf), ispMeta->LceiHandle);
-			return;
+			return -EINVAL;
 		}
 		ispMeta->LceiHandle = dmabuf_to_secure_handle(buf);
 		dma_buf_put(buf);
@@ -1603,7 +1639,7 @@ void cmdq_mdp_cmdqSecIspMeta_fd_to_handle(struct cmdqSecIspMeta *ispMeta)
 		if (IS_ERR(buf)) {
 			CMDQ_ERR("%s: fail to get dma_buf:%ld, ispMeta->DepiHandle:%lld\n",
 				__func__, PTR_ERR(buf), ispMeta->DepiHandle);
-			return;
+			return -EINVAL;
 		}
 		ispMeta->DepiHandle = dmabuf_to_secure_handle(buf);
 		dma_buf_put(buf);
@@ -1613,15 +1649,16 @@ void cmdq_mdp_cmdqSecIspMeta_fd_to_handle(struct cmdqSecIspMeta *ispMeta)
 		if (IS_ERR(buf)) {
 			CMDQ_ERR("%s: fail to get dma_buf:%ld, ispMeta->DmgiHandle:%lld\n",
 				__func__, PTR_ERR(buf), ispMeta->DmgiHandle);
-			return;
+			return -EINVAL;
 		}
 		ispMeta->DmgiHandle = dmabuf_to_secure_handle(buf);
 		dma_buf_put(buf);
 	}
 #endif
+	return 0;
 }
 
-void cmdq_mdp_init_secure_id(void *meta_array, u32 count, bool mtee)
+s32 cmdq_mdp_init_secure_id(void *meta_array, u32 count, bool mtee)
 {
 #ifdef CMDQ_SECURE_PATH_SUPPORT
 	u32 i;
@@ -1642,7 +1679,7 @@ void cmdq_mdp_init_secure_id(void *meta_array, u32 count, bool mtee)
 		if (IS_ERR(buf)) {
 			CMDQ_ERR("%s: fail to get dma_buf:%ld, baseHandle:0x%#llx\n",
 				__func__, PTR_ERR(buf), secMetadatas[i].baseHandle);
-			return;
+			return -EFAULT;
 		}
 #if (!(IS_ENABLED(CONFIG_DEVICE_MODULES_ARM_SMMU_V3)))
 		if (mtee)
@@ -1652,7 +1689,7 @@ void cmdq_mdp_init_secure_id(void *meta_array, u32 count, bool mtee)
 		if (sec_id < 0) {
 			CMDQ_ERR("%s: fail to get sec_id:%d\n", __func__, sec_id);
 			dma_buf_put(buf);
-			return;
+			return -EFAULT;
 		}
 #endif
 		secMetadatas[i].sec_id = sec_id;
@@ -1665,6 +1702,7 @@ void cmdq_mdp_init_secure_id(void *meta_array, u32 count, bool mtee)
 		dma_buf_put(buf);
 	}
 #endif
+	return 0;
 }
 
 s32 cmdq_mdp_update_sec_addr_index(struct cmdqRecStruct *handle,
