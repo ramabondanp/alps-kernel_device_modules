@@ -47,7 +47,6 @@ static void mtk_freq_qos_write_buf(struct mtk_freq_qos_data *freq_req, int type)
 	circ_buf.head = (circ_buf.head + 1) & (FREQ_QOS_CIRC_BUF_SIZE - 1);
 	if (circ_buf.tail == circ_buf.head)
 		circ_buf.tail = (circ_buf.tail + 1) & (FREQ_QOS_CIRC_BUF_SIZE - 1);
-	spin_unlock_irqrestore(&mtk_freq_qos_buf_lock, flags);
 
 	strscpy(record->caller_info, freq_req->caller_info, sizeof(record->caller_info));
 	record->min_value = freq_req->min_value;
@@ -58,6 +57,8 @@ static void mtk_freq_qos_write_buf(struct mtk_freq_qos_data *freq_req, int type)
 		record->ts = freq_req->last_update;
 	record->cpu = freq_req->cpu;
 	record->type = type;
+
+	spin_unlock_irqrestore(&mtk_freq_qos_buf_lock, flags);
 }
 
 static struct mtk_freq_qos_data *find_and_update_req_data(
@@ -816,40 +817,53 @@ PROC_FOPS_RO(freq_req_tbl);
  */
 static void print_record(struct seq_file *m, int i, unsigned long cur_time)
 {
+	struct mtk_freq_qos_record record;
+	unsigned long flags;
 	char *record_type;
 
-	if (circ_buf.buf[i].type < 3)
-		record_type = record_type_str[circ_buf.buf[i].type];
+	spin_lock_irqsave(&mtk_freq_qos_buf_lock, flags);
+	record = circ_buf.buf[i];
+	spin_unlock_irqrestore(&mtk_freq_qos_buf_lock, flags);
+
+	if (record.type < 3)
+		record_type = record_type_str[record.type];
 	else
 		record_type = "UNKNOWN";
 
 	seq_printf(m, "%7s, %10d, %10d, %3d, %21d, %70s\n",
 			record_type,
-			circ_buf.buf[i].min_value,
-			circ_buf.buf[i].max_value,
-			circ_buf.buf[i].cpu,
-			jiffies_to_msecs(cur_time - circ_buf.buf[i].ts),
-			circ_buf.buf[i].caller_info);
+			record.min_value,
+			record.max_value,
+			record.cpu,
+			jiffies_to_msecs(cur_time - record.ts),
+			record.caller_info);
 }
 static int freq_req_buf_proc_show(struct seq_file *m, void *v)
 {
-	int i;
+	unsigned long flags;
+	int head, tail, i;
 	unsigned long cur_time = jiffies;
 
 	seq_printf(m, "%7s, %10s, %10s, %3s, %21s, %70s\n",
 				"Type", "Min Value", "Max Value", "CPU", "Last Time(ms)", "Caller");
-	if (circ_buf.tail == circ_buf.head) {
+
+	spin_lock_irqsave(&mtk_freq_qos_buf_lock, flags);
+	head = circ_buf.head;
+	tail = circ_buf.tail;
+	spin_unlock_irqrestore(&mtk_freq_qos_buf_lock, flags);
+
+	if (tail == head) {
 		// buffer empty
 		return 0;
-	} else if (circ_buf.tail < circ_buf.head) {
+	} else if (tail < head) {
 		// buffer not full
-		for (i = circ_buf.tail; i < circ_buf.head; i++)
+		for (i = tail; i < head; i++)
 			print_record(m, i, cur_time);
 	} else {
 		// buffer full
-		for (i = circ_buf.tail; i < FREQ_QOS_CIRC_BUF_SIZE; i++)
+		for (i = tail; i < FREQ_QOS_CIRC_BUF_SIZE; i++)
 			print_record(m, i, cur_time);
-		for (i = 0; i < circ_buf.head; i++)
+		for (i = 0; i < head; i++)
 			print_record(m, i, cur_time);
 	}
 
