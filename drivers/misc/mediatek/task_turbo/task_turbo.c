@@ -113,7 +113,6 @@ static unsigned int rwsem_tune_tail;
 static unsigned int rwsem_tune_count;
 static struct irq_work rwsem_tune_irq_work;
 static struct work_struct rwsem_tune_work;
-static struct cgroup_subsys_state *top_app_css;
 int *tt_vip_enable_p;
 EXPORT_SYMBOL(tt_vip_enable_p);
 
@@ -1231,8 +1230,13 @@ MODULE_PARM_DESC(unset_turbo_pid, "unset turbo task by pid");
 static inline bool is_top_app(struct task_struct *task)
 {
 #if IS_ENABLED(CONFIG_CGROUP_SCHED)
+	struct cgroup_subsys_state *css;
+
 	guard(rcu)();
-	return top_app_css == task_css(task, cpu_cgrp_id);
+	css = task_css(task, cpu_cgrp_id);
+	if (!css || !css->cgroup || !css->cgroup->kn || !css->cgroup->kn->name)
+		return false;
+	return !strcmp(css->cgroup->kn->name, "top-app");
 #else
 	return false;
 #endif
@@ -1438,20 +1442,6 @@ static int init_hmp_domains(void)
 	return 0;
 }
 
-static void init_top_app_css(void)
-{
-	struct cgroup_subsys_state *root_css = &root_task_group.css;
-	struct cgroup_subsys_state *css = root_css;
-
-	guard(rcu)();
-	css_for_each_child(css, root_css)
-		if (css && css->cgroup && css->cgroup->kn && css->cgroup->kn->name &&
-		    !strcmp(css->cgroup->kn->name, "top-app")) {
-			top_app_css = css;
-			return;
-		}
-}
-
 void hmp_cpu_mask_setup(void)
 {
 	struct hmp_domain *domain;
@@ -1549,7 +1539,6 @@ static int __init init_task_turbo(void)
 	ret = init_hmp_domains();
 	if (ret)
 		return ret;
-	init_top_app_css();
 
 	ret = register_trace_android_vh_rust_binder_transaction_init(
 			turbo_transaction_init, NULL);
