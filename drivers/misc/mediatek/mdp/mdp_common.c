@@ -107,6 +107,8 @@ do {									\
 	if (denominator == 0)						\
 		denominator = 1;					\
 	bandwidth = (u32)(div_u64(numerator, denominator));		\
+	if (numerator % denominator != 0)				\
+		bandwidth++;						\
 } while (0)
 
 struct mdp_task {
