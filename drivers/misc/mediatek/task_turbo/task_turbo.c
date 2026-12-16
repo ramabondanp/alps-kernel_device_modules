@@ -29,7 +29,6 @@
 #include <trace/hooks/rwsem.h>
 #include <trace/hooks/futex.h>
 #include <trace/hooks/dtask.h>
-#include <trace/hooks/cgroup.h>
 #include <trace/hooks/sys.h>
 
 #include <task_turbo.h>
@@ -1333,16 +1332,9 @@ static void remove_turbo_list(struct task_struct *p)
 	spin_unlock(&TURBO_SPIN_LOCK);
 }
 
-static void probe_android_vh_cgroup_set_task(void *ignore, int ret, struct cgroup *cgrp,
-					     struct task_struct *p, bool threadgroup)
+static void cgroup_set_turbo(struct task_struct *p)
 {
 	struct task_turbo_t *turbo_data;
-
-	if (!smp_load_acquire(&turbo_ready))
-		return;
-
-	if (ret)
-		return;
 
 	if (is_top_app(p)) {
 		if (!cgroup_check_set_turbo(p))
@@ -1353,6 +1345,70 @@ static void probe_android_vh_cgroup_set_task(void *ignore, int ret, struct cgrou
 		if (turbo_data->turbo)
 			remove_turbo_list(p);
 	}
+}
+
+static void probe_cgroup_attach_task(void *ignore, struct cgroup *cgrp,
+				     const char *path, struct task_struct *p,
+				     bool threadgroup)
+{
+	struct task_struct *t;
+
+	if (!smp_load_acquire(&turbo_ready))
+		return;
+
+	if (!threadgroup) {
+		cgroup_set_turbo(p);
+		return;
+	}
+
+	/*
+	 * cgroup_attach_task() has already migrated the whole threadgroup.
+	 * Pin each thread while walking the group under RCU.
+	 */
+	guard(rcu)();
+	for_each_thread(p, t) {
+		get_task_struct(t);
+		cgroup_set_turbo(t);
+		put_task_struct(t);
+	}
+}
+
+static struct tracepoint *cgroup_attach_tp;
+
+static void lookup_cgroup_attach_tp(struct tracepoint *tp, void *ignore)
+{
+	if (!cgroup_attach_tp && !strcmp(tp->name, "cgroup_attach_task"))
+		cgroup_attach_tp = tp;
+}
+
+static int register_cgroup_attach_tp(void)
+{
+	int ret;
+
+	for_each_kernel_tracepoint(lookup_cgroup_attach_tp, NULL);
+	if (!cgroup_attach_tp) {
+		pr_info("No tracepoint defined for cgroup_attach_task\n");
+		return -ENOENT;
+	}
+
+	ret = tracepoint_probe_register(cgroup_attach_tp,
+					probe_cgroup_attach_task, NULL);
+	if (ret) {
+		pr_err("Failed to register cgroup_attach_task tracepoint: %d\n",
+		       ret);
+		cgroup_attach_tp = NULL;
+	}
+	return ret;
+}
+
+static void unregister_cgroup_attach_tp(void)
+{
+	if (!cgroup_attach_tp)
+		return;
+
+	tracepoint_probe_unregister(cgroup_attach_tp, probe_cgroup_attach_task,
+				    NULL);
+	cgroup_attach_tp = NULL;
 }
 
 static void probe_android_rvh_set_task_comm(void *ignore, struct task_struct *p, bool exec)
@@ -1580,23 +1636,21 @@ static int __init init_task_turbo(void)
 			probe_android_vh_alter_futex_plist_add, NULL);
 	if (ret)
 		goto undo_alter_rwsem_list_add;
-	ret = register_trace_android_vh_cgroup_set_task(
-			probe_android_vh_cgroup_set_task, NULL);
+	ret = register_cgroup_attach_tp();
 	if (ret)
 		goto undo_alter_futex_plist_add;
 
 	/* No fallible steps after the permanent hooks become visible. */
 	ret = android_rvh_probe_register_batch(hooks, ARRAY_SIZE(hooks));
 	if (ret)
-		goto undo_cgroup_set_task;
+		goto undo_cgroup_attach;
 
 	smp_store_release(&turbo_ready, true);
 	task_turbo_select_task_rq_fair_hook = task_turbo_select_task_rq_fair;
 	return 0;
 
-undo_cgroup_set_task:
-	unregister_trace_android_vh_cgroup_set_task(
-			probe_android_vh_cgroup_set_task, NULL);
+undo_cgroup_attach:
+	unregister_cgroup_attach_tp();
 undo_alter_futex_plist_add:
 	unregister_trace_android_vh_alter_futex_plist_add(
 			probe_android_vh_alter_futex_plist_add, NULL);
