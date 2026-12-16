@@ -1917,15 +1917,32 @@ static int set_tdp(const char *buf, const struct kernel_param *kp)
 	pid_t pid;
 	int prio;
 	struct task_struct *task;
+	int ret;
 
 	if (sscanf(buf, "%d %d", &pid, &prio) != 2)
 		return -EINVAL;
 
+	if (pid <= 0 || pid > PID_MAX_DEFAULT)
+		return -EINVAL;
+
+	/*
+	 * find_task_by_vpid() needs RCU, while set_task_priority() can sleep:
+	 * sched_setscheduler_nocheck() takes cpuset_read_lock() for RT policies.
+	 * Pin the task, drop RCU, then apply the priority.
+	 */
+	rcu_read_lock();
 	task = find_task_by_vpid(pid);
+	if (task)
+		get_task_struct(task);
+	rcu_read_unlock();
+
 	if (!task)
 		return -ESRCH;
 
-	return set_task_priority(task, prio);
+	ret = set_task_priority(task, prio);
+	put_task_struct(task);
+
+	return ret;
 }
 
 static const struct kernel_param_ops set_tdp_ops = {
