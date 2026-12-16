@@ -1628,8 +1628,12 @@ static int __init sbe_init(void)
 	hrtimer_start(&sbe_recycle_hrt, ktime_set(0, NSEC_PER_SEC), HRTIMER_MODE_REL);
 
 	sbe_ktsk = kthread_create(sbe_kthread, NULL, "sbe_kthread");
-	if (sbe_ktsk == NULL)
+	if (IS_ERR(sbe_ktsk)) {
+		sbe_ktsk = NULL;
+		hrtimer_cancel(&sbe_recycle_hrt);
+		cancel_work_sync(&sbe_recycle_work);
 		return -EFAULT;
+	}
 	wake_up_process(sbe_ktsk);
 
 	sbe_notify_rescue_fp = sbe_notify_rescue;

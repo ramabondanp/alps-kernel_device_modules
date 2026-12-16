@@ -260,25 +260,25 @@ static void __exit game_exit(void)
 
 static int __init game_init(void)
 {
-	int ret = 0;
+	int ret;
+
+	kGame_task = kthread_create(gameMain, NULL, "kGameThread");
+	if (IS_ERR(kGame_task)) {
+		kGame_task = NULL;
+		return -EFAULT;
+	}
+	wake_up_process(kGame_task);
 
 	ret = register_trace_android_rvh_set_cpus_allowed_ptr(mtk_set_cpus_allowed_ptr, NULL);
 	if (ret)
 		pr_info("register mtk_set_cpus_allowed_ptr hooks failed, returned %d\n", ret);
 
 	set_cpus_allowed_ptr_by_kernel_fp = &set_cpus_allowed_ptr_by_kernel;
-
-	kGame_task = kthread_create(gameMain, NULL, "kGameThread");
-	if (kGame_task == NULL) {
-		ret = -EFAULT;
-		goto end;
-	}
-	wake_up_process(kGame_task);
 	game_sysfs_init();
 	frame_interpolate_init();
 	loom_init();
-end:
-	return ret;
+
+	return 0;
 }
 
 module_init(game_init);
