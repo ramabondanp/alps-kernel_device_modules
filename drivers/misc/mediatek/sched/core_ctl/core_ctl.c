@@ -628,32 +628,44 @@ static int test_set_val(struct cluster_data *cluster, unsigned int val)
 }
 
 static bool test_disable_cpu(unsigned int cpu);
-static inline int core_ctl_pause_cpu(unsigned int cpu)
+
+/*
+ * Both callers disable hotplug. Serialize policy and forced transitions
+ * from the ownership check through publication. Never hold the state
+ * lock across scheduler calls or invoke notifiers under the pause lock.
+ */
+static int core_ctl_policy_pause(unsigned int cpu, bool pause)
 {
-	int ret = 0;
+	struct cpu_data *c = &per_cpu(cpu_state, cpu);
 	unsigned long flags;
+	int ret = -EBUSY;
 
 	spin_lock_irqsave(&core_ctl_pause_lock, flags);
-	/* Unable to pause CPU */
-	if(!test_disable_cpu(cpu)) {
-		spin_unlock_irqrestore(&core_ctl_pause_lock, flags);
-		return -EBUSY;
+	spin_lock(&core_ctl_state_lock);
+	/* The policy dropped the state lock after selecting this CPU. */
+	if (c->force_paused || c->paused_by_cc == pause)
+		goto out;
+	spin_unlock(&core_ctl_state_lock);
+
+	if (pause) {
+		if (test_disable_cpu(cpu))
+			ret = sched_pause_cpu(cpu);
+	} else {
+		ret = sched_resume_cpu(cpu);
 	}
-	ret = sched_pause_cpu(cpu);
+
+	spin_lock(&core_ctl_state_lock);
+	if (!ret && c->paused_by_cc != pause) {
+		c->paused_by_cc = pause;
+		if (pause)
+			c->cluster->nr_paused_cpus++;
+		else
+			c->cluster->nr_paused_cpus--;
+	}
+	c->cluster->active_cpus = get_active_cpu_count(c->cluster);
+out:
+	spin_unlock(&core_ctl_state_lock);
 	spin_unlock_irqrestore(&core_ctl_pause_lock, flags);
-
-	return ret;
-}
-
-static inline int core_ctl_resume_cpu(unsigned int cpu)
-{
-	int ret = 0;
-	unsigned long flags;
-
-	spin_lock_irqsave(&core_ctl_pause_lock, flags);
-	ret = sched_resume_cpu(cpu);
-	spin_unlock_irqrestore(&core_ctl_pause_lock, flags);
-
 	return ret;
 }
 
@@ -1241,15 +1253,12 @@ int core_ctl_force_pause_request(unsigned int cpu, bool is_pause,
 {
 	int ret = 0;
 	unsigned long flags;
-	unsigned int test_req_mask;
+	unsigned int remaining;
 	struct cpu_data *cpu_stat;
 	struct cluster_data *cluster;
 
-	if (cpu > nr_cpu_ids)
+	if (cpu >= nr_cpu_ids)
 		return -EINVAL;
-
-	if (!cpu_online(cpu))
-		return -EBUSY;
 
 	if (!request_mask)
 		return -EINVAL;
@@ -1264,94 +1273,53 @@ int core_ctl_force_pause_request(unsigned int cpu, bool is_pause,
 
 	/* Avoid hotplug change online mask */
 	cpu_hotplug_disable();
-	if (is_pause && !test_disable_cpu(cpu)) {
+	spin_lock_irqsave(&core_ctl_pause_lock, flags);
+	if (!cpu_online(cpu) || (is_pause && !test_disable_cpu(cpu))) {
+		spin_unlock_irqrestore(&core_ctl_pause_lock, flags);
 		cpu_hotplug_enable();
-		pr_info("%s: force pause failed, retain cpus should >= 2", TAG);
 		return -EBUSY;
 	}
 
-	spin_lock_irqsave(&core_ctl_state_lock, flags);
 	cpu_stat = &per_cpu(cpu_state, cpu);
+	spin_lock(&core_ctl_state_lock);
 	cluster = cpu_stat->cluster;
-	spin_unlock_irqrestore(&core_ctl_state_lock, flags);
-
-	if (is_pause) {
-		ret = core_ctl_pause_cpu(cpu);
-	} else {
-		/* Re-read the current mask so concurrent resumes cannot both defer. */
-		spin_lock_irqsave(&core_ctl_state_lock, flags);
-		test_req_mask = cpu_stat->force_pause_req & ~request_mask;
-		if (test_req_mask)
-			cpu_stat->force_pause_req = test_req_mask;
-		spin_unlock_irqrestore(&core_ctl_state_lock, flags);
-		if (test_req_mask) {
-			cpu_hotplug_enable();
-			pr_info("[Core Force Pause] others still need paused CPU#%d, paused=0x%lx, online=0x%lx, act=0x%lx, req[%d]=%u\n",
-				cpu, cpu_pause_mask->bits[0], cpu_online_mask->bits[0],
-				cpu_active_mask->bits[0], cpu, test_req_mask);
-			return ret;
-		} else {
-			ret = core_ctl_resume_cpu(cpu);
-		}
-	}
-
-	/* pause/resume fail */
-	if (ret < 0) {
+	remaining = cpu_stat->force_pause_req & ~request_mask;
+	if (!is_pause && remaining) {
+		cpu_stat->force_pause_req = remaining;
+		spin_unlock(&core_ctl_state_lock);
+		spin_unlock_irqrestore(&core_ctl_pause_lock, flags);
 		cpu_hotplug_enable();
+		return 0;
+	}
+	spin_unlock(&core_ctl_state_lock);
+
+	ret = is_pause ? sched_pause_cpu(cpu) : sched_resume_cpu(cpu);
+	spin_lock(&core_ctl_state_lock);
+	if (ret >= 0) {
 		if (is_pause) {
-			pr_info("[Core Force Pause] Pause request fail ret=%d, cpu=%d, paused=0x%lx, online=0x%lx, act=0x%lx, req[%d]=%u\n",
-				ret, cpu, cpu_pause_mask->bits[0], cpu_online_mask->bits[0],
-				cpu_active_mask->bits[0], cpu, cpu_stat->force_pause_req);
+			if (cpu_stat->paused_by_cc) {
+				cpu_stat->paused_by_cc = false;
+				cluster->nr_paused_cpus--;
+			}
+			cpumask_set_cpu(cpu, &cpu_force_pause_mask);
+			cpu_stat->force_pause_req |= request_mask;
 		} else {
-			pr_info("[Core Force Pause] Resume request fail ret=%d, cpu=%d, paused=0x%lx, online=0x%lx, act=0x%lx, req[%d]=%u\n",
-				ret, cpu, cpu_pause_mask->bits[0], cpu_online_mask->bits[0],
-				cpu_active_mask->bits[0], cpu, cpu_stat->force_pause_req);
+			cpumask_clear_cpu(cpu, &cpu_force_pause_mask);
+			cpu_stat->force_pause_req &= ~request_mask;
 		}
-		return ret;
+		cpu_stat->force_paused = is_pause;
+		cluster->active_cpus = get_active_cpu_count(cluster);
 	}
-
-	/* success or already pause/resume, update cpu state */
-	spin_lock_irqsave(&core_ctl_state_lock, flags);
-	cpu_stat->force_paused = is_pause;
-
-	if (is_pause) {
-		/* Handle conflict with original policy */
-		if (cpu_stat->paused_by_cc) {
-			cpu_stat->paused_by_cc = false;
-			cluster->nr_paused_cpus--;
-		}
-		cpumask_set_cpu(cpu, &cpu_force_pause_mask);
-		cpu_stat->force_pause_req |= request_mask;
-	} else {
-		cpumask_clear_cpu(cpu, &cpu_force_pause_mask);
-		cpu_stat->force_pause_req &= ~request_mask;
-	}
-
-	cluster->active_cpus = get_active_cpu_count(cluster);
-	spin_unlock_irqrestore(&core_ctl_state_lock, flags);
+	remaining = cpu_stat->force_pause_req;
+	spin_unlock(&core_ctl_state_lock);
+	spin_unlock_irqrestore(&core_ctl_pause_lock, flags);
 	cpu_hotplug_enable();
 
-	if (is_pause) {
-		if (ret) {
-			pr_info("[Core Force Pause] Already Pause: cpu=%d, paused=0x%lx, online=0x%lx, act=0x%lx, req[%d]=%u\n",
-				cpu, cpu_pause_mask->bits[0], cpu_online_mask->bits[0],
-				cpu_active_mask->bits[0], cpu, cpu_stat->force_pause_req);
-		} else {
-			pr_info("[Core Force Pause] Pause success: cpu=%d, paused=0x%lx, online=0x%lx, act=0x%lx, req[%d]=%u\n",
-				cpu, cpu_pause_mask->bits[0], cpu_online_mask->bits[0],
-				cpu_active_mask->bits[0], cpu, cpu_stat->force_pause_req);
-		}
-	} else {
-		if (ret) {
-			pr_info("[Core Force Pause] Already Resume: cpu=%d, paused=0x%lx, online=0x%lx, act=0x%lx, req[%d]=%u\n",
-				cpu, cpu_pause_mask->bits[0], cpu_online_mask->bits[0],
-				cpu_active_mask->bits[0], cpu, cpu_stat->force_pause_req);
-		} else {
-			pr_info("[Core Force Pause] Resume success: cpu=%d, paused=0x%lx, online=0x%lx, act=0x%lx, req[%d]=%u\n",
-				cpu, cpu_pause_mask->bits[0], cpu_online_mask->bits[0],
-				cpu_active_mask->bits[0], cpu, cpu_stat->force_pause_req);
-		}
-	}
+	pr_info("[Core Force Pause] %s cpu=%u ret=%d paused=0x%lx online=0x%lx act=0x%lx req=%u\n",
+		is_pause ? "Pause" : "Resume", cpu, ret, cpu_pause_mask->bits[0],
+		cpu_online_mask->bits[0], cpu_active_mask->bits[0], remaining);
+	if (ret < 0)
+		return ret;
 
 	core_ctl_call_notifier(cpu, is_pause);
 	core_ctl_cpu_request_trace();
@@ -2375,9 +2343,7 @@ static struct cpumask try_to_pause(struct cluster_data *cluster, int need)
 {
 	unsigned long flags;
 	unsigned int num_cpus = cluster->num_cpus;
-	unsigned int nr_paused = 0;
 	int cpu;
-	bool success;
 	bool check_not_prefer = cluster->nr_not_preferred_cpus;
 	bool check_busy = true;
 	int ret = 0;
@@ -2386,12 +2352,10 @@ static struct cpumask try_to_pause(struct cluster_data *cluster, int need)
 	cpumask_clear(&cpu_pause_res);
 
 again:
-	nr_paused = 0;
 	spin_lock_irqsave(&core_ctl_state_lock, flags);
 	for (cpu = nr_cpu_ids-1; cpu >= 0; cpu--) {
 		struct cpu_data *c;
 
-		success = false;
 		if (!cpumask_test_cpu(cpu, &cluster->cpu_mask))
 			continue;
 
@@ -2424,32 +2388,18 @@ again:
 
 		spin_unlock_irqrestore(&core_ctl_state_lock, flags);
 		core_ctl_debug("%s: Trying to pause CPU%u\n", TAG, c->cpu);
-		ret = core_ctl_pause_cpu(cpu);
+		ret = core_ctl_policy_pause(cpu, true);
 		if (ret < 0){
 			core_ctl_debug("%s Unable to pause CPU%u err=%d\n", TAG, c->cpu, ret);
 		} else if (!ret) {
-			success = true;
 			cpumask_set_cpu(c->cpu, &cpu_pause_res);
 			core_ctl_call_notifier(cpu, 1);
-			nr_paused++;
 		} else {
 			cpumask_set_cpu(c->cpu, &cpu_pause_res);
 			core_ctl_debug("%s Unable to pause CPU%u already paused\n", TAG, c->cpu);
 		}
 		spin_lock_irqsave(&core_ctl_state_lock, flags);
-		if (success) {
-			/* check again, prevent a seldom racing issue */
-			if (cpu_online(c->cpu))
-				c->paused_by_cc = true;
-			else {
-				nr_paused--;
-				pr_info("%s: Pause failed because cpu#%d is offline. ",
-					TAG, c->cpu);
-			}
-		}
-		cluster->active_cpus = get_active_cpu_count(cluster);
 	}
-	cluster->nr_paused_cpus += nr_paused;
 	spin_unlock_irqrestore(&core_ctl_state_lock, flags);
 	/*
 	 * If the number of not prefer CPUs is not
@@ -2469,21 +2419,17 @@ static struct cpumask try_to_resume(struct cluster_data *cluster, int need)
 {
 	unsigned long flags;
 	unsigned int num_cpus = cluster->num_cpus, cpu;
-	unsigned int nr_resumed = 0;
 	bool check_not_prefer = cluster->nr_not_preferred_cpus;
-	bool success;
 	int ret = 0;
 	struct cpumask cpu_resume_res;
 
 	cpumask_clear(&cpu_resume_res);
 
 again:
-	nr_resumed = 0;
 	spin_lock_irqsave(&core_ctl_state_lock, flags);
 	for_each_cpu(cpu, &cluster->cpu_mask) {
 		struct cpu_data *c;
 
-		success = false;
 		if (!num_cpus--)
 			break;
 
@@ -2511,24 +2457,18 @@ again:
 		spin_unlock_irqrestore(&core_ctl_state_lock, flags);
 
 		core_ctl_debug("%s: Trying to resume CPU%u\n", TAG, c->cpu);
-		ret = core_ctl_resume_cpu(cpu);
+		ret = core_ctl_policy_pause(cpu, false);
 		if (ret < 0){
 			core_ctl_debug("%s Unable to resume CPU%u err=%d\n", TAG, c->cpu, ret);
 		} else if (!ret) {
-			success = true;
 			cpumask_set_cpu(c->cpu, &cpu_resume_res);
 			core_ctl_call_notifier(cpu, 0);
-			nr_resumed++;
 		} else {
 			cpumask_set_cpu(c->cpu, &cpu_resume_res);
 			core_ctl_debug("%s: Unable to resume CPU%u already resumed\n", TAG, c->cpu);
 		}
 		spin_lock_irqsave(&core_ctl_state_lock, flags);
-		if (success)
-			c->paused_by_cc = false;
-		cluster->active_cpus = get_active_cpu_count(cluster);
 	}
-	cluster->nr_paused_cpus -= nr_resumed;
 	spin_unlock_irqrestore(&core_ctl_state_lock, flags);
 	/*
 	 * After un-isolated the number of prefer CPUs
