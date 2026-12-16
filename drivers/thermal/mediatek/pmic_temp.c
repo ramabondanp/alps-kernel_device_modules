@@ -277,7 +277,7 @@ static int mt6363_get_cali_data(struct device *dev, struct pmic_tz_data *tz_data
 	int i = 0;
 	struct pmic_tz_cali_data *cali_data = tz_data->cali_data;
 
-	cell_1 = devm_nvmem_cell_get(dev, "mt6363_e_data");
+	cell_1 = nvmem_cell_get(dev, "mt6363_e_data");
 	if (IS_ERR(cell_1)) {
 		dev_info(dev, "Error: Failed to get nvmem cell %s\n",
 			"mt6363_e_data");
@@ -387,7 +387,7 @@ static int mt6368_get_cali_data(struct device *dev, struct pmic_tz_data *tz_data
 	int i = 0;
 	struct pmic_tz_cali_data *cali_data = tz_data->cali_data;
 
-	cell_1 = devm_nvmem_cell_get(dev, "mt6368_e_data");
+	cell_1 = nvmem_cell_get(dev, "mt6368_e_data");
 	if (IS_ERR(cell_1)) {
 		dev_info(dev, "Error: Failed to get nvmem cell %s\n",
 			"mt6368_e_data");
