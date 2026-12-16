@@ -2341,6 +2341,12 @@ static int mtk_vcodec_dec_init(struct mtk_vcodec_ctx *ctx, struct mtk_q_data *q_
 void mtk_vdec_deinit_work(struct mtk_vcodec_ctx *ctx)
 {
 	flush_dec_work(ctx, VCODEC_WORK_INIT, false);
+	/*
+	 * Wait until the worker has dropped worker_lock after complete_all(),
+	 * so it cannot touch ctx while the caller tears it down.
+	 */
+	mutex_lock(&ctx->worker_lock);
+	mutex_unlock(&ctx->worker_lock);
 	if (!ctx->init_work_done) {
 		mtk_v4l2_debug(2, "[%d] no need deinit work", ctx->id);
 		return;
