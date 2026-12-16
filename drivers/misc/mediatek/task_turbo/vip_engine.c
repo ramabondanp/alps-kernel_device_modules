@@ -1983,7 +1983,7 @@ static int set_tdp(const char *buf, const struct kernel_param *kp)
 	if (sscanf(buf, "%d %d", &pid, &prio) != 2)
 		return -EINVAL;
 
-	if (pid <= 0 || pid > PID_MAX_DEFAULT)
+	if (pid <= 0 || pid >= PID_MAX_LIMIT)
 		return -EINVAL;
 
 	/*
