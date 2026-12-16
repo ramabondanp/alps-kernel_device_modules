@@ -67,13 +67,16 @@ static int ge_entry_release(struct inode *inode, struct file *file)
 	struct GEEntry *entry = file->private_data;
 
 	spin_lock_irqsave(&ge_entry_list_lock, flags);
-	list_del(&entry->ge_entry_list);
+	if (!list_empty(&entry->ge_entry_list))
+		list_del(&entry->ge_entry_list);
 	spin_unlock_irqrestore(&ge_entry_list_lock, flags);
 
 	/* remove object */
-	for (i = 0; i < entry->region_num; ++i)
-		kfree(entry->region_data[i]);
-	kfree(entry->region_sizes);
+	if (entry->region_data) {
+		for (i = 0; i < entry->region_num; ++i)
+			kfree(entry->region_data[i]);
+	}
+	kfree(entry->data);
 	kmem_cache_free(gPoolCache, entry);
 	return 0;
 }
@@ -119,6 +122,8 @@ int ged_ge_alloc(int region_num, uint32_t *region_sizes)
 		goto err_entry;
 	}
 
+	INIT_LIST_HEAD(&entry->ge_entry_list);
+
 	fd = entry->alloc_fd = get_unused_fd_flags(O_CLOEXEC);
 
 	if (entry->alloc_fd < 0) {
@@ -145,7 +150,7 @@ int ged_ge_alloc(int region_num, uint32_t *region_sizes)
 	if (!entry->data) {
 		GED_PDEBUG("alloc data fail, size:%zu\n",
 			sizeof(void *) * region_num);
-		goto err_kmalloc;
+		goto err_file;
 	}
 	entry->region_sizes = (uint32_t *)entry->data;
 	entry->region_data = (uint32_t **)(entry->region_sizes + region_num);
@@ -155,7 +160,7 @@ int ged_ge_alloc(int region_num, uint32_t *region_sizes)
 			region_sizes[i] > GE_MAX_REGION_SIZE) {
 			GED_PDEBUG("check size fail region_sizes[%d]:%u\n",
 				i, region_sizes[i]);
-			goto err_parameter;
+			goto err_file;
 		}
 		entry->region_sizes[i] = region_sizes[i];
 	}
@@ -170,9 +175,11 @@ int ged_ge_alloc(int region_num, uint32_t *region_sizes)
 
 	return fd;
 
-err_parameter:
-	kfree(entry->data);
-err_kmalloc:
+err_file:
+	put_unused_fd(entry->alloc_fd);
+	fput(entry->file);
+	return -1;
+
 err_entry_file:
 	put_unused_fd(entry->alloc_fd);
 err_fd:
