@@ -122,8 +122,11 @@ static void migrate_tasks(struct rq *dead_rq, struct rq_flags *rf)
 		 * A higher-priority sched class may enqueue a task while the
 		 * rq lock is dropped during balance; retry the pick.
 		 */
-		if (unlikely(next == RETRY_TASK))
+		if (unlikely(next == RETRY_TASK)) {
+			if (!(rq->clock_update_flags & RQCF_UPDATED))
+				update_rq_clock(rq);
 			continue;
+		}
 
 		/*
 		 * Should never happen as idle class guarantees a task. If it
