@@ -680,8 +680,7 @@ static void sched_attr_work_func(struct work_struct *work)
 			uclamp_eff_value(sched_work->task, UCLAMP_MAX) == sched_work->attr.sched_util_max) {
 		trace_binder_uclamp_set(sched_work->task->pid,
 			sched_work->attr.sched_util_max, sched_work->attr.sched_util_min, 1);
-		kfree(sched_work);
-		return;
+		goto out;
 	}
 	ret = sched_setattr_nocheck(sched_work->task, &sched_work->attr);
 	trace_binder_uclamp_set(sched_work->task->pid,
@@ -709,6 +708,9 @@ static void sched_attr_work_func(struct work_struct *work)
 			break;
 		}
 	}
+out:
+	/* Pairs with the get_task_struct() in set_sched_attr_non_blocking(). */
+	put_task_struct(sched_work->task);
 	kfree(sched_work);
 }
 
@@ -720,11 +722,16 @@ void set_sched_attr_non_blocking(struct task_struct *task, const struct sched_at
 	if(!sched_work)
 		return;
 
+	/* The work item owns a reference until sched_attr_work_func() runs. */
+	get_task_struct(task);
 	INIT_WORK(&sched_work->work, sched_attr_work_func);
 	sched_work->task = task;
 	sched_work->toSet = toSet;
 	memcpy(&sched_work->attr, attr, sizeof(struct sched_attr));
-	queue_work(uclamp_wq, &sched_work->work);
+	if (!queue_work(uclamp_wq, &sched_work->work)) {
+		put_task_struct(task);
+		kfree(sched_work);
+	}
 }
 
 static void doUclamp(struct task_struct *to, int max, int min, int toSet)
