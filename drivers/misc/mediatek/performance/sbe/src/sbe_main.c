@@ -6,6 +6,7 @@
 #include <linux/module.h>
 #include <linux/slab.h>
 #include <linux/kthread.h>
+#include <linux/vmalloc.h>
 #if IS_ENABLED(CONFIG_MTK_GPU_SUPPORT)
 #include "ged_kpi.h"
 #endif
@@ -224,7 +225,7 @@ static void __sbe_receive_frame_end(struct sbe_render_info *f_render,
 	unsigned long long t_enqueue_end   = 0;
 
 	if (get_sbe_extra_sub_en_deque_enable()) {
-		fpsgo_render_info = kcalloc(FPSGO_MAX_RENDER_INFO_SIZE, sizeof(struct render_frame_info), GFP_KERNEL);
+		fpsgo_render_info = vzalloc(sizeof(struct render_frame_info) * FPSGO_MAX_RENDER_INFO_SIZE);
 		if (!fpsgo_render_info) {
 			fpsgo_other2xgf_calculate_dep(f_render->pid, f_render->buffer_id,
 				&local_raw, &local_ema, &enq_running_time,
@@ -245,7 +246,7 @@ static void __sbe_receive_frame_end(struct sbe_render_info *f_render,
 					break;
 				}
 			}
-			kfree(fpsgo_render_info);
+			vfree(fpsgo_render_info);
 		}
 
 		if (find_match_render
