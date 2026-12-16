@@ -2881,6 +2881,13 @@ static void vb2ops_venc_buf_finish(struct vb2_buffer *vb)
 		mtkbuf->frm_buf.adab_dma = NULL;
 	}
 
+	if (!IS_ERR_OR_NULL(mtkbuf->frm_buf.qprects_dma)) {
+		mtk_v4l2_debug(2, "dma_buf_put qprects_dma=%p, DMA=%pad",
+			mtkbuf->frm_buf.qprects_dma, &mtkbuf->frm_buf.qprects_dma_addr);
+		dma_buf_put(mtkbuf->frm_buf.qprects_dma);
+		mtkbuf->frm_buf.qprects_dma = NULL;
+	}
+
 	vcodec_trace_end();
 }
 
