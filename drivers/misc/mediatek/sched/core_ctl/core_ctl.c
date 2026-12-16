@@ -1278,14 +1278,15 @@ int core_ctl_force_pause_request(unsigned int cpu, bool is_pause,
 	spin_unlock_irqrestore(&core_ctl_state_lock, flags);
 
 	if (is_pause) {
-		test_req_mask = force_paused_req | request_mask;
 		ret = core_ctl_pause_cpu(cpu);
 	} else {
 		test_req_mask = force_paused_req & (~request_mask);
 		if (test_req_mask == 0)
 			ret = core_ctl_resume_cpu(cpu);
 		else {
-			cpu_stat->force_pause_req = test_req_mask;
+			spin_lock_irqsave(&core_ctl_state_lock, flags);
+			cpu_stat->force_pause_req &= ~request_mask;
+			spin_unlock_irqrestore(&core_ctl_state_lock, flags);
 			cpu_hotplug_enable();
 			pr_info("[Core Force Pause] others still need paused CPU#%d, paused=0x%lx, online=0x%lx, act=0x%lx, req[%d]=%u\n",
 				cpu, cpu_pause_mask->bits[0], cpu_online_mask->bits[0],
@@ -1320,11 +1321,13 @@ int core_ctl_force_pause_request(unsigned int cpu, bool is_pause,
 			cluster->nr_paused_cpus--;
 		}
 		cpumask_set_cpu(cpu, &cpu_force_pause_mask);
-	} else
+		cpu_stat->force_pause_req |= request_mask;
+	} else {
 		cpumask_clear_cpu(cpu, &cpu_force_pause_mask);
+		cpu_stat->force_pause_req &= ~request_mask;
+	}
 
 	cluster->active_cpus = get_active_cpu_count(cluster);
-	cpu_stat->force_pause_req = test_req_mask;
 	spin_unlock_irqrestore(&core_ctl_state_lock, flags);
 	cpu_hotplug_enable();
 
