@@ -93,7 +93,12 @@ _mgq_proc_write(struct file *file, const char __user *buffer,
 
 	mutex_lock(&g_GPU_BM_lock);
 
-	if (!kstrtoint(buf, 10, &mode)) {
+	if (kstrtoint(buf, 10, &mode)) {
+		pr_info("@%s: invalid input: %s\n", __func__, buf);
+		goto out_unlock;
+	}
+
+	{
 		pr_info("@%s: mode: %d\n", __func__, mode);
 
 		if (mode == GPU_BW_SPORT_MODE) {
@@ -139,6 +144,7 @@ _mgq_proc_write(struct file *file, const char __user *buffer,
 	else
 		gpu_info_buf->freq = g_mode;
 
+out_unlock:
 	mutex_unlock(&g_GPU_BM_lock);
 
 	return count;
