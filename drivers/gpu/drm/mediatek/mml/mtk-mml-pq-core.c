@@ -324,23 +324,68 @@ s32 mml_pq_task_create(struct mml_task *task)
 	pq_task->aal_readback.readback_data.pipe0_hist =
 		kzalloc(sizeof(u32)*(AAL_HIST_NUM + AAL_DUAL_INFO_NUM),
 		GFP_KERNEL);
+	if (unlikely(!pq_task->aal_readback.readback_data.pipe0_hist)) {
+		mml_pq_err("%s: jobid[%d] alloc aal pipe0_hist failed",
+			__func__, task->job.jobid);
+		ret = -ENOMEM;
+		goto err_cleanup_hist;
+	}
+
 	pq_task->aal_readback.readback_data.pipe1_hist =
 		kzalloc(sizeof(u32)*(AAL_HIST_NUM + AAL_DUAL_INFO_NUM),
 		GFP_KERNEL);
+	if (unlikely(!pq_task->aal_readback.readback_data.pipe1_hist)) {
+		mml_pq_err("%s: jobid[%d] alloc aal pipe1_hist failed",
+			__func__, task->job.jobid);
+		ret = -ENOMEM;
+		goto err_cleanup_hist;
+	}
+
 	if (dev_data[0]->hdr_histogram_bin == 128) {
 		pq_task->hdr_readback.readback_data.pipe0_hist =
-			kzalloc(sizeof(u32)*HDR_HIST_128_NUM, GFP_KERNEL);
-		pq_task->hdr_readback.readback_data.pipe1_hist =
 			kzalloc(sizeof(u32)*HDR_HIST_128_NUM, GFP_KERNEL);
 	} else {
 		pq_task->hdr_readback.readback_data.pipe0_hist =
 			kzalloc(sizeof(u32)*HDR_HIST_NUM, GFP_KERNEL);
+	}
+	if (unlikely(!pq_task->hdr_readback.readback_data.pipe0_hist)) {
+		mml_pq_err("%s: jobid[%d] alloc hdr pipe0_hist failed",
+			__func__, task->job.jobid);
+		ret = -ENOMEM;
+		goto err_cleanup_hist;
+	}
+
+	if (dev_data[0]->hdr_histogram_bin == 128) {
+		pq_task->hdr_readback.readback_data.pipe1_hist =
+			kzalloc(sizeof(u32)*HDR_HIST_128_NUM, GFP_KERNEL);
+	} else {
 		pq_task->hdr_readback.readback_data.pipe1_hist =
 			kzalloc(sizeof(u32)*HDR_HIST_NUM, GFP_KERNEL);
+	}
+	if (unlikely(!pq_task->hdr_readback.readback_data.pipe1_hist)) {
+		mml_pq_err("%s: jobid[%d] alloc hdr pipe1_hist failed",
+			__func__, task->job.jobid);
+		ret = -ENOMEM;
+		goto err_cleanup_hist;
 	}
 
 	init_completion(&pq_task->hdr_curve_ready[0]);
 	init_completion(&pq_task->hdr_curve_ready[1]);
+
+	goto exit;
+
+err_cleanup_hist:
+	kfree(pq_task->aal_readback.readback_data.pipe0_hist);
+	kfree(pq_task->aal_readback.readback_data.pipe1_hist);
+	kfree(pq_task->hdr_readback.readback_data.pipe0_hist);
+	kfree(pq_task->hdr_readback.readback_data.pipe1_hist);
+	kfree(pq_task->wrot_callback.frame_data);
+	kfree(pq_task->hdr_readback.frame_data);
+	kfree(pq_task->aal_readback.frame_data);
+	kfree(pq_task->comp_config.frame_data);
+	kfree(pq_task->tile_init.frame_data);
+	kfree(pq_task);
+	task->pq_task = NULL;
 
 exit:
 	mml_pq_trace_ex_end();
