@@ -212,10 +212,14 @@ static long ged_dispatch(struct file *pFile,
 	int ret = -EFAULT;
 	void *pvIn = NULL, *pvOut = NULL;
 
-	/* We make sure the both size are GE 0 integer.
+	/* We make sure the both buffer sizes are positive and bounded;
+	 * they come from userspace, so reject anything larger than the
+	 * biggest payload a bridge command can carry.
 	 */
 	if (psBridgePackageKM->i32InBufferSize > 0 &&
-		psBridgePackageKM->i32OutBufferSize > 0) {
+		psBridgePackageKM->i32InBufferSize <= GED_BRIDGE_BUFFER_SIZE &&
+		psBridgePackageKM->i32OutBufferSize > 0 &&
+		psBridgePackageKM->i32OutBufferSize <= GED_BRIDGE_BUFFER_SIZE) {
 		int32_t inputBufferSize =
 				psBridgePackageKM->i32InBufferSize;
 

@@ -14,6 +14,10 @@
  */
 #define GE_ALLOC_STRUCT_NUM 22
 #define GE_MAX_REGION_SIZE 8192
+/* Largest payload a bridge command can carry: a GE_SET/GE_GET header
+ * (16 bytes) plus one full GE region.
+ */
+#define GED_BRIDGE_BUFFER_SIZE (16 + GE_MAX_REGION_SIZE)
 
 GED_ERROR ged_ge_init(void);
 int ged_ge_exit(void);
