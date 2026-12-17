@@ -18070,7 +18070,7 @@ void mtk_drm_layer_dispatch_to_dual_pipe(
 	int right_bg = w/2;
 	int roi_w = w;
 	unsigned int right_start, layer_end;
-	bool ends_at_split;
+	bool ends_at_split, use_rsz_output;
 	struct mtk_crtc_state *crtc_state = NULL;
 	struct mtk_ddp_comp *comp = NULL;
 	struct mtk_ddp_comp *blender_comp = NULL;
@@ -18168,8 +18168,10 @@ void mtk_drm_layer_dispatch_to_dual_pipe(
 	else if (plane_state_l->pending.width > left_bg)
 		plane_state_l->pending.width = left_bg;
 
-	if ((plane_state->comp_state.layer_caps & MTK_DISP_RSZ_LAYER) &&
-		crtc_state) {
+	/* MT6895 positions the scaled ROI in the downstream OVL LC. */
+	use_rsz_output = mmsys_id != MMSYS_MT6895 && crtc_state &&
+			 (plane_state->comp_state.layer_caps & MTK_DISP_RSZ_LAYER);
+	if (use_rsz_output) {
 		plane_state_l->pending.dst_roi = crtc_state->rsz_param[0].out_len |
 						 crtc_state->rsz_dst_roi.height << 16;
 		plane_state_l->pending.offset = crtc_state->rsz_dst_roi.y << 16 |
@@ -18253,8 +18255,7 @@ void mtk_drm_layer_dispatch_to_dual_pipe(
 	else if (plane_state_r->pending.width > right_bg)
 		plane_state_r->pending.width = right_bg;
 
-	if ((plane_state->comp_state.layer_caps & MTK_DISP_RSZ_LAYER) &&
-		crtc_state) {
+	if (use_rsz_output) {
 		plane_state_r->pending.dst_roi = crtc_state->rsz_param[1].out_len |
 						crtc_state->rsz_dst_roi.height << 16;
 		plane_state_r->pending.offset = crtc_state->rsz_param[1].out_x |
