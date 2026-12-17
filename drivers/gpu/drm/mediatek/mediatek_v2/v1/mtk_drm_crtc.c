@@ -18069,6 +18069,8 @@ void mtk_drm_layer_dispatch_to_dual_pipe(
 	int left_bg = w/2;
 	int right_bg = w/2;
 	int roi_w = w;
+	unsigned int right_start, layer_end;
+	bool ends_at_split;
 	struct mtk_crtc_state *crtc_state = NULL;
 	struct mtk_ddp_comp *comp = NULL;
 	struct mtk_ddp_comp *blender_comp = NULL;
@@ -18214,23 +18216,37 @@ void mtk_drm_layer_dispatch_to_dual_pipe(
 			dual_pipe_comp_mapping(mmsys_id, plane_state->comp_state.comp_id);
 	}
 
-	plane_state_r->pending.width +=	plane_state_r->pending.dst_x - (roi_w - right_bg);
-
-	if (plane_state_r->pending.width > plane_state->pending.width)
-		plane_state_r->pending.width = plane_state->pending.width;
-
-	plane_state_r->pending.dst_x +=
-		plane_state->pending.width - plane_state_r->pending.width - (roi_w - right_bg);
-
-	plane_state_r->pending.src_x +=
-		plane_state->pending.width - plane_state_r->pending.width;
-
-	if ((roi_w - right_bg) > (plane_state->pending.width + plane_state->pending.dst_x)) {
+	right_start = roi_w - right_bg;
+	layer_end = plane_state->pending.dst_x + plane_state->pending.width;
+	/* The end is exclusive. Preserve zero-width PQ_OUT_SIZE inputs. */
+	ends_at_split = plane_state->pending.width && layer_end == right_start;
+	if (layer_end < right_start || ends_at_split) {
 		plane_state_r->pending.dst_x = 0;
 		plane_state_r->pending.width = 0;
 		plane_state_r->pending.height = 0;
 		plane_state_r->pending.enable = 0;
+	} else if (plane_state->pending.dst_x < right_start) {
+		plane_state_r->pending.src_x += right_start - plane_state->pending.dst_x;
+		plane_state_r->pending.dst_x = 0;
+		plane_state_r->pending.width = layer_end - right_start;
+	} else {
+		plane_state_r->pending.dst_x -= right_start;
 	}
+
+	if (ends_at_split && plane_state->pending.enable && crtc_state &&
+	    mmsys_id == MMSYS_MT6895)
+		pr_info_ratelimited("[DISP] ovl_split seq=%llu comp=%u/%u layer=%u ext=%d mml=%d x=%u w=%u split=%u L=%ux%u/%d R=%ux%u/%d\n",
+				    crtc_state->prop_val[CRTC_PROP_OVL_DSI_SEQ],
+				    plane_state_l->comp_state.comp_id,
+				    plane_state_r->comp_state.comp_id,
+				    plane_state->comp_state.lye_id,
+				    plane_state->comp_state.ext_lye_id,
+				    plane_state->pending.mml_mode,
+				    plane_state->pending.dst_x, plane_state->pending.width,
+				    right_start, plane_state_l->pending.width,
+				    plane_state_l->pending.height, plane_state_l->pending.enable,
+				    plane_state_r->pending.width, plane_state_r->pending.height,
+				    plane_state_r->pending.enable);
 
 	if (plane_state_r->pending.width == 0)
 		plane_state_r->pending.height = 0;
