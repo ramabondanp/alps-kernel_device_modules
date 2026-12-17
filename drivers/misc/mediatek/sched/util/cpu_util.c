@@ -72,19 +72,28 @@ EXPORT_SYMBOL_GPL(mtk_cpu_util_cfs_boost);
 /* modified from kmainline cpu_util() */
 unsigned long mtk_cpu_util_next(int cpu, struct task_struct *p, int dst_cpu, int boost)
 {
+	bool add_task = p && dst_cpu == cpu && task_cpu(p) != cpu;
+	bool sub_task = p && dst_cpu != cpu && task_cpu(p) == cpu;
+	bool boost_enabled = is_runnable_boost_enable();
 	struct cfs_rq *cfs_rq = &cpu_rq(cpu)->cfs;
 	unsigned long util = READ_ONCE(cfs_rq->avg.util_avg);
-	unsigned long runnable;
 
-	if (is_runnable_boost_enable() && boost) {
-		runnable = READ_ONCE(cfs_rq->avg.runnable_avg);
+	/* Account for migration in each PELT signal before applying the boost. */
+	if (add_task)
+		util += task_util(p);
+	else if (sub_task)
+		lsub_positive(&util, task_util(p));
+
+	if (boost_enabled && boost) {
+		unsigned long runnable = READ_ONCE(cfs_rq->avg.runnable_avg);
+
+		if (add_task)
+			runnable += task_runnable(p);
+		else if (sub_task)
+			lsub_positive(&runnable, task_runnable(p));
+
 		util = max(util, runnable);
 	}
-
-	if (p && task_cpu(p) == cpu && dst_cpu != cpu)
-		lsub_positive(&util, task_util(p));
-	else if (p && task_cpu(p) != cpu && dst_cpu == cpu)
-		util += task_util(p);
 
 	if (sched_feat(UTIL_EST) && is_util_est_enable()) {
 		unsigned long util_est;
@@ -100,8 +109,10 @@ unsigned long mtk_cpu_util_next(int cpu, struct task_struct *p, int dst_cpu, int
 	}
 
 	if (trace_sched_runnable_boost_enabled())
-		trace_sched_runnable_boost(is_runnable_boost_enable(), boost, cfs_rq->avg.util_avg,
-				cfs_rq->avg.util_est, runnable, util);
+		trace_sched_runnable_boost(boost_enabled, boost,
+					   READ_ONCE(cfs_rq->avg.util_avg),
+					   READ_ONCE(cfs_rq->avg.util_est),
+					   READ_ONCE(cfs_rq->avg.runnable_avg), util);
 
 	return min(util, arch_scale_cpu_capacity(cpu) + 1);
 }
