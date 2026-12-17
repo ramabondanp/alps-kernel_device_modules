@@ -62,10 +62,6 @@ struct cpufreq_mtk {
 	long sb_ch;
 };
 
-#ifndef CPUFREQ_ETERNAL
-#define CPUFREQ_ETERNAL (~0U)
-#endif
-
 static const u16 cpufreq_mtk_offsets[REG_ARRAY_SIZE] = {
 	[REG_FREQ_LUT_TABLE]	= 0x0,
 	[REG_FREQ_ENABLE]	= 0x84,
@@ -247,7 +243,7 @@ static int mtk_cpufreq_hw_cpu_init(struct cpufreq_policy *policy)
 	struct cpufreq_mtk *c;
 	struct pm_qos_request *qos_request;
 	int sig, pwr_hw = CPUFREQ_HW_STATUS | SVS_HW_STATUS;
-	unsigned int latency;
+	unsigned int latency_us;
 
 	qos_request = kzalloc(sizeof(*qos_request), GFP_KERNEL);
 	if (!qos_request)
@@ -265,13 +261,11 @@ static int mtk_cpufreq_hw_cpu_init(struct cpufreq_policy *policy)
 	policy->freq_table = c->table;
 	policy->driver_data = c;
 
-	latency = readl_relaxed(c->reg_bases[REG_FREQ_LATENCY]);
-	if (!latency)
-		latency = CPUFREQ_ETERNAL;
-
-	/* us convert to ns */
-	latency = latency & 0xFFFFU;
-	policy->cpuinfo.transition_latency = latency * 1000;
+	latency_us = readl_relaxed(c->reg_bases[REG_FREQ_LATENCY]) & GENMASK(15, 0);
+	if (latency_us)
+		policy->cpuinfo.transition_latency = latency_us * NSEC_PER_USEC;
+	else
+		policy->cpuinfo.transition_latency = CPUFREQ_DEFAULT_TRANSITION_LATENCY_NS;
 
 	policy->fast_switch_possible = true;
 
