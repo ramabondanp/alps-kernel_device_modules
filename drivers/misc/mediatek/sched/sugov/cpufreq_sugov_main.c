@@ -56,7 +56,6 @@ struct sugov_cpu {
 	u64			last_update;
 	unsigned long		util;
 	unsigned long		bw_min;
-	unsigned long		max;
 
 	/* The field below is for single-CPU policies only: */
 #if IS_ENABLED(CONFIG_NO_HZ_COMMON)
@@ -748,7 +747,6 @@ static void sugov_get_util_dpt_v2(struct sugov_cpu *sg_cpu, unsigned long boost,
 							min, max);
 
 	sg_cpu->bw_min = *min;
-	// sg_cpu->max = arch_scale_cpu_capacity(sg_cpu->cpu);
 	// sg_cpu->util = max(sg_cpu->util, boost); /* TODO: not sure how to apply io boost*/
 
 	sg_cpu->dpt_v2_cpu_util_local = cpu_util_local;
@@ -1068,7 +1066,7 @@ static void sugov_update_single_freq(struct update_util_data *hook, u64 time,
 			trace_sugov_ext_util(sg_cpu->cpu, sg_cpu->util, umin, umax, 0);
 		}
 
-		next_f = get_next_freq(sg_policy, sg_cpu->util, sg_cpu->max, umin, umax);
+		next_f = get_next_freq(sg_policy, sg_cpu->util, max_cap, umin, umax);
 
 		if (sugov_hold_freq(sg_cpu) && next_f < sg_policy->next_freq &&	!sg_policy->need_freq_update) {
 			next_f = sg_policy->next_freq;
