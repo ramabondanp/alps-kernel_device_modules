@@ -231,9 +231,11 @@ static bool sugov_should_update_freq(struct sugov_policy *sg_policy, u64 time)
 		 * This pairs with the write memory barrier in sugov_limits().
 		 */
 		smp_mb();
-
-		return true;
 	}
+
+	/* A policy limit change or a DL bandwidth increase needs a fresh target. */
+	if (sg_policy->need_freq_update)
+		return true;
 
 	/* No need to recalculate next freq for min_rate_limit_us
 	 * at least. However we might still decide to further rate
@@ -268,9 +270,11 @@ static int wl_cpu_cnt_cached;
 static bool sugov_update_next_freq(struct sugov_policy *sg_policy, u64 time,
 				   unsigned int next_freq)
 {
-	if (sugov_up_down_rate_limit(sg_policy, time, next_freq))
+	if (!sg_policy->need_freq_update &&
+	    sugov_up_down_rate_limit(sg_policy, time, next_freq))
 		return false;
 
+	/* CPUFreq clamps the raw MTK target later, even if it is unchanged. */
 	if (sg_policy->need_freq_update || wl_dsu_cnt_cached != wl_dsu_delay_ch_cnt ||
 		wl_cpu_cnt_cached != wl_cpu_delay_ch_cnt || enq_force_update_freq(sg_policy)) {
 		sg_policy->need_freq_update = false;
@@ -897,7 +901,7 @@ static unsigned long sugov_iowait_apply(struct sugov_cpu *sg_cpu, u64 time,
 static inline void ignore_dl_rate_limit(struct sugov_cpu *sg_cpu)
 {
 	if (cpu_bw_dl(cpu_rq(sg_cpu->cpu)) > sg_cpu->bw_min)
-		sg_cpu->sg_policy->limits_changed = true;
+		sg_cpu->sg_policy->need_freq_update = true;
 }
 
 #if IS_ENABLED(CONFIG_MTK_OPP_MIN)
