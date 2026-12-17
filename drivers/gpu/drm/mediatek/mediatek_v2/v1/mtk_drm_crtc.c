@@ -14,6 +14,7 @@
 #include <drm/drm_fourcc.h>
 #include <linux/clk.h>
 #include <linux/pm_runtime.h>
+#include <linux/ratelimit.h>
 #include <linux/mailbox_controller.h>
 #include <linux/of_address.h>
 #include <linux/of_platform.h>
@@ -389,6 +390,7 @@ static void mtk_drm_crtc_reset(struct drm_crtc *crtc)
 
 unsigned int mtk_drm_crtc_check_ovl_status(struct drm_crtc *crtc, struct mtk_cmdq_cb_data *cb_data)
 {
+	static DEFINE_RATELIMIT_STATE(underflow_dump, HZ, 1);
 	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
 	struct mtk_drm_private *priv = NULL;
 	priv = mtk_crtc->base.dev->dev_private;
@@ -402,6 +404,16 @@ unsigned int mtk_drm_crtc_check_ovl_status(struct drm_crtc *crtc, struct mtk_cmd
 			CRTC_MMP_MARK(id, ovl_status_err, ovl_status, 0);
 			DDPPR_ERR("%s CRTC%d ovl status error:0x%x\n", __func__, id, ovl_status);
 			mtk_dprec_snapshot();
+
+			/*
+			 * Full dumps hold the commit and CRTC locks before input
+			 * fence release. Sample only the primary MT6895 underflow
+			 * signature so additional fault bits still get a full dump.
+			 */
+			if (priv->data->mmsys_id == MMSYS_MT6895 && id == 0 &&
+			    ovl_status == (BIT(0) | BIT(2)) && !__ratelimit(&underflow_dump))
+				return ovl_status;
+
 			if (priv->data->mmsys_id == MMSYS_MT6985 ||
 				priv->data->mmsys_id == MMSYS_MT6989 ||
 				priv->data->mmsys_id == MMSYS_MT6885 ||
