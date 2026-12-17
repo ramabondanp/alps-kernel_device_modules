@@ -21160,11 +21160,17 @@ static void mtk_crtc_get_output_comp_name(struct mtk_drm_crtc *mtk_crtc,
 static void mtk_crtc_get_event_name(struct mtk_drm_crtc *mtk_crtc, char *buf,
 				    int buf_len, int event_id)
 {
+	struct mtk_drm_private *priv = mtk_crtc->base.dev->dev_private;
 	int crtc_id = 0, len = 0;
 	char output_comp[20];
 
 	/* TODO: remove hardcode comp event */
 	crtc_id = drm_crtc_index(&mtk_crtc->base);
+	/* MT6895 shares one primary CABC token between CMD and VDO. */
+	if (event_id == EVENT_VDO_CABC_EOF && crtc_id == 0 &&
+	    priv->data->mmsys_id == MMSYS_MT6895)
+		event_id = EVENT_CABC_EOF;
+
 	switch (event_id) {
 	case EVENT_STREAM_DIRTY:
 		len = snprintf(buf, buf_len, "disp_token_stream_dirty%d",

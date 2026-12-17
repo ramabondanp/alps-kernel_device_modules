@@ -9157,7 +9157,7 @@ int mtk_dsi_ddic_handler_write_by_gce(struct mtk_dsi *dsi,
 		mtk_dsi_start_vdo_mode(comp, handle);
 		mtk_disp_mutex_trigger(comp->mtk_crtc->mutex[0], handle);
 		mtk_dsi_trigger(comp, handle);
-		cmdq_pkt_wfe(handle,
+		cmdq_pkt_set_event(handle,
 			mtk_crtc->gce_obj.event[EVENT_VDO_CABC_EOF]);
 	}
 
@@ -12605,6 +12605,9 @@ static void mtk_dsi_vdo_timing_change(struct mtk_dsi *dsi,
 	/*Msync 2.0*/
 	unsigned int vfp_early_stop_value = 0;
 	struct mtk_drm_private *priv = (mtk_crtc->base).dev->dev_private;
+	int cabc = mtk_crtc->gce_obj.event[EVENT_VDO_CABC_EOF];
+	bool shared_cabc = cabc >= 0 && cabc == mtk_crtc->gce_obj.event[EVENT_CABC_EOF];
+	bool cabc_locked = false;
 	int index = 0;
 
 	DDPINFO("%s+\n", __func__);
@@ -12649,6 +12652,8 @@ static void mtk_dsi_vdo_timing_change(struct mtk_dsi *dsi,
 		 */
 		cmdq_pkt_wfe(handle,
 			     mtk_crtc->gce_obj.event[EVENT_CMD_EOF]);
+		if (shared_cabc)
+			cabc_locked = cmdq_pkt_wfe(handle, cabc) == 0;
 		/*1.1 send cmd: stop vdo mode*/
 		mtk_dsi_stop_vdo_mode(dsi, handle);
 		/* for crtc first enable,dyn fps fail*/
@@ -12717,6 +12722,8 @@ static void mtk_dsi_vdo_timing_change(struct mtk_dsi *dsi,
 			 */
 			cmdq_pkt_wfe(handle,
 				     mtk_crtc->gce_obj.event[EVENT_CMD_EOF]);
+			if (shared_cabc)
+				cabc_locked = cmdq_pkt_wfe(handle, cabc) == 0;
 			/*1.1 send cmd: stop vdo mode*/
 			mtk_dsi_stop_vdo_mode(dsi, handle);
 			/* for crtc first enable,dyn fps fail*/
@@ -12792,16 +12799,17 @@ static void mtk_dsi_vdo_timing_change(struct mtk_dsi *dsi,
 			 */
 			cmdq_pkt_clear_event(handle,
 					mtk_crtc->gce_obj.event[EVENT_CMD_EOF]);
-			/*set ESD_EOF
-			 * continue send ddic after we change fps
-			 */
-			cmdq_pkt_set_event(handle,
-					mtk_crtc->gce_obj.event[EVENT_VDO_CABC_EOF]);
+			if (!shared_cabc)
+				cmdq_pkt_set_event(handle, cabc);
 			/*1.4 send cmd: trigger*/
 			mtk_disp_mutex_trigger(comp->mtk_crtc->mutex[0], handle);
 			mtk_dsi_trigger(comp, handle);
 		}
 	}
+
+	/* Allow panel writes again only after the VDO restart trigger. */
+	if (cabc_locked)
+		cmdq_pkt_set_event(handle, cabc);
 
 	if (mtk_crtc->qos_ctx)
 		mtk_crtc->qos_ctx->last_mmclk_req_idx += 1;
