@@ -8,6 +8,7 @@
 #include <drm/drm_panel.h>
 #include <drm/drm_modes.h>
 #include <linux/delay.h>
+#include <linux/ktime.h>
 #include <drm/drm_connector.h>
 #include <drm/drm_device.h>
 
@@ -109,6 +110,9 @@ struct lcm {
 	struct gpio_desc *vddi_gpio;
 	struct regulator *vci_regulator;
 	struct regulator *dvdd_regulator;
+	ktime_t power_off_time;
+	bool dvdd_on;
+	bool vci_on;
 
 	int error;
 	bool prepared;
@@ -532,17 +536,17 @@ static int lcm_panel_init(struct lcm *ctx)
 		iris_reset();
 #endif
 	ctx->reset_gpio =
-		devm_gpiod_get(ctx->dev, "reset", GPIOD_OUT_LOW);
+		devm_gpiod_get(ctx->dev, "reset", GPIOD_OUT_HIGH);
 	if (IS_ERR(ctx->reset_gpio)) {
 		dev_err(ctx->dev, "%s: cannot get reset_gpio %ld\n",
 			__func__, PTR_ERR(ctx->reset_gpio));
 		return PTR_ERR(ctx->reset_gpio);
 	}
-	/* Urutan reset mengikuti driver panel vendor revisi A. */
+	/* SP20: two 2 ms pulses, then 35 ms before Iris light-up. */
 	gpiod_set_value(ctx->reset_gpio, 1);
-	mdelay(5);
+	usleep_range(2000, 2100);
 	gpiod_set_value(ctx->reset_gpio, 0);
-	mdelay(5);
+	usleep_range(2000, 2100);
 	gpiod_set_value(ctx->reset_gpio, 1);
 	devm_gpiod_put(ctx->dev, ctx->reset_gpio);
 	msleep(35);
@@ -566,8 +570,6 @@ static int lcm_panel_init(struct lcm *ctx)
 	pr_info("[LCM] %s end error=%d\n", __func__, ctx->error);
 	return ctx->error;
 }
-
-static int panel_ext_lcm_power_set(struct drm_panel *panel, int on);
 
 static int lcm_disable(struct drm_panel *panel)
 {
@@ -609,9 +611,6 @@ static int lcm_unprepare(struct drm_panel *panel)
 	ctx->error = 0;
 	ctx->prepared = false;
 
-	/* Rail dimatikan setelah panel di-sleep-in, sama seperti vendor. */
-	panel_ext_lcm_power_set(panel, 0);
-
 	return 0;
 }
 
@@ -623,18 +622,11 @@ static int lcm_prepare(struct drm_panel *panel)
 	if (ctx->prepared)
 		return 0;
 	pr_info("[LCM] %s enter prepared=%d\n", __func__, ctx->prepared);
-	/*
-	 * DRM revisi ini tidak punya callback lcm_power_set seperti modul
-	 * vendor, jadi rail vddi/dvdd/vci dinyalakan di sini sebelum panel
-	 * di-reset (urutan sama dengan log vendor: power_set 1 -> prepare).
-	 */
-	ret = panel_ext_lcm_power_set(panel, 1);
-	if (ret < 0)
-		return ret;
+	if (!ctx->dvdd_on || !ctx->vci_on)
+		return -EIO;
 
 	ret = lcm_panel_init(ctx);
 	if (ret < 0) {
-		panel_ext_lcm_power_set(panel, 0);
 		ctx->error = 0;
 		return ret;
 	}
@@ -732,95 +724,85 @@ static int panel_ext_reset(struct drm_panel *panel, int on)
 	return 0;
 }
 
-extern unsigned int jiffies_to_msecs(const unsigned long j);
-static unsigned long lcm_unprepare_time;
-static unsigned long lcm_prepare_time;
-static int panel_ext_lcm_power_set(struct drm_panel *panel, int on)
+/* The bootloader hands us a live panel. Own exactly one vote per rail. */
+static int rm69220_power_on(struct lcm *ctx)
 {
-	struct lcm *ctx = panel_to_lcm(panel);
-	int ret = 0;
+	s64 elapsed;
+	int ret;
 
-	pr_info("%s status=%d\n", __func__, on);
+	if (ctx->dvdd_on && ctx->vci_on)
+		return 0;
 
-	if (IS_ERR_OR_NULL(ctx->dvdd_regulator)) {
-		ctx->dvdd_regulator = devm_regulator_get(ctx->dev, "dvdd");
-		if (IS_ERR(ctx->dvdd_regulator)) {
-			ret = PTR_ERR(ctx->dvdd_regulator);
-			dev_err(ctx->dev, "<%s,%d> lcm dvdd get fail!ret[%d].\n", __func__, __LINE__, ret);
-			return ret;
-		}
-	}
+	elapsed = ktime_us_delta(ktime_get_boottime(), ctx->power_off_time);
+	if (elapsed < 7000)
+		usleep_range(7000 - elapsed, 7100 - elapsed);
 
-	if (IS_ERR_OR_NULL(ctx->vci_regulator)) {
-		ctx->vci_regulator = devm_regulator_get(ctx->dev, "vci");
-
-		if (IS_ERR(ctx->vci_regulator)) {
-			ret = PTR_ERR(ctx->vci_regulator);
-			dev_err(ctx->dev, "<%s,%d> lcm vci get fail!ret[%d].\n", __func__, __LINE__, ret);
-			return ret;
-		}
-	}
-
-	if (on) {
-		unsigned long time_diff = 0;
-
-		lcm_prepare_time = jiffies_to_msecs(jiffies);
-		time_diff = lcm_prepare_time - lcm_unprepare_time;
-		if (time_diff < 101)
-			mdelay(101 - time_diff);
-
-		ctx->vddi_gpio = devm_gpiod_get(ctx->dev, "vddi", GPIOD_OUT_HIGH);
-		if (IS_ERR(ctx->vddi_gpio))
-			return PTR_ERR(ctx->vddi_gpio);
-		gpiod_set_value(ctx->vddi_gpio, 1);
-		devm_gpiod_put(ctx->dev, ctx->vddi_gpio);
-		mdelay(2);
+	if (!ctx->dvdd_on) {
 		ret = regulator_set_voltage(ctx->dvdd_regulator, 1254000, 1254000);
-		if (ret < 0)
+		if (ret)
 			return ret;
 		ret = regulator_enable(ctx->dvdd_regulator);
-		if (ret < 0)
+		if (ret)
 			return ret;
-		mdelay(2);
-		ret = regulator_set_voltage(ctx->vci_regulator, 3000000, 3000000);
-		if (ret < 0)
-			goto err_disable_dvdd;
-		ret = regulator_enable(ctx->vci_regulator);
-		if (ret < 0)
-			goto err_disable_dvdd;
-	} else {
-		ctx->reset_gpio = devm_gpiod_get(ctx->dev, "reset", GPIOD_OUT_LOW);
-		if (!IS_ERR(ctx->reset_gpio)) {
-			gpiod_set_value(ctx->reset_gpio, 0);
-			devm_gpiod_put(ctx->dev, ctx->reset_gpio);
-		}
-		mdelay(5);
-#if IS_ENABLED(CONFIG_PXLW_IRIS)
-		if (iris_is_chip_supported())
-			iris_reset_off();
-#endif
-		ret = regulator_disable(ctx->vci_regulator);
-		if (ret < 0)
-			dev_err(ctx->dev, "<%s:%d>disable lcm vci error!ret[%d]\n", __func__, __LINE__, ret);
-		if (regulator_is_enabled(ctx->vci_regulator))
-			dev_err(ctx->dev, "<%s:%d>after disable, lcm vci still enable!ret[%d]\n", __func__, __LINE__, ret);
-		mdelay(2);
-		ret = regulator_disable(ctx->dvdd_regulator);
-		if (ret < 0)
-			dev_err(ctx->dev, "<%s:%d>disable lcm dvdd error!ret[%d]\n", __func__, __LINE__, ret);
-		if (regulator_is_enabled(ctx->dvdd_regulator))
-			dev_err(ctx->dev, "<%s:%d>after disable, lcm dvdd still enable!ret[%d]\n", __func__, __LINE__, ret);
-		mdelay(2);
-		/* Match stock RM69220: keep vddi-gpios high so Goodix GT9916 stays powered for screen-off FOD/DT2W */
-		lcm_unprepare_time = jiffies_to_msecs(jiffies);
+		ctx->dvdd_on = true;
+		usleep_range(5000, 5100);
 	}
-	return 0;
 
-err_disable_dvdd:
-	if (regulator_disable(ctx->dvdd_regulator))
-		dev_warn(ctx->dev, "cannot roll back dvdd after vci failure\n");
-	return ret;
+	ret = regulator_set_voltage(ctx->vci_regulator, 3000000, 3000000);
+	if (!ret)
+		ret = regulator_enable(ctx->vci_regulator);
+	if (ret) {
+		if (regulator_disable(ctx->dvdd_regulator)) {
+			dev_err(ctx->dev, "cannot roll back DVDD\n");
+		} else {
+			ctx->dvdd_on = false;
+			ctx->power_off_time = ktime_get_boottime();
+		}
+		return ret;
+	}
+	ctx->vci_on = true;
+	usleep_range(5000, 5100);
+	return 0;
 }
+
+static int rm69220_power_off(struct lcm *ctx)
+{
+	int ret;
+
+	if (!ctx->dvdd_on && !ctx->vci_on)
+		return 0;
+
+	/* DSI is now in ULPS. VDDI stays high for screen-off touch. */
+#if IS_ENABLED(CONFIG_PXLW_IRIS)
+	if (iris_is_chip_supported())
+		iris_reset_off();
+#endif
+	if (ctx->vci_on) {
+		ret = regulator_disable(ctx->vci_regulator);
+		if (ret)
+			return ret;
+		ctx->vci_on = false;
+		usleep_range(5000, 5100);
+	}
+	if (ctx->dvdd_on) {
+		ret = regulator_disable(ctx->dvdd_regulator);
+		if (ret)
+			return ret;
+		ctx->dvdd_on = false;
+		usleep_range(5000, 5100);
+	}
+	ctx->power_off_time = ktime_get_boottime();
+	return 0;
+}
+
+static int panel_ext_lcm_power_set(struct drm_panel *panel, bool on)
+{
+	struct lcm *ctx = panel_to_lcm(panel);
+
+	pr_info("%s status=%d\n", __func__, on);
+	return on ? rm69220_power_on(ctx) : rm69220_power_off(ctx);
+}
+
 static int panel_doze_enable(struct drm_panel *panel,
 			void *dsi, dcs_write_gce cb, void *handle)
 {
@@ -1283,6 +1265,7 @@ static int mtk_panel_ext_param_set(struct drm_panel *panel,
 
 static struct mtk_panel_funcs ext_funcs = {
 	.reset = panel_ext_reset,
+	.lcm_power_set = panel_ext_lcm_power_set,
 	.set_backlight_cmdq = lcm_setbacklight_cmdq,
 	.ext_param_set = mtk_panel_ext_param_set,
 #if IS_ENABLED(CONFIG_TRANSSION_DOZE_BRIGHTNESS_SUPPORT)
@@ -1501,6 +1484,8 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 	ret = lcm_regulator_power_init(ctx);
 	if (ret < 0)
 		return ret;
+	ctx->dvdd_on = true;
+	ctx->vci_on = true;
 
 	ctx->reset_gpio = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
 	if (IS_ERR(ctx->reset_gpio)) {
@@ -1552,7 +1537,8 @@ static void lcm_remove(struct mipi_dsi_device *dsi)
 		mtk_panel_detach(ext_ctx);
 		mtk_panel_remove(ext_ctx);
 	}
-
+	if (rm69220_power_off(ctx))
+		dev_warn(ctx->dev, "cannot release panel supplies\n");
 }
 
 static void lcm_shutdown(struct mipi_dsi_device *dsi)

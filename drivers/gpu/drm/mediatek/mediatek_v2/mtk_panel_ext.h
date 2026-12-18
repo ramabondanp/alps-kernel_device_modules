@@ -858,6 +858,8 @@ struct mtk_panel_funcs {
 		mtk_dsi_ddic_cmd cb, void *handle,
 		unsigned int x, unsigned int y, unsigned int w, unsigned int h,
 		struct mtk_dsi_cmd_option *cmd_opt);
+	/* Supplies that must bracket DSI PHY power, including ULPS entry. */
+	int (*lcm_power_set)(struct drm_panel *panel, bool on);
 };
 
 void mtk_panel_init(struct mtk_panel_ctx *ctx);
