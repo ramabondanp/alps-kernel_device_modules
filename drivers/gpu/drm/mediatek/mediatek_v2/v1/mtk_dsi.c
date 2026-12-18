@@ -5542,12 +5542,27 @@ static void check_panel_connection(struct drm_crtc *crtc, struct mtk_dsi *dsi)
 	}
 }
 
+static int mtk_dsi_panel_power(struct mtk_dsi *dsi, bool on)
+{
+	struct mtk_panel_ext *ext = dsi->ext;
+	int ret;
+
+	if (!dsi->panel || !ext || !ext->funcs || !ext->funcs->lcm_power_set)
+		return 0;
+
+	ret = ext->funcs->lcm_power_set(dsi->panel, on);
+	if (ret < 0)
+		dev_err(dsi->dev, "panel power %s failed: %d\n", on ? "on" : "off", ret);
+	return ret;
+}
+
 static void mtk_output_dsi_enable(struct mtk_dsi *dsi,
 	int force_lcm_update)
 {
 	int ret;
 	struct mtk_panel_ext *ext = dsi->ext;
 	bool new_doze_state = mtk_dsi_doze_state(dsi);
+	bool prepare_panel = (!dsi->doze_enabled && !dsi->pending_switch) || force_lcm_update;
 	struct drm_crtc *crtc = dsi->encoder.crtc;
 	struct mtk_drm_crtc *mtk_crtc = crtc ? to_mtk_crtc(crtc) : NULL;
 	struct mtk_crtc_state *mtk_state = (crtc && crtc->state) ?
@@ -5588,24 +5603,34 @@ static void mtk_output_dsi_enable(struct mtk_dsi *dsi,
 		goto out;
 	}
 
+	if (prepare_panel && mtk_dsi_panel_power(dsi, true) < 0)
+		goto out;
+
 	if (dsi->slave_dsi) {
 		ret = mtk_preconfig_dsi_enable(dsi->slave_dsi);
 		if (ret < 0) {
 			dev_err(dsi->dev, "config slave dsi fail: %d", ret);
-			goto out;
+			goto err_panel_power_off;
 		}
 	}
 
 	ret = mtk_preconfig_dsi_enable(dsi);
 	if (ret < 0) {
 		dev_err(dsi->dev, "config dsi fail: %d", ret);
-		goto out;
+		goto err_slave_power_off;
 	}
 
 	if (dsi->panel) {
 		DDP_PROFILE("[PROFILE] %s panel init start\n", __func__);
-		if ((!dsi->doze_enabled && !dsi->pending_switch) || force_lcm_update)
+		if (prepare_panel) {
 			drm_panel_prepare(dsi->panel);
+			/* drm_panel_prepare() returns void even on failure. */
+			if (ext && ext->funcs && ext->funcs->lcm_power_set &&
+			    !dsi->panel->prepared) {
+				dev_err(dsi->dev, "panel prepare failed\n");
+				goto err_dsi_power_off;
+			}
+		}
 		/*
 		 * for cmd v2 interface: panel init need to use callback
 		 * and drm_panel_prepare no need
@@ -5759,9 +5784,21 @@ out:
 	return;
 
 err_dsi_power_off:
+	mtk_dsi_enter_ulps(dsi, false);
+	mtk_dsi_disable(dsi);
 	mtk_dsi_stop(dsi);
 	mtk_dsi_poweroff(dsi);
-	mtk_vidle_force_power_ctrl_by_cpu(false);
+err_slave_power_off:
+	if (dsi->slave_dsi) {
+		mtk_dsi_enter_ulps(dsi->slave_dsi, false);
+		mtk_dsi_disable(dsi->slave_dsi);
+		mtk_dsi_stop(dsi->slave_dsi);
+		mtk_dsi_poweroff(dsi->slave_dsi);
+	}
+err_panel_power_off:
+	if (prepare_panel)
+		mtk_dsi_panel_power(dsi, false);
+	goto out;
 }
 
 static int mtk_dsi_stop_vdo_mode(struct mtk_dsi *dsi, void *handle);
@@ -5853,6 +5890,7 @@ static void mtk_output_dsi_disable(struct mtk_dsi *dsi, struct cmdq_pkt *cmdq_ha
 	struct mtk_drm_private *priv = crtc->dev->dev_private;
 	unsigned int crtc_idx = 0, tmp1 = 0, tmp2 = 0;
 	bool skip_panel_switch = mtk_dsi_skip_panel_switch(dsi);
+	bool unprepare_panel = (!new_doze_state && !skip_panel_switch) || force_lcm_update;
 
 	DDPINFO("%s+ doze_enabled:%d\n", __func__, new_doze_state);
 	if (!dsi->output_en)
@@ -5861,9 +5899,8 @@ static void mtk_output_dsi_disable(struct mtk_dsi *dsi, struct cmdq_pkt *cmdq_ha
 	mtk_drm_crtc_wait_blank(mtk_crtc);
 
 	/* 1. If not doze mode, turn off backlight */
-	if (dsi->panel && ((!new_doze_state && !skip_panel_switch) || force_lcm_update)) {
+	if (dsi->panel && unprepare_panel)
 		drm_panel_disable(dsi->panel);
-	}
 	dsi->pending_switch = skip_panel_switch;
 
 	crtc_idx = drm_crtc_index(crtc);
@@ -5909,7 +5946,7 @@ SKIP_WAIT_FRAME_DONE:
 
 	/* 3. turn off panel or set to doze mode */
 	if (dsi->panel) {
-		if ((!new_doze_state && !skip_panel_switch) || force_lcm_update) {
+		if (unprepare_panel) {
 			/*
 			 * for cmd v2 interface: panel deinit need to use callback
 			 * and drm_panel_unprepare no need
@@ -5963,6 +6000,9 @@ SKIP_WAIT_FRAME_DONE:
 		mtk_dsi_stop(dsi->slave_dsi);
 		mtk_dsi_poweroff(dsi->slave_dsi);
 	}
+	if (unprepare_panel)
+		mtk_dsi_panel_power(dsi, false);
+
 	dsi->output_en = false;
 	dsi->doze_enabled = new_doze_state;
 
