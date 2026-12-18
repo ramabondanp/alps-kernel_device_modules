@@ -11244,6 +11244,12 @@ void mtk_dsi_send_switch_cmd(struct mtk_dsi *dsi,
 		params = mtk_crtc->panel_ext->params;
 	else /* can't find panel ext information,stop */
 		return;
+
+#if defined(CONFIG_PXLW_IRIS)
+	/* SP20 selects the Iris timing before encoding the panel commands. */
+	if (iris_is_chip_supported())
+		iris_switch(mtk_crtc, dst_mode);
+#endif
 	if (dsi->slave_dsi)
 		mtk_dsi_enter_idle(dsi->slave_dsi, 0, false);
 	if (dsi->slave_dsi)
@@ -12725,7 +12731,7 @@ static void mtk_dsi_vdo_timing_change(struct mtk_dsi *dsi,
 
 		/*1.2 send cmd: send cmd*/
 		mtk_dsi_send_switch_cmd(dsi, handle, mtk_crtc, src_mode,
-					drm_mode_vrefresh(&adjusted_mode));
+					state->prop_val[CRTC_PROP_DISP_MODE_IDX]);
 		/*1.3 send cmd: start vdo mode*/
 		mtk_dsi_start_vdo_mode(comp, handle);
 		/*clear EOF
@@ -12831,7 +12837,7 @@ static void mtk_dsi_vdo_timing_change(struct mtk_dsi *dsi,
 			&& dsi->ext->params->change_fps_by_vfp_send_cmd) {
 			/*1.2 send cmd: send cmd*/
 			mtk_dsi_send_switch_cmd(dsi, handle, mtk_crtc, src_mode,
-						drm_mode_vrefresh(&adjusted_mode));
+						state->prop_val[CRTC_PROP_DISP_MODE_IDX]);
 			/*1.3 send cmd: start vdo mode*/
 			mtk_dsi_start_vdo_mode(comp, handle);
 			/*clear EOF
@@ -12862,11 +12868,6 @@ static void mtk_dsi_vdo_timing_change(struct mtk_dsi *dsi,
 	if (is_bdg_supported()) {
 		CRTC_MMP_MARK(index, mode_switch, 3, 0);
 	}
-#if defined(CONFIG_PXLW_IRIS)
-	if (iris_is_chip_supported())
-		iris_switch(mtk_crtc,
-			    state->prop_val[CRTC_PROP_DISP_MODE_IDX]);
-#endif
 }
 
 static void mtk_dsi_timing_change(struct mtk_dsi *dsi,
