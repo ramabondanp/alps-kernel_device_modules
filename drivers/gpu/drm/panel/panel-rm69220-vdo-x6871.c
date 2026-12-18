@@ -84,11 +84,11 @@ struct tran_panel_driver_params panel_driver_status = {0};
 
 static int g_aod_enable;
 static int g_hbm_enable;
-static unsigned int mapped_level = 0, input_brightness = 0, last_mapped_level;
-static char bl_dim[] = {0x53, 0x28};
+static unsigned int mapped_level, input_brightness;
+static bool restore_dim_speed;
+static bool aod_light_set;
 static unsigned int g_dim_enable;
 static unsigned int g_need_dim_enable;
-static unsigned int last_aod_level;
 #if LCM_MIPISWITCH_TE_DELAY
 static int g_te_need_delay;
 #endif
@@ -325,9 +325,8 @@ static noinline void rm69220_cb_write(void *dsi, dcs_write_gce cb, void *handle,
 				      const void *data, size_t len)
 {
 #if IS_ENABLED(CONFIG_PXLW_IRIS)
-	if (iris_is_chip_supported() && len > 0 &&
-	    (iris_is_pt_mode() ||
-	     ((const u8 *)data)[0] == MIPI_DCS_SET_DISPLAY_BRIGHTNESS)) {
+	/* Iris handles HDR backlight and copies commands unchanged in bypass. */
+	if (iris_is_chip_supported() && len) {
 		u8 iris_buf[512] = { 0 };
 		int iris_len;
 
@@ -596,6 +595,8 @@ static int lcm_unprepare(struct drm_panel *panel)
 
 	g_aod_enable = 0;
 	g_hbm_enable = 0;
+	ctx->hbm_en = false;
+	ctx->hbm_wait = false;
 	lcm_dcs_write_seq_static(ctx, 0x28);
 	msleep(10);
 	lcm_dcs_write_seq_static(ctx, 0x10);
@@ -631,6 +632,10 @@ static int lcm_prepare(struct drm_panel *panel)
 		return ret;
 	}
 
+	g_dim_enable = 0;
+	g_need_dim_enable = 0;
+	restore_dim_speed = false;
+	aod_light_set = false;
 	ctx->prepared = true;
 
 #ifdef PANEL_SUPPORT_READBACK
@@ -815,8 +820,6 @@ static int panel_doze_disable(struct drm_panel *panel,
 			void *dsi, dcs_write_gce cb, void *handle)
 {
 	pr_info("[LCM] %s enter\n", __func__);
-	g_dim_enable = 0;
-	g_need_dim_enable = 0;
 	g_aod_enable = 0;
 	pr_info("[LCM] %s exit\n", __func__);
 	return 0;
@@ -841,15 +844,16 @@ static int panel_set_aod_light_mode(void *dsi, dcs_write_gce cb,
 		aod_mapped_level = 0x158;
 	}
 
-	last_aod_level = level;
-	last_mapped_level = aod_mapped_level;
+	aod_light_set = true;
+	WRITE_ONCE(mapped_level, aod_mapped_level);
 	pr_info("[LCM] %s level is %u, aod_mapped_level is %u\n",
 		__func__, level, aod_mapped_level);
 
 	bl_aod_level[1] = (aod_mapped_level >> 8) & 0x0f;
 	bl_aod_level[2] = aod_mapped_level & 0xff;
-	rm69220_cb_write(dsi, cb, handle, page0, ARRAY_SIZE(page0));
-	rm69220_cb_write(dsi, cb, handle, bl_aod_level, ARRAY_SIZE(bl_aod_level));
+	/* SP20 sends AOD brightness directly, outside Iris HDR mapping. */
+	cb(dsi, handle, page0, sizeof(page0));
+	cb(dsi, handle, bl_aod_level, sizeof(bl_aod_level));
 
 	return 0;
 }
@@ -866,22 +870,28 @@ static int panel_ata_check(struct drm_panel *panel)
 
 static void panel_hbm_fill_alpha(void)
 {
-	unsigned int clamped = (input_brightness < 4095) ? input_brightness : 4095;
-	unsigned int map_index = (clamped * 255) / 4095;
+	unsigned int level = READ_ONCE(mapped_level);
+	unsigned int input = min(READ_ONCE(input_brightness), 4095U);
+	const unsigned int *entry;
+	u8 *alpha = &hbm_mode_enter_setting[1].para_list[1];
 
-	if (g_aod_enable == 1) {
-		hbm_mode_enter_setting[1].para_list[1] = 0x2E;
-		hbm_mode_enter_setting[1].para_list[2] = 0x19;
-	} else if (last_mapped_level >= 0xCF4) {
-		hbm_mode_enter_setting[1].para_list[1] = 0x7F;
-		hbm_mode_enter_setting[1].para_list[2] = 0x1F;
-	} else if (last_mapped_level >= 0xF8) {
-		hbm_mode_enter_setting[1].para_list[1] = brightness_mapped_to_alpha_256[map_index][0];
-		hbm_mode_enter_setting[1].para_list[2] = brightness_mapped_to_alpha_256[map_index][1];
-	} else {
-		hbm_mode_enter_setting[1].para_list[1] = brightness_mapped_to_alpha_low[last_mapped_level][0];
-		hbm_mode_enter_setting[1].para_list[2] = brightness_mapped_to_alpha_low[last_mapped_level][1];
+	if (g_aod_enable) {
+		alpha[0] = 0x2e;
+		alpha[1] = 0x19;
+		return;
 	}
+	if (level >= 3316) {
+		alpha[0] = 0x7f;
+		alpha[1] = 0x1f;
+		return;
+	}
+
+	if (level < ARRAY_SIZE(brightness_mapped_to_alpha_low))
+		entry = brightness_mapped_to_alpha_low[level];
+	else
+		entry = brightness_mapped_to_alpha_256[input * 255 / 4095];
+	alpha[0] = entry[0];
+	alpha[1] = entry[1];
 }
 
 static int panel_hbm_set_cmdq(struct drm_panel *panel, void *dsi,
@@ -899,12 +909,12 @@ static int panel_hbm_set_cmdq(struct drm_panel *panel, void *dsi,
 	if (ctx->hbm_en == en)
 		goto done;
 
-	/* Match stock RM69220: disable dimming before HBM transition, never send 0x39/0x38 */
-	rm69220_cb_write(dsi, cb, handle, page0, ARRAY_SIZE(page0));
-	rm69220_cb_write(dsi, cb, handle, bl_dim_off, ARRAY_SIZE(bl_dim_off));
+	/* Only the HBM table and dimming restore go through Iris. */
+	cb(dsi, handle, page0, sizeof(page0));
+	cb(dsi, handle, bl_dim_off, sizeof(bl_dim_off));
 
-	pr_info("%s FPS=%dHz en=%d, mapped_level=%d, aod=%d, map_index=%u\n",
-		__func__, current_fps, en, last_mapped_level, g_aod_enable, map_index);
+	pr_info("%s FPS=%dHz en=%d, mapped_level=%u, aod=%d, map_index=%u\n",
+		__func__, current_fps, en, mapped_level, g_aod_enable, map_index);
 
 	if (en) {
 		panel_hbm_fill_alpha();
@@ -913,9 +923,14 @@ static int panel_hbm_set_cmdq(struct drm_panel *panel, void *dsi,
 	} else {
 		push_table_cb(dsi, cb, handle, hbm_mode_exit_setting,
 			ARRAY_SIZE(hbm_mode_exit_setting));
-		if (g_aod_enable == 1 && last_mapped_level >= 0x16B) {
-			rm69220_cb_write(dsi, cb, handle, page0, ARRAY_SIZE(page0));
-			rm69220_cb_write(dsi, cb, handle, bl_dim_on, ARRAY_SIZE(bl_dim_on));
+		if (g_aod_enable && mapped_level >= 0x16b && handle) {
+			/* SP20 waits in the GCE packet, after the HBM exit writes. */
+			if (cmdq_pkt_sleep(handle, CMDQ_US_TO_TICK(35000), CMDQ_GPR_R03)) {
+				dev_warn(ctx->dev, "cannot queue AOD dimming delay\n");
+			} else {
+				rm69220_cb_write(dsi, cb, handle, page0, sizeof(page0));
+				rm69220_cb_write(dsi, cb, handle, bl_dim_on, sizeof(bl_dim_on));
+			}
 		}
 	}
 	g_dim_enable = 0;
@@ -934,8 +949,8 @@ static int __maybe_unused panel_hbm_set_cmdq_switch(struct drm_panel *panel, voi
 		pr_info("hbm\n");
 		return 0;
 	}
-	pr_info("%s FPS=%dHz en=%d, mapped_level=%d, aod=%d\n",
-		__func__, current_fps, en, last_mapped_level, g_aod_enable);
+	pr_info("%s FPS=%dHz en=%d, mapped_level=%u, aod=%d\n",
+		__func__, current_fps, en, mapped_level, g_aod_enable);
 	if (en) {
 		panel_hbm_fill_alpha();
 		push_table_cb(dsi, cb, handle, hbm_mode_enter_setting,
@@ -971,50 +986,99 @@ static bool panel_hbm_set_wait_state(struct drm_panel *panel, bool wait)
 	return old;
 }
 
-static int lcm_setbacklight_cmdq(void *dsi, dcs_write_gce cb,
-	void *handle, unsigned int level)
+/* SP20 uses a minimum nonzero code of 13 and starts the high range at 3315. */
+static unsigned int rm69220_map_brightness(unsigned int level)
 {
-	char bl_tb[] = {0x51, 0x0F, 0xff};
+	if (!level)
+		return 0;
+	if (level <= 12)
+		return 13;
+	if (level <= 4095)
+		return 13 + (level - 12) * 3302 / 4083;
+	return 3315 + (level - 4095) * 780 / 1024;
+}
 
-	if (level > 5119)
-		level = 5119;
+static void rm69220_dim_speed(void *dsi, dcs_write_gce cb, void *handle, u8 speed)
+{
+	const u8 page[] = { 0xfe, 0x70 };
+	const u8 value[] = { 0x0d, speed };
 
-	if (level != 0 && !g_aod_enable)
-		input_brightness = level;
+	rm69220_cb_write(dsi, cb, handle, page, sizeof(page));
+	rm69220_cb_write(dsi, cb, handle, value, sizeof(value));
+}
 
-	if (level <= 4095) {
-		mapped_level = level * 3515 / 4095;
-	} else if (4095 < level && level <= 5119) {
-		mapped_level = 3515 + (level - 4095) * (4095-3515) / 1024;
+static void rm69220_dim_modify(void *dsi, dcs_write_gce cb, void *handle, u8 value)
+{
+	const u8 unlock[] = { 0xf0, 0xaa, 0x13 };
+	static const u8 regs[] = { 0xc8, 0xd0, 0xe0, 0xe8 };
+	unsigned int i;
+
+	rm69220_cb_write(dsi, cb, handle, unlock, sizeof(unlock));
+	for (i = 0; i < ARRAY_SIZE(regs); i++) {
+		const u8 cmd[] = { regs[i], value };
+
+		rm69220_cb_write(dsi, cb, handle, cmd, sizeof(cmd));
 	}
-	if (level == 1)
-		mapped_level = 5;
-	bl_tb[1] = ((mapped_level >> 8) & 0x0f);
-	bl_tb[2] = (mapped_level & 0xff);
+}
 
-	if (mapped_level != 0 && !g_aod_enable)
-		last_mapped_level = mapped_level;
+static int lcm_setbacklight_cmdq(void *dsi, dcs_write_gce cb,
+				 void *handle, unsigned int level)
+{
+	const u8 page0[] = { 0xfe, 0x00 };
+	const u8 dim_on[] = { 0x53, 0x28 };
+	const u8 dim_off[] = { 0x53, 0x20 };
+	u8 bl[] = { 0x51, 0, 0 };
+	unsigned int dim;
 
-	if (!cb) {
-		return -1;
+	if (!cb)
+		return -EINVAL;
+
+	level = min(level, 5119U);
+	WRITE_ONCE(input_brightness, level);
+	WRITE_ONCE(mapped_level, rm69220_map_brightness(level));
+
+	if (restore_dim_speed) {
+		rm69220_dim_speed(dsi, cb, handle, 0x33);
+		restore_dim_speed = false;
 	}
 
-	if ((g_dim_enable == 0) && (g_need_dim_enable == 1)) {
-		bl_dim[1] = 0x28;
-		rm69220_cb_write(dsi, cb, handle, bl_dim, ARRAY_SIZE(bl_dim));
+	/* During doze only the AOD callback programs a nonzero DCS 0x51. */
+	if (g_aod_enable && mapped_level) {
+		if (mapped_level >= 0x16b) {
+			rm69220_dim_speed(dsi, cb, handle, 0x03);
+			restore_dim_speed = true;
+			rm69220_cb_write(dsi, cb, handle, page0, sizeof(page0));
+			rm69220_cb_write(dsi, cb, handle, dim_on, sizeof(dim_on));
+		}
+		return 0;
+	}
+
+	rm69220_cb_write(dsi, cb, handle, page0, sizeof(page0));
+	dim = panel_driver_status.dimming_status;
+	if (dim == 1 || dim == 2) {
+		rm69220_dim_modify(dsi, cb, handle, dim == 1 ? 0x20 : 0x06);
+		panel_driver_status.dimming_status = 100;
+		g_dim_enable = 0;
+	}
+	if (!g_dim_enable && g_need_dim_enable) {
+		rm69220_cb_write(dsi, cb, handle, dim_on, sizeof(dim_on));
 		g_dim_enable = 1;
 	}
-	g_need_dim_enable = 1;
-	if ((mapped_level == 0) || (panel_driver_status.dimming_status == 0)) {
-		bl_dim[1] = 0x20;
-		rm69220_cb_write(dsi, cb, handle, bl_dim, ARRAY_SIZE(bl_dim));
+	if (aod_light_set)
+		aod_light_set = false;
+	else
+		g_need_dim_enable = 1;
+	if (!mapped_level || !dim) {
+		rm69220_cb_write(dsi, cb, handle, dim_off, sizeof(dim_off));
 		g_dim_enable = 0;
 		g_need_dim_enable = 0;
 	}
-	rm69220_cb_write(dsi, cb, handle, bl_tb, ARRAY_SIZE(bl_tb));
-	pr_info("%s level = %d, mapped_level = %d dimming_status = %d\n", __func__, level,
-		mapped_level, panel_driver_status.dimming_status);
 
+	bl[1] = mapped_level >> 8;
+	bl[2] = mapped_level & 0xff;
+	rm69220_cb_write(dsi, cb, handle, bl, sizeof(bl));
+	pr_info("%s level = %u, mapped_level = %u dimming_status = %u\n",
+		__func__, input_brightness, mapped_level, panel_driver_status.dimming_status);
 	return 0;
 }
 
@@ -1446,7 +1510,7 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 	panel_driver_status.lcm_doze_backlight = &g_lcm_doze_backlight;
 #endif
 
-	panel_driver_status.dimming_status = 1;
+	panel_driver_status.dimming_status = 100;
 
 	ctx = devm_kzalloc(dev, sizeof(struct lcm), GFP_KERNEL);
 	if (!ctx)
