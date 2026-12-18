@@ -57,22 +57,37 @@ static int my_regulator_set_voltage_sel_regmap(struct regulator_dev *rdev, unsig
     return ret;
 }
 
+static void tran_ldo_set_discharge(struct regulator_dev *rdev, bool discharge)
+{
+	const unsigned int *chip_id = rdev_get_drvdata(rdev);
+	unsigned int mask = rdev->desc->enable_mask;
+	int ret;
+
+	if (!chip_id) {
+		/* Keep the original policy on controllers outside the display bus. */
+		ret = regmap_write(rdev->regmap, ET5904_RDIS, discharge ? 0xf : 0);
+	} else if (*chip_id == 0x04 || *chip_id == 0x33) {
+		/* The display shares this controller with other consumers. */
+		ret = regmap_update_bits(rdev->regmap, ET5904_RDIS, mask,
+					 discharge ? mask : 0);
+	} else {
+		/* SP20 leaves RDIS untouched on ID 0x00. */
+		return;
+	}
+	if (ret)
+		dev_warn(&rdev->dev, "cannot set discharge: %d\n", ret);
+}
+
 static int my_regulator_enable_regmap(struct regulator_dev *rdev)
 {
-    int ret;
-
-    regmap_write(rdev->regmap, ET5904_RDIS, 0x0);
-    ret = regulator_enable_regmap(rdev);
-    return ret;
+	tran_ldo_set_discharge(rdev, false);
+	return regulator_enable_regmap(rdev);
 }
 
 static int my_regulator_disable_regmap(struct regulator_dev *rdev)
 {
-    int ret;
-
-    regmap_write(rdev->regmap, ET5904_RDIS, 0xf);
-    ret = regulator_disable_regmap(rdev);
-    return ret;
+	tran_ldo_set_discharge(rdev, true);
+	return regulator_disable_regmap(rdev);
 }
 
 static const struct regulator_ops et5904_ops = {
@@ -426,6 +441,17 @@ static int et5904_i2c_probe(struct i2c_client *i2c)
 		dev_err(&i2c->dev, "Failed to read PRODUCT_ID: %d\n", ret);
 		return ret;
 	}
+	i2cid = i2c_adapter_id(i2c->adapter);
+	/* Each controller has its own ID. TRANLDO26 supplies panel DVDD. */
+	if (i2cid == LDO6_I2C_ID) {
+		config.driver_data = devm_kmemdup(&i2c->dev, &data, sizeof(data), GFP_KERNEL);
+		if (!config.driver_data) {
+			if (regulator_en)
+				regulator_put(regulator_en);
+			return -ENOMEM;
+		}
+	}
+
 	if (data != ET5904_ID) {
 		dev_err(&i2c->dev, "Unsupported device id: 0x%x.\n", data);
 		//return -ENODEV;
@@ -451,8 +477,6 @@ static int et5904_i2c_probe(struct i2c_client *i2c)
 			regulator_disable(regulator_en);
 		}
 	}
-
-    i2cid = i2c_adapter_id(i2c->adapter);
 
 	switch (i2cid) {
 	case LDO0_I2C_ID:
