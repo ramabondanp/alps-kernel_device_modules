@@ -1042,15 +1042,19 @@ static int lcm_setbacklight_cmdq(void *dsi, dcs_write_gce cb,
 		restore_dim_speed = false;
 	}
 
-	/* During doze only the AOD callback programs a nonzero DCS 0x51. */
+	/*
+	 * X6871 uses the LED path for AOD brightness. The wake level can
+	 * also arrive before doze_disable, with no later update to replay it.
+	 */
 	if (g_aod_enable && mapped_level) {
 		if (mapped_level >= 0x16b) {
 			rm69220_dim_speed(dsi, cb, handle, 0x03);
 			restore_dim_speed = true;
-			rm69220_cb_write(dsi, cb, handle, page0, sizeof(page0));
-			rm69220_cb_write(dsi, cb, handle, dim_on, sizeof(dim_on));
 		}
-		return 0;
+		rm69220_cb_write(dsi, cb, handle, page0, sizeof(page0));
+		if (restore_dim_speed)
+			rm69220_cb_write(dsi, cb, handle, dim_on, sizeof(dim_on));
+		goto write_level;
 	}
 
 	rm69220_cb_write(dsi, cb, handle, page0, sizeof(page0));
@@ -1074,6 +1078,7 @@ static int lcm_setbacklight_cmdq(void *dsi, dcs_write_gce cb,
 		g_need_dim_enable = 0;
 	}
 
+write_level:
 	bl[1] = mapped_level >> 8;
 	bl[2] = mapped_level & 0xff;
 	rm69220_cb_write(dsi, cb, handle, bl, sizeof(bl));
