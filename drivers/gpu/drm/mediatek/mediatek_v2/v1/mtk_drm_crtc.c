@@ -3717,6 +3717,62 @@ int mtk_drm_aod_scp_get_dsi_ulps_wakeup_prd(struct drm_crtc *crtc)
 	return ulps_wakeup_prd;
 }
 
+static struct drm_crtc *g_tran_primary_crtc;
+static struct kobject *g_tran_display_kobj;
+static bool g_tran_sysfs_hbm_en;
+
+int mtk_drm_crtc_set_panel_hbm(struct drm_crtc *crtc, bool en);
+int mtk_drm_crtc_hbm_wait(struct drm_crtc *crtc, bool en);
+
+static ssize_t tran_lcm_hbm_show(struct kobject *kobj,
+				 struct kobj_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "%d\n", g_tran_sysfs_hbm_en ? 1 : 0);
+}
+
+static ssize_t tran_lcm_hbm_store(struct kobject *kobj,
+				  struct kobj_attribute *attr,
+				  const char *buf, size_t count)
+{
+	unsigned int val = 0;
+	struct mtk_drm_crtc *mtk_crtc;
+
+	if (!g_tran_primary_crtc)
+		return -ENODEV;
+
+	if (kstrtouint(buf, 0, &val))
+		return -EINVAL;
+
+	mtk_crtc = to_mtk_crtc(g_tran_primary_crtc);
+	DDP_MUTEX_LOCK(&mtk_crtc->lock, __func__, __LINE__);
+	g_tran_sysfs_hbm_en = !!val;
+	pr_info("tran_lcm_hbm_store value= %d\n", g_tran_sysfs_hbm_en ? 1 : 0);
+	mtk_drm_crtc_set_panel_hbm(g_tran_primary_crtc, g_tran_sysfs_hbm_en);
+	mtk_drm_crtc_hbm_wait(g_tran_primary_crtc, g_tran_sysfs_hbm_en);
+	DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
+
+	return count;
+}
+
+static struct kobj_attribute tran_lcm_hbm_attr =
+	__ATTR(lcm_hbm_state, 0664, tran_lcm_hbm_show, tran_lcm_hbm_store);
+
+static void tran_display_hbm_sysfs_init(struct drm_crtc *crtc)
+{
+	if (g_tran_primary_crtc)
+		return;
+	g_tran_primary_crtc = crtc;
+	g_tran_display_kobj = kobject_create_and_add("tran_display", kernel_kobj);
+	if (!g_tran_display_kobj) {
+		DDPPR_ERR("%s: failed to create tran_display kobj\n", __func__);
+		return;
+	}
+	if (sysfs_create_file(g_tran_display_kobj, &tran_lcm_hbm_attr.attr))
+		DDPPR_ERR("%s: failed to create lcm_hbm_state sysfs\n", __func__);
+	else
+		DDPMSG("%s: /sys/kernel/tran_display/lcm_hbm_state created\n", __func__);
+}
+
 int mtk_drm_crtc_set_panel_hbm(struct drm_crtc *crtc, bool en)
 {
 	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
@@ -20669,7 +20725,7 @@ static void mtk_drm_crtc_atomic_flush(struct drm_crtc *crtc,
 	if (mtk_drm_helper_get_opt(priv->helper_opt, MTK_DRM_OPT_HBM)) {
 		bool hbm_en = false;
 
-		hbm_en = (bool)mtk_crtc_state->prop_val[CRTC_PROP_HBM_ENABLE];
+		hbm_en = (bool)mtk_crtc_state->prop_val[CRTC_PROP_HBM_ENABLE] || g_tran_sysfs_hbm_en;
 		mtk_drm_crtc_set_panel_hbm(crtc, hbm_en);
 		mtk_drm_crtc_hbm_wait(crtc, hbm_en);
 
@@ -22822,6 +22878,9 @@ int mtk_drm_crtc_create(struct drm_device *drm_dev,
 
 	if (priv->data->ovl_exdma_rule)
 		mtk_drm_crtc_init_bind_comp(mtk_crtc);
+
+	if (drm_crtc_index(&mtk_crtc->base) == 0)
+		tran_display_hbm_sysfs_init(&mtk_crtc->base);
 
 	DDPMSG("%s-CRTC%d create successfully\n", __func__,
 		priv->num_pipes - 1);
