@@ -242,18 +242,39 @@ static inline void on_pe_timer_timeout(
 }
 #endif	/* CONFIG_USB_POWER_DELIVERY */
 
+/* The low-power alarm can wake the port and never holds a suspend vote. */
+static void tcpc_put_timer_vote(struct tcpc_device *tcpc, int id)
+{
+	if (id != TYPEC_RT_TIMER_LOW_POWER_MODE)
+		atomic_dec_if_positive(&tcpc->suspend_pending);
+}
+
+static void tcpc_timer_expired(struct tcpc_device *tcpc, int id)
+{
+	tcpc_set_timer_tick(tcpc, id);
+	wake_up(&tcpc->timer_wait_que);
+	tcpc_put_timer_vote(tcpc, id);
+}
+
 static void tcpc_timer_call(struct alarm *alarm, ktime_t now)
 {
-	struct tcpc_timer *tcpc_timer =
-		container_of(alarm, struct tcpc_timer, alarm);
-	struct tcpc_device *tcpc = tcpc_timer->tcpc;
+	struct tcpc_timer *timer = container_of(alarm, struct tcpc_timer, alarm);
+	struct tcpc_device *tcpc = timer->tcpc;
 
-	tcpc_set_timer_tick(tcpc, tcpc_timer - tcpc->tcpc_timer);
-	wake_up(&tcpc->timer_wait_que);
+	tcpc_timer_expired(tcpc, timer - tcpc->tcpc_timer);
+}
 
-	atomic_dec_if_positive(&tcpc->suspend_pending);
+static void tcpc_start_timer(struct tcpc_device *tcpc, int id, ktime_t delay)
+{
+	struct tcpc_timer *timer = &tcpc->tcpc_timer[id];
 
-	return;
+	lockdep_assert_held(&tcpc->timer_lock);
+	if (id != TYPEC_RT_TIMER_LOW_POWER_MODE &&
+	    alarm_try_to_cancel(&timer->alarm) != 1)
+		atomic_inc(&tcpc->suspend_pending);
+
+	timer->en = true;
+	alarm_start_relative(&timer->alarm, delay);
 }
 
 /*
@@ -273,7 +294,8 @@ void tcpc_enable_lpm_timer(struct tcpc_device *tcpc, bool en)
 						   tout / USEC_PER_MSEC);
 		r = tout / USEC_PER_SEC;
 		mod = tout % USEC_PER_SEC;
-		alarm_start_relative(alarm, ktime_set(r, mod * NSEC_PER_USEC));
+		tcpc_start_timer(tcpc, TYPEC_RT_TIMER_LOW_POWER_MODE,
+				 ktime_set(r, mod * NSEC_PER_USEC));
 		tout += tcpc_timer_desc[TYPEC_RT_TIMER_LOW_POWER_MODE].tout;
 		if (tout > 300 * USEC_PER_SEC)
 			tout = 300 * USEC_PER_SEC;
@@ -281,9 +303,9 @@ void tcpc_enable_lpm_timer(struct tcpc_device *tcpc, bool en)
 	} else {
 		TCPC_TIMER_DBG("%s dis\n", __func__);
 		alarm_try_to_cancel(alarm);
+		tcpc->tcpc_timer[TYPEC_RT_TIMER_LOW_POWER_MODE].en = false;
 		tcpc->typec_lpm_tout = 0;
 	}
-	tcpc->tcpc_timer[TYPEC_RT_TIMER_LOW_POWER_MODE].en = en;
 
 	mutex_unlock(&tcpc->timer_lock);
 }
@@ -313,7 +335,7 @@ static inline void tcpc_reset_timer_range(
 	for (i = start; i < end; i++) {
 		/* the timer was canceled */
 		if (alarm_try_to_cancel(&tcpc->tcpc_timer[i].alarm) == 1)
-			atomic_dec_if_positive(&tcpc->suspend_pending);
+			tcpc_put_timer_vote(tcpc, i);
 		tcpc->tcpc_timer[i].en = false;
 	}
 }
@@ -376,12 +398,7 @@ void tcpc_enable_timer(struct tcpc_device *tcpc, uint32_t timer_id)
 	r =  tout / USEC_PER_SEC;
 	mod = tout % USEC_PER_SEC;
 
-	/* the timer was not canceled */
-	if (alarm_try_to_cancel(&tcpc->tcpc_timer[timer_id].alarm) != 1)
-		atomic_inc(&tcpc->suspend_pending);
-	alarm_start_relative(&tcpc->tcpc_timer[timer_id].alarm,
-			     ktime_set(r, mod * NSEC_PER_USEC));
-	tcpc->tcpc_timer[timer_id].en = true;
+	tcpc_start_timer(tcpc, timer_id, ktime_set(r, mod * NSEC_PER_USEC));
 	mutex_unlock(&tcpc->timer_lock);
 }
 
@@ -397,7 +414,7 @@ int tcpc_disable_timer(struct tcpc_device *tcpc, uint32_t timer_id)
 	ret = alarm_try_to_cancel(&tcpc->tcpc_timer[timer_id].alarm);
 	/* the timer was canceled */
 	if (ret == 1)
-		atomic_dec_if_positive(&tcpc->suspend_pending);
+		tcpc_put_timer_vote(tcpc, timer_id);
 	tcpc->tcpc_timer[timer_id].en = false;
 	mutex_unlock(&tcpc->timer_lock);
 	return ret;
