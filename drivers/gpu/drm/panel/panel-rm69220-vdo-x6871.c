@@ -87,8 +87,11 @@ struct lcm {
 	struct device *dev;
 	struct drm_panel panel;
 	struct backlight_device *backlight;
-#if IS_ENABLED(CONFIG_TRANSSION_DOZE_BRIGHTNESS_SUPPORT)
 	struct kobject *tran_display;
+	struct kobj_attribute name_attr;
+	struct attribute *display_attrs[3];
+	struct attribute_group display_group;
+#if IS_ENABLED(CONFIG_TRANSSION_DOZE_BRIGHTNESS_SUPPORT)
 	struct kobj_attribute doze_attr;
 	u32 doze_backlight[4];
 #endif
@@ -1460,6 +1463,14 @@ err_disable_dvdd:
 	return ret;
 }
 
+static ssize_t lcm_name_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf)
+{
+	struct lcm *ctx = container_of(attr, struct lcm, name_attr);
+
+	/* ColorDisplayService matches the bound driver name without a newline. */
+	return sysfs_emit(buf, "%s", dev_driver_string(ctx->dev));
+}
+
 #if IS_ENABLED(CONFIG_TRANSSION_DOZE_BRIGHTNESS_SUPPORT)
 static ssize_t lcm_doze_backlight_show(struct kobject *kobj,
 				       struct kobj_attribute *attr, char *buf)
@@ -1472,35 +1483,62 @@ static ssize_t lcm_doze_backlight_show(struct kobject *kobj,
 			  bl[0], bl[1], bl[2], bl[3]);
 }
 
-static int rm69220_register_doze_levels(struct lcm *ctx)
+static bool rm69220_init_doze_attr(struct lcm *ctx)
 {
 	struct kobj_attribute *attr = &ctx->doze_attr;
 	u32 *bl = ctx->doze_backlight;
-	int ret;
 
-	ret = of_property_read_u32_array(ctx->dev->of_node, "doze_backlight",
-					 bl, ARRAY_SIZE(ctx->doze_backlight));
-	if (ret)
-		return ret;
-	if (!bl[0] || bl[0] >= ARRAY_SIZE(ctx->doze_backlight))
-		return -EINVAL;
+	if (of_property_read_u32_array(ctx->dev->of_node, "doze_backlight",
+				       bl, ARRAY_SIZE(ctx->doze_backlight)) ||
+	    !bl[0] || bl[0] >= ARRAY_SIZE(ctx->doze_backlight))
+		return false;
+
+	sysfs_attr_init(&attr->attr);
+	attr->attr.name = "lcm_doze_backlight";
+	attr->attr.mode = 0444;
+	attr->show = lcm_doze_backlight_show;
+	return true;
+}
+#endif
+
+static int rm69220_register_display(struct lcm *ctx)
+{
+	struct kobj_attribute *attr = &ctx->name_attr;
+	int ret;
 
 	ctx->tran_display = kobject_create_and_add("tran_display", kernel_kobj);
 	if (!ctx->tran_display)
 		return -ENOMEM;
 
 	sysfs_attr_init(&attr->attr);
-	attr->attr.name = "lcm_doze_backlight";
+	attr->attr.name = "lcm_name";
 	attr->attr.mode = 0444;
-	attr->show = lcm_doze_backlight_show;
-	ret = sysfs_create_file(ctx->tran_display, &attr->attr);
+	attr->show = lcm_name_show;
+	ctx->display_attrs[0] = &attr->attr;
+#if IS_ENABLED(CONFIG_TRANSSION_DOZE_BRIGHTNESS_SUPPORT)
+	if (rm69220_init_doze_attr(ctx))
+		ctx->display_attrs[1] = &ctx->doze_attr.attr;
+	else
+		dev_warn(ctx->dev, "invalid doze brightness levels\n");
+#endif
+	ctx->display_group.attrs = ctx->display_attrs;
+	ret = sysfs_create_group(ctx->tran_display, &ctx->display_group);
 	if (ret) {
 		kobject_put(ctx->tran_display);
 		ctx->tran_display = NULL;
 	}
 	return ret;
 }
-#endif
+
+static void rm69220_unregister_display(struct lcm *ctx)
+{
+	if (!ctx->tran_display)
+		return;
+
+	sysfs_remove_group(ctx->tran_display, &ctx->display_group);
+	kobject_put(ctx->tran_display);
+	ctx->tran_display = NULL;
+}
 
 static int lcm_probe(struct mipi_dsi_device *dsi)
 {
@@ -1591,11 +1629,9 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 	if (ret < 0)
 		goto err_detach_dsi;
 
-#if IS_ENABLED(CONFIG_TRANSSION_DOZE_BRIGHTNESS_SUPPORT)
-	ret = rm69220_register_doze_levels(ctx);
+	ret = rm69220_register_display(ctx);
 	if (ret)
-		dev_warn(dev, "cannot publish doze brightness levels: %d\n", ret);
-#endif
+		dev_warn(dev, "cannot publish panel attributes: %d\n", ret);
 #if LCM_MIPISWITCH_TE_DELAY
 	ctx->lcm_dst_datarate = ext_params_120hz.data_rate;
 #endif
@@ -1619,12 +1655,7 @@ static void lcm_remove(struct mipi_dsi_device *dsi)
 	struct lcm *ctx = mipi_dsi_get_drvdata(dsi);
 	struct mtk_panel_ctx *ext_ctx = find_panel_ctx(&ctx->panel);
 
-#if IS_ENABLED(CONFIG_TRANSSION_DOZE_BRIGHTNESS_SUPPORT)
-	if (ctx->tran_display) {
-		sysfs_remove_file(ctx->tran_display, &ctx->doze_attr.attr);
-		kobject_put(ctx->tran_display);
-	}
-#endif
+	rm69220_unregister_display(ctx);
 	mipi_dsi_detach(dsi);
 	drm_panel_remove(&ctx->panel);
 
