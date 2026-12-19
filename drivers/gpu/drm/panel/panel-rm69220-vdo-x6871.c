@@ -362,10 +362,23 @@ static void push_table_cb(void *dsi, dcs_write_gce cb, void *handle, struct LCM_
 }
 
 
-/* Push tabel init lewat jalur CPU (bukan cmdq): dipakai saat lcm_prepare. */
-static void push_init_table_cpu(struct lcm *ctx, struct LCM_setting_table *table,
+static u8 rm69220_init_mode(int fps)
+{
+	switch (fps) {
+	case 40:
+	case 60:
+		return 0x06;
+	case 120:
+		return 0x05;
+	default:
+		return 0x00;
+	}
+}
+
+static void push_init_table_cpu(struct lcm *ctx, const struct LCM_setting_table *table,
 				unsigned int table_count)
 {
+	u8 mode = rm69220_init_mode(READ_ONCE(current_fps));
 	unsigned int i, j;
 	unsigned char temp[255];
 	unsigned int cmd;
@@ -386,6 +399,9 @@ static void push_init_table_cpu(struct lcm *ctx, struct LCM_setting_table *table
 			temp[0] = cmd;
 			for (j = 0; j < table[i].count; j++)
 				temp[j + 1] = table[i].para_list[j];
+			/* Only the initial page-zero 0x2f selects the refresh rate. */
+			if (i == 1 && cmd == 0x2f && table[i].count == 1)
+				temp[1] = mode;
 			lcm_dcs_write(ctx, temp, table[i].count + 1);
 		}
 	}
@@ -393,7 +409,7 @@ static void push_init_table_cpu(struct lcm *ctx, struct LCM_setting_table *table
 
 /* Init sequence dari modul panel vendor revisi A (rm69220_..._x6871),
  * diekstrak dari lcm_initialization_setting (126 entri, stride 128). */
-static struct LCM_setting_table lcm_init_table_a[] = {
+static const struct LCM_setting_table lcm_init_table_a[] = {
 	{0xfe, 1, {0x00}},
 	{0x2f, 1, {0x00}},
 	{0xfe, 1, {0x60}},
@@ -909,7 +925,7 @@ static int panel_hbm_set_cmdq(struct drm_panel *panel, void *dsi,
 	cb(dsi, handle, bl_dim_off, sizeof(bl_dim_off));
 
 	pr_info("%s FPS=%dHz en=%d, mapped_level=%u, aod=%d, map_index=%u\n",
-		__func__, current_fps, en, mapped_level, g_aod_enable, map_index);
+		__func__, READ_ONCE(current_fps), en, mapped_level, g_aod_enable, map_index);
 
 	if (en) {
 		panel_hbm_fill_alpha();
@@ -945,7 +961,7 @@ static int __maybe_unused panel_hbm_set_cmdq_switch(struct drm_panel *panel, voi
 		return 0;
 	}
 	pr_info("%s FPS=%dHz en=%d, mapped_level=%u, aod=%d\n",
-		__func__, current_fps, en, mapped_level, g_aod_enable);
+		__func__, READ_ONCE(current_fps), en, mapped_level, g_aod_enable);
 	if (en) {
 		panel_hbm_fill_alpha();
 		push_table_cb(dsi, cb, handle, hbm_mode_enter_setting,
@@ -1310,11 +1326,15 @@ static int mtk_panel_ext_param_set(struct drm_panel *panel,
 			struct drm_connector *connector, unsigned int mode)
 {
 	struct mtk_panel_ext *ext = find_panel_ext(panel);
-	int ret = 0;
 	struct drm_display_mode *m = get_mode_by_id(connector, mode);
-	int vrefresh = drm_mode_vrefresh(m);
+	int vrefresh;
 
-	pr_info("%s set mode=%d FPS from %d to %d\n", __func__, mode, current_fps, vrefresh);
+	if (!m || !ext)
+		return 1;
+	vrefresh = drm_mode_vrefresh(m);
+
+	pr_info("%s set mode=%d FPS from %d to %d\n",
+		__func__, mode, READ_ONCE(current_fps), vrefresh);
 	if (vrefresh == 60 || vrefresh == 40)
 		ext->params = &ext_params_60hz;
 	else if (vrefresh == 120)
@@ -1322,11 +1342,10 @@ static int mtk_panel_ext_param_set(struct drm_panel *panel,
 	else if (vrefresh == 144)
 		ext->params = &ext_params;
 	else
-		ret = 1;
+		return 1;
 
-	current_fps = vrefresh;
-
-	return ret;
+	WRITE_ONCE(current_fps, vrefresh);
+	return 0;
 }
 
 static struct mtk_panel_funcs ext_funcs = {
