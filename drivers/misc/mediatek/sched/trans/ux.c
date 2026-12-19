@@ -9,9 +9,11 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/pid.h>
+#include <linux/random.h>
 #include <linux/sched/signal.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
+#include <trace/hooks/rust_binder.h>
 
 #include "../trans_sched.h"
 #include "trans_sched_abi.h"
@@ -104,9 +106,131 @@ static unsigned int ux_sweep(bool all, const char *id)
 	return refs;
 }
 
+/*
+ * A one-way call has no reply. Keep temporary receiver state separate from
+ * HAL records so returning to the pool never undoes an explicit assignment.
+ * The Rust thread owns its task until release. Only compare the key here.
+ */
+struct ux_share {
+	struct hlist_node node;
+	struct rcu_head rcu;
+	unsigned long key;
+	u64 start;
+	u64 baseline;
+	u32 tags;
+};
+
+static DEFINE_HASHTABLE(shares, 8);
+static DEFINE_SPINLOCK(share_lock);
+static unsigned int nr_shares;
+static u32 generation;
+
+static struct ux_share *ux_shared(struct task_struct *p)
+{
+	struct ux_share *share;
+
+	hash_for_each_possible_rcu(shares, share, node, (unsigned long)p) {
+		if (share->key == (unsigned long)p && share->start == p->start_boottime)
+			return share;
+	}
+	return NULL;
+}
+
+static void ux_unshare(struct ux_share *share)
+{
+	hash_del_rcu(&share->node);
+	WRITE_ONCE(nr_shares, nr_shares - 1);
+	kfree_rcu(share, rcu);
+}
+
+static void ux_enable(u32 value)
+{
+	struct hlist_node *tmp;
+	struct ux_share *share;
+	unsigned int bucket;
+	u32 next = value & 1 ? value & 3 : 0;
+
+	spin_lock(&share_lock);
+	if (enabled != next) {
+		/* Invalidate queued requests across disable and re-enable. */
+		WRITE_ONCE(generation, (generation + 1) ?: 1);
+		WRITE_ONCE(enabled, next);
+		hash_for_each_safe(shares, bucket, tmp, share, node)
+			ux_unshare(share);
+	}
+	spin_unlock(&share_lock);
+}
+
+/* Non-faultable tracepoint. Never sleep or acquire ux_lock here. */
+static void ux_oneway(void *unused, struct task_struct *sender,
+		      struct task_struct *leader, struct task_struct *receiver, u32 *cookie)
+{
+	struct ux_record *rec;
+	struct ux_share *share;
+	u32 epoch = READ_ONCE(generation);
+	u32 tags;
+	int prio;
+
+	if (READ_ONCE(enabled) != 3)
+		return;
+	if (sender) {
+		if (!READ_ONCE(nr_records))
+			return;
+		rcu_read_lock();
+		rec = ux_lookup(sender);
+		if (rec && trans_abinder_target(READ_ONCE(rec->tags.active),
+						__kuid_val(task_uid(leader))))
+			*cookie = epoch;
+		rcu_read_unlock();
+		return;
+	}
+	if (leader) {
+		prio = READ_ONCE(receiver->prio);
+		if (prio < 100 || prio >= 140)
+			return;
+	} else if (!READ_ONCE(nr_shares)) {
+		return;
+	}
+
+	rcu_read_lock();
+	/* Most pool threads never received a marked transaction. */
+	if (!leader && !ux_shared(receiver)) {
+		rcu_read_unlock();
+		return;
+	}
+	spin_lock(&share_lock);
+	share = ux_shared(receiver);
+	if (!leader) {
+		if (share)
+			ux_unshare(share);
+		goto out;
+	}
+	if (share || enabled != 3 || *cookie != generation ||
+	    nr_shares >= UX_MAX_RECORDS || (READ_ONCE(receiver->flags) & PF_EXITING))
+		goto out;
+	rec = ux_lookup(receiver);
+	if (rec && (READ_ONCE(rec->tags.active) & TRANS_UX_CLASS_MASK))
+		goto out;
+	rec = ux_lookup(leader);
+	tags = rec ? READ_ONCE(rec->tags.active) : 0;
+	share = kzalloc_obj(*share, GFP_ATOMIC | __GFP_NOWARN);
+	if (!share)
+		goto out;
+	share->key = (unsigned long)receiver;
+	share->start = receiver->start_boottime;
+	share->baseline = READ_ONCE(receiver->se.sum_exec_runtime);
+	share->tags = trans_abinder_share(tags);
+	hash_add_rcu(shares, &share->node, share->key);
+	WRITE_ONCE(nr_shares, nr_shares + 1);
+out:
+	spin_unlock(&share_lock);
+	rcu_read_unlock();
+}
+
 static void ux_snapshot(struct trans_ux_input *in, struct task_struct *p)
 {
 	struct ux_record *rec = ux_lookup(p);
+	struct ux_share *share;
 	u64 base, runtime;
 
 	in->enable = READ_ONCE(enabled);
@@ -114,11 +238,18 @@ static void ux_snapshot(struct trans_ux_input *in, struct task_struct *p)
 	in->prio = READ_ONCE(p->prio);
 	in->exiting = !!(READ_ONCE(p->flags) & PF_EXITING);
 	in->leader = thread_group_leader(p);
-	if (!rec)
+	in->tags = rec ? READ_ONCE(rec->tags.active) : 0;
+	share = in->enable == 3 && READ_ONCE(nr_shares) &&
+		!(in->tags & TRANS_UX_CLASS_MASK) ? ux_shared(p) : NULL;
+	if (share) {
+		in->tags |= share->tags;
+		base = READ_ONCE(share->baseline);
+	} else if (rec) {
+		base = READ_ONCE(rec->baseline);
+	} else {
 		return;
+	}
 	in->has_record = 1;
-	in->tags = READ_ONCE(rec->tags.active);
-	base = READ_ONCE(rec->baseline);
 	runtime = READ_ONCE(p->se.sum_exec_runtime);
 	in->runtime_ns = runtime > base ? runtime - base : 0;
 }
@@ -136,7 +267,7 @@ static void ux_wakeup(void *data, struct rq *rq, struct task_struct *p,
 		      bool *preempt, bool *ignore, int flags,
 		      struct sched_entity *se, struct sched_entity *pse)
 {
-	if (!READ_ONCE(enabled) || !READ_ONCE(nr_records))
+	if (!READ_ONCE(enabled) || (!READ_ONCE(nr_records) && !READ_ONCE(nr_shares)))
 		return;
 
 	switch (trans_wake(ux_priority(data), ux_priority(p))) {
@@ -154,8 +285,16 @@ static void ux_wakeup(void *data, struct rq *rq, struct task_struct *p,
 static void ux_dequeue(void *data, struct rq *rq, struct task_struct *p, int flags)
 {
 	struct ux_record *rec;
+	struct ux_share *share;
 
-	if (!READ_ONCE(nr_records) || READ_ONCE(p->__state) == TASK_RUNNING)
+	if (READ_ONCE(p->__state) == TASK_RUNNING)
+		return;
+	if (READ_ONCE(nr_shares)) {
+		share = ux_shared(p);
+		if (share)
+			WRITE_ONCE(share->baseline, p->se.sum_exec_runtime);
+	}
+	if (!READ_ONCE(nr_records))
 		return;
 	rec = ux_lookup(p);
 	if (rec)
@@ -168,16 +307,34 @@ static int ux_set(struct task_struct *p, struct pid *pid,
 	struct ux_record *rec;
 	struct trans_tags next;
 	u32 tags = req->tags;
+	bool marker = tags == TRANS_ABINDER_SET || tags == TRANS_ABINDER;
 
-	/* Binder and futex inheritance use distinct set and clear commands. */
-	if ((tags & ~0xffU) == 0x400000 || (tags & ~0xffU) == 0x8100400)
+	if ((tags & ~0xffU) == 0x8100400)
 		return -EOPNOTSUPP;
-	if (!(tags & 0xff))
+	if (marker) {
+		rec = ux_lookup(p);
+		if (rec) {
+			next = rec->tags;
+			next.active = trans_abinder_mark(next.active, tags);
+			if (!next.active && !next.pending)
+				ux_remove(rec);
+			else
+				WRITE_ONCE(rec->tags.active, next.active);
+			return 0;
+		}
+		tags = trans_abinder_mark(0, tags);
+	} else if (!(tags & 0xff)) {
 		tags = 0;
-	else if (!trans_valid_tag(tags))
+	} else if (!trans_valid_tag(tags)) {
 		return -EOPNOTSUPP;
+	}
 
-	if (tags && req->ref && !strncmp(id, "ux_", 3) &&
+	/* A repeated target for the same task consumes no extra HAL slot. */
+	rec = ux_lookup(p);
+	if ((tags & TRANS_ABINDER) && rec && rec->tags.active == (tags | 3) &&
+	    !strcmp(rec->id, id))
+		return 0;
+	if (!marker && tags && req->ref && !strncmp(id, "ux_", 3) &&
 	    ux_sweep(false, id) >= req->ref)
 		return -EACCES;
 
@@ -196,13 +353,24 @@ static int ux_set(struct task_struct *p, struct pid *pid,
 		rec->pid = get_pid(pid);
 		rec->start = p->start_boottime;
 		rec->baseline = READ_ONCE(p->se.sum_exec_runtime);
-		rec->tags = trans_set_tags(rec->tags, tags);
+		if (marker)
+			rec->tags.active = tags;
+		else
+			rec->tags = trans_set_tags(rec->tags, tags);
 		strscpy(rec->id, id);
 		hash_add_rcu(records, &rec->node, (unsigned long)pid);
 		WRITE_ONCE(nr_records, nr_records + 1);
 		return 0;
 	}
 
+	/* A lone sender marker must not occupy the pending priority slot. */
+	if (rec->tags.active == TRANS_ABINDER && tags) {
+		next = trans_set_tags((struct trans_tags){}, tags);
+		next.active |= TRANS_ABINDER;
+		strscpy(rec->id, id);
+		WRITE_ONCE(rec->tags.active, next.active);
+		return 0;
+	}
 	next = trans_set_tags(rec->tags, tags);
 	if (!next.active) {
 		ux_remove(rec);
@@ -292,7 +460,9 @@ static int ux_task_command(unsigned int cmd, void __user *arg)
 	if (READ_ONCE(p->thread_pid) != pid || (READ_ONCE(p->flags) & PF_EXITING)) {
 		ret = -ESRCH;
 	} else if (cmd == TRANS_SCHED_GET_TAGS || cmd == TRANS_SCHED_GET_INFO) {
+		rcu_read_lock();
 		ux_snapshot(&in, p);
+		rcu_read_unlock();
 		if (cmd == TRANS_SCHED_GET_INFO)
 			scnprintf(buf, sizeof(buf),
 				  "%s/%d/%d, run_limit=%llu, ux_tags=%#x:%#x\n",
@@ -339,8 +509,7 @@ static long trans_sched_ioctl(struct file *file, unsigned int cmd, unsigned long
 			return -EFAULT;
 		mutex_lock(&ux_lock);
 		if (cmd == TRANS_SCHED_SET_STATE) {
-			/* Report only the UX bit. Other vendor engines are absent. */
-			WRITE_ONCE(enabled, value & 1);
+			ux_enable(value);
 			if (!enabled) {
 				WRITE_ONCE(scene, 0);
 				ux_sweep(true, NULL);
@@ -385,9 +554,16 @@ static int __init trans_sched_init(void)
 	    rcu_access_pointer(ops->check_preempt_wakeup))
 		return -EBUSY;
 
-	ret = misc_register(&trans_sched_dev);
+	generation = get_random_u32() ?: 1;
+	ret = register_trace_android_vh_rust_binder_oneway(ux_oneway, NULL);
 	if (ret)
 		return ret;
+	ret = misc_register(&trans_sched_dev);
+	if (ret) {
+		unregister_trace_android_vh_rust_binder_oneway(ux_oneway, NULL);
+		synchronize_srcu(&tracepoint_srcu);
+		return ret;
+	}
 	rcu_assign_pointer(ops->dequeue_task, ux_dequeue);
 	rcu_assign_pointer(ops->check_preempt_wakeup, ux_wakeup);
 	return 0;
@@ -396,6 +572,10 @@ static int __init trans_sched_init(void)
 static void __exit trans_sched_exit(void)
 {
 	misc_deregister(&trans_sched_dev);
+	unregister_trace_android_vh_rust_binder_oneway(ux_oneway, NULL);
+	/* This hook is non-faultable, like Task Turbo's Binder hooks. */
+	synchronize_srcu(&tracepoint_srcu);
+	ux_enable(0);
 	RCU_INIT_POINTER(g_trans_sched_interface.check_preempt_wakeup, NULL);
 	RCU_INIT_POINTER(g_trans_sched_interface.dequeue_task, NULL);
 	synchronize_rcu();

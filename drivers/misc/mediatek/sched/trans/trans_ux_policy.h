@@ -100,11 +100,17 @@ static inline enum trans_wake_decision trans_wake(__u8 running, __u8 waking)
 }
 
 #define TRANS_UX_EXACT		0x100000U
+#define TRANS_ABINDER		0x400000U
+#define TRANS_ABINDER_SET	(TRANS_ABINDER | 0xffU)
+#define TRANS_BINDER_SHARE	0x10000U
 #define TRANS_UX_HINT		0x7000U
 
 /* HAL tag encodings. The three hint bits are independently adjustable. */
 static inline int trans_valid_tag(__u32 tags)
 {
+	if (tags == TRANS_ABINDER_SET || tags == 0x500440)
+		return 1;
+
 	switch (tags & ~TRANS_UX_HINT) {
 	case 0x508:
 	case 0x510:
@@ -135,6 +141,28 @@ struct trans_tags {
 	__u32 active;
 	__u32 pending;
 };
+
+/* An ABinder marker authorizes sending. It is not a priority class. */
+static inline __u32 trans_abinder_mark(__u32 active, __u32 command)
+{
+	return command == TRANS_ABINDER_SET ? active | TRANS_ABINDER :
+					      active & ~TRANS_ABINDER;
+}
+
+static inline int trans_abinder_target(__u32 sender, __u32 uid)
+{
+	return (sender & TRANS_ABINDER) && uid >= 10001 && uid <= 10998;
+}
+
+/* Delivery uses the destination process leader, never the sender's priority. */
+static inline __u32 trans_abinder_share(__u32 leader)
+{
+	__u32 bits = leader & TRANS_UX_CLASS_MASK;
+
+	if (!bits || (bits & (bits - 1)))
+		leader = 0x523;
+	return (leader & ~TRANS_ABINDER) | TRANS_BINDER_SHARE;
+}
 
 /* Keep one lower-priority request until the exact tag is released. */
 static inline struct trans_tags trans_set_tags(struct trans_tags old, __u32 tags)
