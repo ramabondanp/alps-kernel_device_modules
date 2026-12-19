@@ -13147,6 +13147,27 @@ static void mtk_cal_dsi_valid_partial_roi(struct mtk_ddp_comp *comp,
 	}
 }
 
+/*
+ * The X6871 LED also carries the first normal level on wake. Only use
+ * the AOD table while the CRTC and the panel both request doze.
+ */
+static bool mtk_dsi_try_doze_backlight(struct mtk_dsi *dsi,
+				       struct mtk_panel_ext *ext,
+				       struct cmdq_pkt *handle, unsigned int level)
+{
+	if (!IS_ENABLED(CONFIG_TRANSSION_DOZE_BRIGHTNESS_SUPPORT) ||
+	    !level || !dsi->doze_enabled || !dsi->encoder.crtc ||
+	    !dsi->encoder.crtc->state || !mtk_dsi_doze_state(dsi) ||
+	    !ext || !ext->funcs || !ext->funcs->set_aod_light_mode ||
+	    !dsi->panel || !dsi->panel->dev ||
+	    !of_device_is_compatible(dsi->panel->dev->of_node,
+				     "rm69220,fhdp,dsi,vdo,dsc,csot,csot,144hz,x6871"))
+		return false;
+
+	return !ext->funcs->set_aod_light_mode(dsi, mipi_dsi_dcs_write_gce,
+					       handle, level);
+}
+
 static int mtk_dsi_io_cmd(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle,
 			  enum mtk_ddp_io_cmd cmd, void *params)
 {
@@ -13676,8 +13697,9 @@ static int mtk_dsi_io_cmd(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle,
 		struct mtk_dsi *dsi =
 			container_of(comp, struct mtk_dsi, ddp_comp);
 
-
 		panel_ext = mtk_dsi_get_panel_ext(comp);
+		if (mtk_dsi_try_doze_backlight(dsi, panel_ext, handle, *(unsigned int *)params))
+			break;
 		if (dsi->driver_data && dsi->driver_data->dsi_cmd_v2_en && dsi_cmd_v2_dbg[BACKLIGHT_DBG] &&
 			panel_ext && panel_ext->funcs && panel_ext->funcs->set_backlight_cmdq_v2) {
 			struct mtk_dsi_cmd_option cmd_opt;
