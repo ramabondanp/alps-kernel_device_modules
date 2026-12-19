@@ -9,6 +9,8 @@
 #include <drm/drm_modes.h>
 #include <linux/delay.h>
 #include <linux/ktime.h>
+#include <linux/kobject.h>
+#include <linux/sysfs.h>
 #include <drm/drm_connector.h>
 #include <drm/drm_device.h>
 
@@ -54,31 +56,10 @@
 
 static int current_fps = 144;
 
-/* Transsion menambah struct ini ke mtk_panel_ext.h di tree mereka.
- * Di tree MTK 6.12 murni tidak ada, jadi didefinisikan lokal. Struct harus
- * dideklarasikan sebelum variabel g_lcm_doze_backlight di bawah. */
-struct lcm_doze_backlight {
-	unsigned int doze_backlight_num;
-	unsigned int doze_backlight_level1;
-	unsigned int doze_backlight_level2;
-	unsigned int doze_backlight_level3;
-};
-typedef struct lcm_doze_backlight tran_lcm_doze_backlight;
-
-#if IS_ENABLED(CONFIG_TRANSSION_DOZE_BRIGHTNESS_SUPPORT)
-tran_lcm_doze_backlight g_lcm_doze_backlight = {
-	.doze_backlight_num = 0,
-	.doze_backlight_level1 = 0,
-	.doze_backlight_level2 = 0,
-	.doze_backlight_level3 = 0,
-};
-#endif
-
 struct tran_panel_driver_params {
 	bool panel_hbm_state;
 	unsigned int dimming_status;
 	unsigned int lcm_low_backlight;
-	struct lcm_doze_backlight *lcm_doze_backlight;
 };
 struct tran_panel_driver_params panel_driver_status = {0};
 
@@ -106,6 +87,11 @@ struct lcm {
 	struct device *dev;
 	struct drm_panel panel;
 	struct backlight_device *backlight;
+#if IS_ENABLED(CONFIG_TRANSSION_DOZE_BRIGHTNESS_SUPPORT)
+	struct kobject *tran_display;
+	struct kobj_attribute doze_attr;
+	u32 doze_backlight[4];
+#endif
 	struct gpio_desc *reset_gpio;
 	struct gpio_desc *vddi_gpio;
 	struct regulator *vci_regulator;
@@ -1043,8 +1029,8 @@ static int lcm_setbacklight_cmdq(void *dsi, dcs_write_gce cb,
 	}
 
 	/*
-	 * X6871 uses the LED path for AOD brightness. The wake level can
-	 * also arrive before doze_disable, with no later update to replay it.
+	 * A wake level can arrive before doze_disable, with no later
+	 * update to replay it. Keep normal writes during this transition.
 	 */
 	if (g_aod_enable && mapped_level) {
 		if (mapped_level >= 0x16b) {
@@ -1474,6 +1460,48 @@ err_disable_dvdd:
 	return ret;
 }
 
+#if IS_ENABLED(CONFIG_TRANSSION_DOZE_BRIGHTNESS_SUPPORT)
+static ssize_t lcm_doze_backlight_show(struct kobject *kobj,
+				       struct kobj_attribute *attr, char *buf)
+{
+	struct lcm *ctx = container_of(attr, struct lcm, doze_attr);
+	const u32 *bl = ctx->doze_backlight;
+
+	/* SystemUI expects the SP20 prefix and trailing separator. */
+	return sysfs_emit(buf, "lcm_doze_backlight:%u;%u;%u;%u;",
+			  bl[0], bl[1], bl[2], bl[3]);
+}
+
+static int rm69220_register_doze_levels(struct lcm *ctx)
+{
+	struct kobj_attribute *attr = &ctx->doze_attr;
+	u32 *bl = ctx->doze_backlight;
+	int ret;
+
+	ret = of_property_read_u32_array(ctx->dev->of_node, "doze_backlight",
+					 bl, ARRAY_SIZE(ctx->doze_backlight));
+	if (ret)
+		return ret;
+	if (!bl[0] || bl[0] >= ARRAY_SIZE(ctx->doze_backlight))
+		return -EINVAL;
+
+	ctx->tran_display = kobject_create_and_add("tran_display", kernel_kobj);
+	if (!ctx->tran_display)
+		return -ENOMEM;
+
+	sysfs_attr_init(&attr->attr);
+	attr->attr.name = "lcm_doze_backlight";
+	attr->attr.mode = 0444;
+	attr->show = lcm_doze_backlight_show;
+	ret = sysfs_create_file(ctx->tran_display, &attr->attr);
+	if (ret) {
+		kobject_put(ctx->tran_display);
+		ctx->tran_display = NULL;
+	}
+	return ret;
+}
+#endif
+
 static int lcm_probe(struct mipi_dsi_device *dsi)
 {
 	struct device *dev = &dsi->dev;
@@ -1481,9 +1509,6 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 	struct lcm *ctx;
 	struct device_node *backlight;
 	int ret;
-	#if IS_ENABLED(CONFIG_TRANSSION_DOZE_BRIGHTNESS_SUPPORT)
-	unsigned int doze_backlight[] = {0, 0, 0, 0};
-	#endif
 
 	pr_info("%s+\n", __func__);
 
@@ -1503,17 +1528,6 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 		pr_info("%s+ skip probe due to not current lcm\n", __func__);
 		return -ENODEV;
 	}
-
-#if IS_ENABLED(CONFIG_TRANSSION_DOZE_BRIGHTNESS_SUPPORT)
-	of_property_read_u32_array(remote_node, "doze_backlight", doze_backlight, ARRAY_SIZE(doze_backlight));
-	g_lcm_doze_backlight.doze_backlight_num = doze_backlight[0];
-	g_lcm_doze_backlight.doze_backlight_level1 = doze_backlight[1];
-	g_lcm_doze_backlight.doze_backlight_level2 = doze_backlight[2];
-	g_lcm_doze_backlight.doze_backlight_level3 = doze_backlight[3];
-	pr_info("[LCM] %s lcm_doze_backlight:%d;%d;%d;%d;\n", __func__, g_lcm_doze_backlight.doze_backlight_num,
-		g_lcm_doze_backlight.doze_backlight_level1, g_lcm_doze_backlight.doze_backlight_level2, g_lcm_doze_backlight.doze_backlight_level3);
-	panel_driver_status.lcm_doze_backlight = &g_lcm_doze_backlight;
-#endif
 
 	panel_driver_status.dimming_status = 100;
 
@@ -1576,6 +1590,12 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 	ret = mtk_panel_ext_create(dev, &ext_params, &ext_funcs, &ctx->panel);
 	if (ret < 0)
 		goto err_detach_dsi;
+
+#if IS_ENABLED(CONFIG_TRANSSION_DOZE_BRIGHTNESS_SUPPORT)
+	ret = rm69220_register_doze_levels(ctx);
+	if (ret)
+		dev_warn(dev, "cannot publish doze brightness levels: %d\n", ret);
+#endif
 #if LCM_MIPISWITCH_TE_DELAY
 	ctx->lcm_dst_datarate = ext_params_120hz.data_rate;
 #endif
@@ -1599,6 +1619,12 @@ static void lcm_remove(struct mipi_dsi_device *dsi)
 	struct lcm *ctx = mipi_dsi_get_drvdata(dsi);
 	struct mtk_panel_ctx *ext_ctx = find_panel_ctx(&ctx->panel);
 
+#if IS_ENABLED(CONFIG_TRANSSION_DOZE_BRIGHTNESS_SUPPORT)
+	if (ctx->tran_display) {
+		sysfs_remove_file(ctx->tran_display, &ctx->doze_attr.attr);
+		kobject_put(ctx->tran_display);
+	}
+#endif
 	mipi_dsi_detach(dsi);
 	drm_panel_remove(&ctx->panel);
 
