@@ -17,6 +17,7 @@ _x6871_board_modules = {
     "//kernel_device_modules-{}/drivers/misc/hiber:hiber".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/misc/mediatek/task_turbo:task_turbo".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/misc/mediatek/task_turbo:vip_engine".format(kernel_version): True,
+    "//kernel_device_modules-{}/drivers/misc/mediatek/sched:trans_sched".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/gpu/drm/panel:panel-rm69220-vdo-x6871".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/input/touchscreen/transsion/vendor/goodix/gt9916_common:gt9916_common".format(kernel_version): True,
     "//kernel_device_modules-{}/drivers/leds/tran_led:leds-aw22xxx".format(kernel_version): True,

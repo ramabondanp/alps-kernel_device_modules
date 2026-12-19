@@ -1065,7 +1065,7 @@ void vip_check_preempt_wakeup(void *unused, struct rq *rq, struct task_struct *p
 	bool p_is_vip, curr_is_vip;
 
 	if (unlikely(!vip_enable))
-		return;
+		goto fallback;
 
 	vrq = &per_cpu(vip_rq, cpu_of(rq));
 	vts_c = &((struct mtk_static_vendor_task *)rq->curr->android_vendor_data1)->vip_task;
@@ -1079,7 +1079,7 @@ void vip_check_preempt_wakeup(void *unused, struct rq *rq, struct task_struct *p
 	if (!curr_is_vip) {
 		if (p_is_vip)
 			goto preempt;
-		return; /* CFS decides preemption */
+		goto fallback;
 	}
 
 	/*
@@ -1103,6 +1103,23 @@ void vip_check_preempt_wakeup(void *unused, struct rq *rq, struct task_struct *p
 	return;
 preempt:
 	*preempt = true;
+	return;
+
+fallback:
+#if IS_ENABLED(CONFIG_TRAN_SCHED_INTERFACE)
+	/* Preserve VIP and proxy decisions. Use the remote rq, not current. */
+	if (!*preempt && !*nopreempt && rq->donor == c &&
+	    !task_is_blocked(p) && !p->se.sched_delayed) {
+		typeof(&vip_check_preempt_wakeup) hook;
+
+		rcu_read_lock();
+		hook = rcu_dereference(g_trans_sched_interface.check_preempt_wakeup);
+		if (hook)
+			hook(c, rq, p, preempt, nopreempt, wake_flags, se, pse);
+		rcu_read_unlock();
+	}
+#endif
+	return;
 }
 
 void vip_cfs_tick(struct rq *rq)

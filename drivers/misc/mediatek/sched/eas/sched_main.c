@@ -205,16 +205,17 @@ static void sched_queue_task_hook(void *data, struct rq *rq, struct task_struct 
 	struct sugov_rq_data *sugov_data_ptr;
 
 #if IS_ENABLED(CONFIG_TRAN_SCHED_INTERFACE)
-	if (data) {
-		if (type == enqueue) {
-			if (g_trans_sched_interface.enqueue_task)
-				((void (*)(void *, struct rq *, struct task_struct *, int))
-				 g_trans_sched_interface.enqueue_task)(NULL, rq, p, flags);
-		} else if (g_trans_sched_interface.dequeue_task) {
-			((void (*)(void *, struct rq *, struct task_struct *, int))
-			 g_trans_sched_interface.dequeue_task)(NULL, rq, p, flags);
-		}
-	}
+	/* trans_sched can detach while tasks are queued. */
+	typeof(&sched_queue_task_hook) hook;
+
+	rcu_read_lock();
+	if (type == enqueue)
+		hook = rcu_dereference(g_trans_sched_interface.enqueue_task);
+	else
+		hook = rcu_dereference(g_trans_sched_interface.dequeue_task);
+	if (hook)
+		hook(NULL, rq, p, flags);
+	rcu_read_unlock();
 #endif
 
 	if (!get_eas_hook())

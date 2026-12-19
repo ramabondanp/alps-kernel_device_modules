@@ -1270,6 +1270,7 @@ mgk_64_kleaf_device_modules = [
     "//kernel_device_modules-{}/drivers/misc/mediatek/sched:cpufreq_sugov_ext".format(kernel_version),
     "//kernel_device_modules-{}/drivers/misc/mediatek/cmdq/mailbox:cmdq-test".format(kernel_version),
     "//kernel_device_modules-{}/drivers/misc/mediatek/sched:scheduler".format(kernel_version),
+    "//kernel_device_modules-{}/drivers/misc/mediatek/sched:trans_sched".format(kernel_version),
     "//kernel_device_modules-{}/drivers/misc/mediatek/performance/sbe:mtk_sbe".format(kernel_version),
     "//kernel_device_modules-{}/drivers/misc/mediatek/performance/fpsgo_v8:mtk_fpsgo_v8".format(kernel_version),
     "//kernel_device_modules-{}/drivers/misc/mediatek/performance/fpsgo_v3:mtk_fpsgo_v3".format(kernel_version),
