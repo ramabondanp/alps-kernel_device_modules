@@ -3,6 +3,7 @@
  * Copyright (C) <2024> Transsion Inc.
  */
 
+#include <linux/atomic.h>
 #include <linux/backlight.h>
 #include <drm/drm_mipi_dsi.h>
 #include <drm/drm_panel.h>
@@ -10,6 +11,8 @@
 #include <linux/delay.h>
 #include <linux/ktime.h>
 #include <linux/kobject.h>
+#include <linux/kstrtox.h>
+#include <linux/mutex.h>
 #include <linux/sysfs.h>
 #include <drm/drm_connector.h>
 #include <drm/drm_device.h>
@@ -26,6 +29,7 @@
 #include <linux/of_graph.h>
 #include <linux/platform_device.h>
 
+#include "../mediatek/mediatek_v2/mtk_disp_notify.h"
 #include "../mediatek/mediatek_v2/mtk_panel_ext.h"
 #include "../mediatek/mediatek_v2/mtk_drm_graphics_base.h"
 #if IS_ENABLED(CONFIG_PXLW_IRIS)
@@ -89,7 +93,9 @@ struct lcm {
 	struct backlight_device *backlight;
 	struct kobject *tran_display;
 	struct kobj_attribute name_attr;
-	struct attribute *display_attrs[3];
+	struct kobj_attribute dim_attr;
+	struct mutex dim_lock;
+	struct attribute *display_attrs[4];
 	struct attribute_group display_group;
 #if IS_ENABLED(CONFIG_TRANSSION_DOZE_BRIGHTNESS_SUPPORT)
 	struct kobj_attribute doze_attr;
@@ -1047,10 +1053,11 @@ static int lcm_setbacklight_cmdq(void *dsi, dcs_write_gce cb,
 	}
 
 	rm69220_cb_write(dsi, cb, handle, page0, sizeof(page0));
-	dim = panel_driver_status.dimming_status;
-	if (dim == 1 || dim == 2) {
+	dim = READ_ONCE(panel_driver_status.dimming_status);
+	/* Leave concurrent sysfs requests pending while queuing commands. */
+	if ((dim == 1 || dim == 2) &&
+	    try_cmpxchg(&panel_driver_status.dimming_status, &dim, 100U)) {
 		rm69220_dim_modify(dsi, cb, handle, dim == 1 ? 0x20 : 0x06);
-		panel_driver_status.dimming_status = 100;
 		g_dim_enable = 0;
 	}
 	if (!g_dim_enable && g_need_dim_enable) {
@@ -1072,7 +1079,8 @@ write_level:
 	bl[2] = mapped_level & 0xff;
 	rm69220_cb_write(dsi, cb, handle, bl, sizeof(bl));
 	pr_info("%s level = %u, mapped_level = %u dimming_status = %u\n",
-		__func__, input_brightness, mapped_level, panel_driver_status.dimming_status);
+		__func__, input_brightness, mapped_level,
+		READ_ONCE(panel_driver_status.dimming_status));
 	return 0;
 }
 
@@ -1501,6 +1509,48 @@ static bool rm69220_init_doze_attr(struct lcm *ctx)
 }
 #endif
 
+static ssize_t lcm_dimming_state_show(struct kobject *kobj,
+				      struct kobj_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "dimming status:%u",
+			  READ_ONCE(panel_driver_status.dimming_status));
+}
+
+static ssize_t lcm_dimming_state_store(struct kobject *kobj,
+				       struct kobj_attribute *attr,
+				       const char *buf, size_t count)
+{
+	struct lcm *ctx = container_of(attr, struct lcm, dim_attr);
+	unsigned int value, state;
+	int event, ret;
+
+	ret = kstrtouint(buf, 10, &value);
+	if (ret)
+		return ret;
+
+	switch (value) {
+	case 0:
+	case 1024:
+		state = 0;
+		event = TRAN_DISP_BLANK_ENTER_DIMMING_OFF_NOTIFY;
+		break;
+	case 1:
+	case 2048:
+		state = 1;
+		event = TRAN_DISP_BLANK_ENTER_DIMMING_ON_NOTIFY;
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	/* Keep writers and their blocking notifications in the same order. */
+	mutex_lock(&ctx->dim_lock);
+	WRITE_ONCE(panel_driver_status.dimming_status, state);
+	mtk_disp_notifier_call_chain(MTK_DISP_EVENT_BLANK, &event);
+	mutex_unlock(&ctx->dim_lock);
+	return count;
+}
+
 static int rm69220_register_display(struct lcm *ctx)
 {
 	struct kobj_attribute *attr = &ctx->name_attr;
@@ -1515,9 +1565,18 @@ static int rm69220_register_display(struct lcm *ctx)
 	attr->attr.mode = 0444;
 	attr->show = lcm_name_show;
 	ctx->display_attrs[0] = &attr->attr;
+
+	mutex_init(&ctx->dim_lock);
+	attr = &ctx->dim_attr;
+	sysfs_attr_init(&attr->attr);
+	attr->attr.name = "lcm_dimming_state";
+	attr->attr.mode = 0664;
+	attr->show = lcm_dimming_state_show;
+	attr->store = lcm_dimming_state_store;
+	ctx->display_attrs[1] = &attr->attr;
 #if IS_ENABLED(CONFIG_TRANSSION_DOZE_BRIGHTNESS_SUPPORT)
 	if (rm69220_init_doze_attr(ctx))
-		ctx->display_attrs[1] = &ctx->doze_attr.attr;
+		ctx->display_attrs[2] = &ctx->doze_attr.attr;
 	else
 		dev_warn(ctx->dev, "invalid doze brightness levels\n");
 #endif

@@ -135,6 +135,7 @@ define_mgk_ddk_ko(
     ]),
     includes = ["."],
     ko_deps = [
+        "//kernel_device_modules-{}/drivers/gpu/drm/mediatek/mediatek_v2:mtk_disp_notify".format(kernel_version),
         "//kernel_device_modules-{}/drivers/misc/mediatek/cmdq/mailbox:mtk-cmdq-drv-ext".format(kernel_version),
         "panel-aw37501-i2c",
         "ktz8866",
