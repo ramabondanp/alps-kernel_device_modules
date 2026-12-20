@@ -60,6 +60,9 @@
 #include "mtk_disp_recovery.h"
 #include "mtk_drm_arr.h"
 #include "mtk_drm_trace.h"
+#define CREATE_TRACE_POINTS
+#include "mtk_frame_trace.h"
+#undef CREATE_TRACE_POINTS
 #if defined(CONFIG_PXLW_IRIS)
 #include "iris_mtk_api.h"
 #endif
@@ -10766,6 +10769,7 @@ static void ddp_cmdq_cb(struct cmdq_cb_data data)
 	unsigned int id = drm_crtc_index(cb->crtc);
 	ktime_t signal_ts = ktime_get();
 
+	trace_mtk_drm_fence("callback", BIT(id), cb->pres_fence_idx, data.err);
 	if (!mtk_drm_add_cb_data(data, id, signal_ts))
 		return;
 
@@ -10822,6 +10826,7 @@ static void ddp_cmdq_cb(struct cmdq_cb_data data)
 
 	session_id = mtk_get_session_id(crtc);
 	id = drm_crtc_index(crtc);
+	trace_mtk_drm_fence("worker", BIT(id), cb_data->pres_fence_idx, data.err);
 
 	CRTC_MMP_EVENT_START(id, frame_cfg, (unsigned long)cb_data->cmdq_handle,
 		mtk_crtc->skip_check_trigger);
@@ -10872,8 +10877,11 @@ static void ddp_cmdq_cb(struct cmdq_cb_data data)
 	CRTC_MMP_MARK(id, mml_job_status, mtk_crtc->is_mml,
 		atomic_read(&mtk_crtc->wait_mml_last_job_is_flushed));
 
+	trace_mtk_drm_fence("worker_lock", BIT(id), cb_data->pres_fence_idx, 0);
 	DDP_COMMIT_LOCK(&priv->commit.lock, __func__, cb_data->pres_fence_idx);
+	trace_mtk_drm_fence("worker_locked", BIT(id), cb_data->pres_fence_idx, 0);
 	DDP_MUTEX_LOCK(&mtk_crtc->lock, __func__, __LINE__);
+	trace_mtk_drm_fence("worker_crtc_locked", BIT(id), cb_data->pres_fence_idx, 0);
 
 	mtk_crtc_dbi_count_release_fence(mtk_crtc);
 
@@ -11030,6 +11038,7 @@ static void ddp_cmdq_cb(struct cmdq_cb_data data)
 
 	DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
 	DDP_COMMIT_UNLOCK(&priv->commit.lock, __func__, cb_data->pres_fence_idx);
+	trace_mtk_drm_fence("worker_unlock", BIT(id), cb_data->pres_fence_idx, 0);
 
 	CRTC_MMP_EVENT_END(id, frame_cfg, 0, mtk_crtc->skip_check_trigger);
 free_packet:
@@ -19442,6 +19451,11 @@ int mtk_crtc_gce_flush(struct drm_crtc *crtc, void *gce_cb,
 	/* Record Vblank end timestamp and calculate duration */
 	mtk_vblank_config_rec_end_cal(mtk_crtc, cmdq_handle, FRAME_CONFIG);
 
+	if (gce_cb == ddp_cmdq_cb) {
+		struct mtk_cmdq_cb_data *frame = cb_data;
+
+		trace_mtk_drm_fence("submit", BIT(crtc_index), frame->pres_fence_idx, 0);
+	}
 	if (cmdq_pkt_flush_async(cmdq_handle, gce_cb, cb_data) < 0)
 		DDPPR_ERR("failed to flush gce_cb async\n");
 #else

@@ -24,6 +24,7 @@
 #include "mtk_drm_drv.h"
 #include "mtk_drm_gem.h"
 #include "mtk_drm_trace.h"
+#include "mtk_frame_trace.h"
 
 /************************* log*********************/
 static bool mtk_fence_on;
@@ -566,6 +567,7 @@ int mtk_release_present_fence(unsigned int session_id, unsigned int fence_idx, k
 		idx = 3;
 	if (idx == 0)
 		g_pf_time = ktime_get_boottime_ns();
+	trace_mtk_drm_fence("release", BIT(idx), fence_idx, fence_increment);
 	CRTC_MMP_MARK(idx, release_present_fence, 0, fence_idx);
 	drm_trace_tag_value("release_present_fence", fence_idx);
 

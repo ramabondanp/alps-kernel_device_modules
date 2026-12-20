@@ -65,6 +65,7 @@
 #include "mtk_disp_oddmr/mtk_disp_oddmr.h"
 #include "platform/mtk_drm_platform.h"
 #include "mtk_drm_trace.h"
+#include "mtk_frame_trace.h"
 #include "mtk_disp_pq_helper.h"
 #include "mtk_disp_vidle.h"
 #include "mtk_vdisp_common.h"
@@ -2225,7 +2226,9 @@ static int mtk_atomic_commit(struct drm_device *drm,
 		break;
 	}
 
+	trace_mtk_drm_fence("commit_lock", crtc_mask, pf, 0);
 	DDP_COMMIT_LOCK(&private->commit.lock, __func__, pf);
+	trace_mtk_drm_fence("commit_locked", crtc_mask, pf, 0);
 	DRM_MMP_EVENT_START(mutex_lock, 0, 0);
 	DDPINFO("%s step1,pm_status :%d\n", __func__,
 		atomic_read(&private->kernel_pm.status));
@@ -2233,6 +2236,7 @@ static int mtk_atomic_commit(struct drm_device *drm,
 	/* block atomic commit till kernel resume */
 	ret = wait_event_interruptible(private->kernel_pm.wq,
 			atomic_read(&private->kernel_pm.status) != KERNEL_PM_SUSPEND);
+	trace_mtk_drm_fence("pm_wait_end", crtc_mask, pf, ret);
 	DDPINFO("%s step2,pm_status :%d\n", __func__,
 		atomic_read(&private->kernel_pm.status));
 	if (unlikely(ret != 0))
@@ -2260,7 +2264,9 @@ static int mtk_atomic_commit(struct drm_device *drm,
 
 		DRM_MMP_MARK(mutex_lock, (unsigned long)&mtk_crtc->lock, i);
 
+		trace_mtk_drm_fence("crtc_lock", BIT(i), pf, 0);
 		DDP_MUTEX_LOCK_NESTED(&mtk_crtc->lock, i, __func__, __LINE__);
+		trace_mtk_drm_fence("crtc_locked", BIT(i), pf, 0);
 		CRTC_MMP_EVENT_START((int)drm_crtc_index(crtc), atomic_commit, 0, 0);
 		drm_trace_tag_mark_bycrtc("atomic_commit", drm_crtc_index(crtc));
 	}
@@ -2318,6 +2324,7 @@ mutex_unlock:
 cm_unlock:
 	DRM_MMP_EVENT_END(mutex_lock, 0, 0);
 	DDP_COMMIT_UNLOCK(&private->commit.lock, __func__, pf);
+	trace_mtk_drm_fence("commit_unlock", crtc_mask, pf, 0);
 	DDP_PROFILE("[PROFILE] %s-\n", __func__);
 
 	cpu_hotplug_enable();
