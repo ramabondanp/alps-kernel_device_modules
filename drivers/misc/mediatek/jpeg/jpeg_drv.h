@@ -52,26 +52,35 @@ enum JPEG_DEC_LARB_PORT {
 	JPEG_DEC_LARB_PORT_MAX,
 };
 
+struct device_link;
+
 struct JpegDeviceStruct {
 	struct device *pDev[JPEG_LARB_COUNT];
 	struct device *smmu_dev[JPEG_LARB_COUNT];
 	long hybriddecRegBaseVA[HW_CORE_NUMBER];
 	uint32_t hybriddecIrqId[HW_CORE_NUMBER];
+	bool irq_requested[HW_CORE_NUMBER];
 	struct clk *jpegClk[HW_CORE_NUMBER];
 	bool is_ccf_one_step;
 	uint32_t larb_idx_map[HW_CORE_NUMBER];
 	uint32_t larb_port[HW_CORE_NUMBER][JPEG_DEC_LARB_PORT_MAX];
 	struct device *jpegLarb[JPEG_LARB_COUNT];
+	struct device_link *jpeg_link[JPEG_LARB_COUNT];
 	uint32_t first_larb_core_num;
 	uint32_t first_larb_ref_cnt;
 	int jpeg_freq_cnt;
 	unsigned long jpeg_freqs[MAX_FREQ_STEP];
 	struct regulator *jpeg_reg;
 	struct clk *jpeg_dvfs;
+	bool dvfs_opp_added;
 	uint32_t dvfs_opp_level;
 	uint32_t mmdvfs_vcp_idx;
 	struct notifier_block pm_suspend_prepare_notifier;
 	struct notifier_block pm_post_suspend_notifier;
+	bool pm_suspend_notifier_registered;
+	bool pm_post_suspend_notifier_registered;
+	bool pm_runtime_enabled[JPEG_LARB_COUNT];
+	bool proc_created;
 	bool is_suspending;
 	bool is_shutdowning;
 	struct icc_path *jpeg_path_wdma[HW_CORE_NUMBER];

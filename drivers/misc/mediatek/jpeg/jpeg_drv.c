@@ -5,6 +5,7 @@
 
 #include <linux/module.h>
 #include <linux/delay.h>
+#include <linux/err.h>
 #include <linux/platform_device.h>
 #include <linux/device.h>
 #include <linux/fs.h>
@@ -351,6 +352,7 @@ void jpeg_drv_hybrid_dec_prepare_dvfs(void)
 		JPEG_LOG(0, "Failed to get opp table (%d)", ret);
 		return;
 	}
+	gJpegqDev.dvfs_opp_added = true;
 
 	gJpegqDev.jpeg_reg = devm_regulator_get_optional(gJpegqDev.pDev[0],
 						"mmdvfs-dvfsrc-vcore");
@@ -737,6 +739,37 @@ static int jpeg_drv_hybrid_dec_suspend(void)
 		}
 	}
 	return 0;
+}
+
+static void jpeg_drv_hybrid_dec_teardown(void)
+{
+	int i;
+	int wait_cnt;
+
+	JPEG_LOG(0, "JPEG Codec teardown");
+
+	mutex_lock(&jpeg_hybrid_dec_lock);
+	gJpegqDev.is_shutdowning = true;
+	for (i = 0; i < HW_CORE_NUMBER; i++) {
+		if (!dec_hw_enable[i])
+			continue;
+		wait_cnt = 0;
+		while (dec_hwlocked[i]) {
+			if (wait_cnt > 5) {
+				JPEG_LOG(0, "jpeg dec teardown unlock core %d", i);
+				_jpeg_drv_hybrid_dec_unlock(i);
+				break;
+			}
+			mutex_unlock(&jpeg_hybrid_dec_lock);
+			JPEG_LOG(1, "jpeg dec teardown core %d locked. wait...", i);
+			usleep_range(10000, 20000);
+			wait_cnt++;
+			mutex_lock(&jpeg_hybrid_dec_lock);
+		}
+		dec_hw_enable[i] = false;
+		JPEG_LOG(0, "jpeg dec teardown core %d done", i);
+	}
+	mutex_unlock(&jpeg_hybrid_dec_lock);
 }
 
 static int jpeg_drv_hybrid_dec_get_status(int hwid)
@@ -1195,6 +1228,168 @@ long jpeg_dev_get_hybrid_decoder_base_VA(int id)
 	return gJpegqDev.hybriddecRegBaseVA[id];
 }
 
+static void jpeg_drv_unregister_pm_notifiers(void)
+{
+	if (gJpegqDev.pm_post_suspend_notifier_registered) {
+		unregister_pm_notifier(&gJpegqDev.pm_post_suspend_notifier);
+		gJpegqDev.pm_post_suspend_notifier_registered = false;
+	}
+	if (gJpegqDev.pm_suspend_notifier_registered) {
+		unregister_pm_notifier(&gJpegqDev.pm_suspend_prepare_notifier);
+		gJpegqDev.pm_suspend_notifier_registered = false;
+	}
+}
+
+static void jpeg_drv_remove_proc(void)
+{
+	if (!gJpegqDev.proc_created)
+		return;
+	remove_proc_entry("mtk_jpeg", NULL);
+	gJpegqDev.proc_created = false;
+}
+
+static void jpeg_drv_release_resources(int node_index)
+{
+	int i;
+	int start;
+	int end;
+
+	if (node_index == 0) {
+		start = 0;
+		end = (int)gJpegqDev.first_larb_core_num;
+	} else {
+		start = (int)gJpegqDev.first_larb_core_num;
+		end = start + 1;
+	}
+
+	if (end > HW_CORE_NUMBER)
+		end = HW_CORE_NUMBER;
+
+	for (i = start; i < end; i++) {
+		if (gJpegqDev.irq_requested[i]) {
+			free_irq(gJpegqDev.hybriddecIrqId[i], NULL);
+			gJpegqDev.irq_requested[i] = false;
+		}
+		if (gJpegqDev.hybriddecIrqId[i]) {
+			irq_dispose_mapping(gJpegqDev.hybriddecIrqId[i]);
+			gJpegqDev.hybriddecIrqId[i] = 0;
+		}
+		if (!IS_ERR_OR_NULL(gJpegqDev.jpegClk[i]))
+			clk_put(gJpegqDev.jpegClk[i]);
+		gJpegqDev.jpegClk[i] = NULL;
+		if (gJpegqDev.hybriddecRegBaseVA[i]) {
+			iounmap((void __iomem *)gJpegqDev.hybriddecRegBaseVA[i]);
+			gJpegqDev.hybriddecRegBaseVA[i] = 0;
+		}
+		if (!IS_ERR_OR_NULL(gJpegqDev.jpeg_path_wdma[i]))
+			mtk_icc_put(gJpegqDev.jpeg_path_wdma[i]);
+		gJpegqDev.jpeg_path_wdma[i] = NULL;
+		if (!IS_ERR_OR_NULL(gJpegqDev.jpeg_path_bsdma[i]))
+			mtk_icc_put(gJpegqDev.jpeg_path_bsdma[i]);
+		gJpegqDev.jpeg_path_bsdma[i] = NULL;
+		if (!IS_ERR_OR_NULL(gJpegqDev.jpeg_path_huff_offset[i]))
+			mtk_icc_put(gJpegqDev.jpeg_path_huff_offset[i]);
+		gJpegqDev.jpeg_path_huff_offset[i] = NULL;
+	}
+
+	if (node_index == 0) {
+		if (gJpegqDev.ven0BaseVA) {
+			iounmap((void __iomem *)gJpegqDev.ven0BaseVA);
+			gJpegqDev.ven0BaseVA = 0;
+		}
+		if (gJpegqDev.dvfs_opp_added && gJpegqDev.pDev[0]) {
+			dev_pm_opp_of_remove_table(gJpegqDev.pDev[0]);
+			gJpegqDev.dvfs_opp_added = false;
+		}
+	}
+
+	if (gJpegqDev.smiLarbBaseVA[node_index]) {
+		iounmap((void __iomem *)gJpegqDev.smiLarbBaseVA[node_index]);
+		gJpegqDev.smiLarbBaseVA[node_index] = 0;
+	}
+	if (gJpegqDev.jpeg_link[node_index]) {
+		device_link_del(gJpegqDev.jpeg_link[node_index]);
+		gJpegqDev.jpeg_link[node_index] = NULL;
+	}
+}
+
+static void jpeg_drv_release_node(struct platform_device *pdev, int node_index,
+				  bool last_node)
+{
+	if (last_node) {
+		jpeg_drv_unregister_pm_notifiers();
+		jpeg_drv_remove_proc();
+	}
+	if (gJpegqDev.pm_runtime_enabled[node_index]) {
+		__pm_runtime_disable(&pdev->dev, true);
+		gJpegqDev.pm_runtime_enabled[node_index] = false;
+	}
+	jpeg_drv_release_resources(node_index);
+}
+
+static int jpeg_drv_init_core(struct device_node *node, int core_id,
+			      int of_idx, int larb_offset)
+{
+	struct clk *clk;
+	int ret;
+
+	bufInfo[core_id].o_dbuf = NULL;
+	bufInfo[core_id].o_attach = NULL;
+	bufInfo[core_id].o_sgt = NULL;
+	bufInfo[core_id].i_dbuf = NULL;
+	bufInfo[core_id].i_attach = NULL;
+	bufInfo[core_id].i_sgt = NULL;
+
+	gJpegqDev.hybriddecRegBaseVA[core_id] =
+		(unsigned long)of_iomap(node, of_idx);
+	if (!gJpegqDev.hybriddecRegBaseVA[core_id]) {
+		JPEG_LOG(0, "failed to map reg core %d", core_id);
+		return -ENOMEM;
+	}
+
+	gJpegqDev.hybriddecIrqId[core_id] =
+		irq_of_parse_and_map(node, of_idx);
+	if (!gJpegqDev.hybriddecIrqId[core_id]) {
+		JPEG_LOG(0, "failed to map irq core %d", core_id);
+		return -ENODEV;
+	}
+
+	init_waitqueue_head(&hybrid_dec_wait_queue[core_id]);
+	ret = request_irq(gJpegqDev.hybriddecIrqId[core_id],
+			  jpeg_drv_hybrid_dec_isr, IRQF_TRIGGER_HIGH,
+			  "jpeg_dec_driver", NULL);
+	if (ret) {
+		JPEG_LOG(0, "JPEG Hybrid DEC requestirq %d failed", core_id);
+		return ret;
+	}
+	gJpegqDev.irq_requested[core_id] = true;
+	disable_irq(gJpegqDev.hybriddecIrqId[core_id]);
+
+	clk = of_clk_get_by_name(node, jpegdec_cg_name[core_id]);
+	if (IS_ERR_OR_NULL(clk)) {
+		ret = IS_ERR(clk) ? PTR_ERR(clk) : -ENODEV;
+		JPEG_LOG(0, "get %s clk error!", jpegdec_cg_name[core_id]);
+		return ret;
+	}
+	gJpegqDev.jpegClk[core_id] = clk;
+
+	ret = of_property_read_u32_index(node, "larb-port", larb_offset,
+					 &gJpegqDev.larb_port[core_id][JPEG_DEC_WDMA]);
+	ret |= of_property_read_u32_index(node, "larb-port", larb_offset + 1,
+					  &gJpegqDev.larb_port[core_id][JPEG_DEC_BSDMA]);
+	ret |= of_property_read_u32_index(node, "larb-port", larb_offset + 2,
+					  &gJpegqDev.larb_port[core_id][JPEG_DEC_HUFF_OFFSET]);
+	if (ret == 0) {
+		JPEG_LOG(0, "[%d] larb port %d, %d, %d", core_id,
+			 gJpegqDev.larb_port[core_id][JPEG_DEC_WDMA],
+			 gJpegqDev.larb_port[core_id][JPEG_DEC_BSDMA],
+			 gJpegqDev.larb_port[core_id][JPEG_DEC_HUFF_OFFSET]);
+	}
+	jpeg_drv_prepare_qos_request(core_id);
+
+	return 0;
+}
+
 static int jpeg_probe(struct platform_device *pdev)
 {
 	struct device_node *node = NULL, *larbnode = NULL;
@@ -1222,52 +1417,14 @@ static int jpeg_probe(struct platform_device *pdev)
 
 		for (i = 0; i < gJpegqDev.first_larb_core_num; i++) {
 			gJpegqDev.larb_idx_map[i] = 0;
-
-			bufInfo[i].o_dbuf = NULL;
-			bufInfo[i].o_attach = NULL;
-			bufInfo[i].o_sgt = NULL;
-
-			bufInfo[i].i_dbuf = NULL;
-			bufInfo[i].i_attach = NULL;
-			bufInfo[i].i_sgt = NULL;
-
-			gJpegqDev.hybriddecRegBaseVA[i] =
-				(unsigned long)of_iomap(node, i);
-
-			gJpegqDev.hybriddecIrqId[i] = irq_of_parse_and_map(node, i);
-			JPEG_LOG(0, "Jpeg Hybrid Dec Probe %d base va 0x%lx irqid %d",
-				i, gJpegqDev.hybriddecRegBaseVA[i],
-				gJpegqDev.hybriddecIrqId[i]);
-
-			JPEG_LOG(0, "Request irq %d", gJpegqDev.hybriddecIrqId[i]);
-			init_waitqueue_head(&(hybrid_dec_wait_queue[i]));
-			if (request_irq(gJpegqDev.hybriddecIrqId[i],
-				jpeg_drv_hybrid_dec_isr, IRQF_TRIGGER_HIGH,
-				"jpeg_dec_driver", NULL))
-				JPEG_LOG(0, "JPEG Hybrid DEC requestirq %d failed", i);
-			disable_irq(gJpegqDev.hybriddecIrqId[i]);
-
-			gJpegqDev.jpegClk[i] = of_clk_get_by_name(node, jpegdec_cg_name[i]);
-			if (IS_ERR(gJpegqDev.jpegClk[i]))
-				JPEG_LOG(0, "get %s clk error!", jpegdec_cg_name[i]);
-
-			ret = of_property_read_u32_index(pdev->dev.of_node,
-				"larb-port", i * 3,
-				&gJpegqDev.larb_port[i][JPEG_DEC_WDMA]);
-			ret |= of_property_read_u32_index(pdev->dev.of_node,
-				"larb-port", i * 3 + 1,
-				&gJpegqDev.larb_port[i][JPEG_DEC_BSDMA]);
-			ret |= of_property_read_u32_index(pdev->dev.of_node,
-				"larb-port", i * 3 + 2,
-				&gJpegqDev.larb_port[i][JPEG_DEC_HUFF_OFFSET]);
-			if (ret == 0) {
-				JPEG_LOG(0, "[%d] larb port %d, %d, %d", i,
-						gJpegqDev.larb_port[i][JPEG_DEC_WDMA],
-						gJpegqDev.larb_port[i][JPEG_DEC_BSDMA],
-						gJpegqDev.larb_port[i][JPEG_DEC_HUFF_OFFSET]);
+			ret = jpeg_drv_init_core(node, i, i, i * 3);
+			if (ret) {
+				JPEG_LOG(0, "failed to init core %d", i);
+				goto err_release;
 			}
-
-			jpeg_drv_prepare_qos_request(i);
+			JPEG_LOG(0, "Jpeg Hybrid Dec Probe %d base va 0x%lx irqid %d",
+				 i, gJpegqDev.hybriddecRegBaseVA[i],
+				 gJpegqDev.hybriddecIrqId[i]);
 		}
 
 		gJpegqDev.is_qos_16_level = of_property_read_bool(pdev->dev.of_node,
@@ -1294,53 +1451,14 @@ static int jpeg_probe(struct platform_device *pdev)
 	} else {
 		i = gJpegqDev.first_larb_core_num;
 		gJpegqDev.larb_idx_map[i] = 1;
-
-		bufInfo[i].o_dbuf = NULL;
-		bufInfo[i].o_attach = NULL;
-		bufInfo[i].o_sgt = NULL;
-
-		bufInfo[i].i_dbuf = NULL;
-		bufInfo[i].i_attach = NULL;
-		bufInfo[i].i_sgt = NULL;
-
-		gJpegqDev.hybriddecRegBaseVA[i] =
-		(unsigned long)of_iomap(node, 0);
-
-		gJpegqDev.hybriddecIrqId[i] =
-		irq_of_parse_and_map(node, 0);
-		JPEG_LOG(0, "Jpeg Hybrid Dec Probe %d base va 0x%lx irqid %d",
-		i,
-		gJpegqDev.hybriddecRegBaseVA[i],
-		gJpegqDev.hybriddecIrqId[i]);
-
-		JPEG_LOG(0, "Request irq %d", gJpegqDev.hybriddecIrqId[i]);
-		init_waitqueue_head(&(hybrid_dec_wait_queue[i]));
-		if (request_irq(gJpegqDev.hybriddecIrqId[i],
-		    jpeg_drv_hybrid_dec_isr, IRQF_TRIGGER_HIGH,
-		    "jpeg_dec_driver", NULL))
-			JPEG_LOG(0, "JPEG Hybrid DEC requestirq %d failed", i);
-		disable_irq(gJpegqDev.hybriddecIrqId[i]);
-		gJpegqDev.jpegClk[i] = of_clk_get_by_name(node, jpegdec_cg_name[i]);
-		if (IS_ERR(gJpegqDev.jpegClk[i]))
-			JPEG_LOG(0, "get %s clk error!", jpegdec_cg_name[i]);
-
-		ret = of_property_read_u32_index(pdev->dev.of_node,
-			"larb-port", 0,
-			&gJpegqDev.larb_port[i][JPEG_DEC_WDMA]);
-		ret |= of_property_read_u32_index(pdev->dev.of_node,
-			"larb-port", 1,
-			&gJpegqDev.larb_port[i][JPEG_DEC_BSDMA]);
-		ret |= of_property_read_u32_index(pdev->dev.of_node,
-			"larb-port", 2,
-			&gJpegqDev.larb_port[i][JPEG_DEC_HUFF_OFFSET]);
-		if (ret == 0) {
-			JPEG_LOG(0, "[%d] larb port %d, %d, %d", i,
-					gJpegqDev.larb_port[i][JPEG_DEC_WDMA],
-					gJpegqDev.larb_port[i][JPEG_DEC_BSDMA],
-					gJpegqDev.larb_port[i][JPEG_DEC_HUFF_OFFSET]);
+		ret = jpeg_drv_init_core(node, i, 0, 0);
+		if (ret) {
+			JPEG_LOG(0, "failed to init core %d", i);
+			goto err_release;
 		}
-
-		jpeg_drv_prepare_qos_request(i);
+		JPEG_LOG(0, "Jpeg Hybrid Dec Probe %d base va 0x%lx irqid %d",
+			 i, gJpegqDev.hybriddecRegBaseVA[i],
+			 gJpegqDev.hybriddecIrqId[i]);
 	}
 
 	ret = of_property_read_u32(pdev->dev.of_node,
@@ -1363,20 +1481,24 @@ static int jpeg_probe(struct platform_device *pdev)
 		JPEG_LOG(0, "fail to get larbnode %d", node_index);
 	} else {
 		larbdev = of_find_device_by_node(larbnode);
+		of_node_put(larbnode);
 		if (WARN_ON(!larbdev)) {
-			of_node_put(larbnode);
 			JPEG_LOG(0, "fail to get larbdev %d", node_index);
-			return -1;
+			ret = -ENODEV;
+			goto err_release;
 		}
 		gJpegqDev.jpegLarb[node_index] = &larbdev->dev;
 		JPEG_LOG(0, "get larb from node %d", node_index);
 
 		if (gJpegqDev.is_ccf_one_step == false) {
-			if (!device_link_add(gJpegqDev.pDev[node_index],
-					     gJpegqDev.jpegLarb[node_index],
-					     DL_FLAG_PM_RUNTIME | DL_FLAG_STATELESS)) {
+			gJpegqDev.jpeg_link[node_index] =
+				device_link_add(gJpegqDev.pDev[node_index],
+						gJpegqDev.jpegLarb[node_index],
+						DL_FLAG_PM_RUNTIME | DL_FLAG_STATELESS);
+			if (!gJpegqDev.jpeg_link[node_index]) {
 				JPEG_LOG(0, "larb device link fail");
-				return -1;
+				ret = -ENODEV;
+				goto err_release;
 			}
 		}
 	}
@@ -1386,7 +1508,7 @@ static int jpeg_probe(struct platform_device *pdev)
 		ret = dma_set_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(34));
 		if (ret) {
 			JPEG_LOG(0, "64-bit DMA enable failed");
-			return ret;
+			goto err_release;
 		}
 		if (!pdev->dev.dma_parms) {
 			pdev->dev.dma_parms =
@@ -1396,27 +1518,43 @@ static int jpeg_probe(struct platform_device *pdev)
 			dma_set_max_seg_size(&pdev->dev, (unsigned int)DMA_BIT_MASK(34));
 	}
 
-	if (gJpegqDev.is_ccf_one_step == false)
+	if (gJpegqDev.is_ccf_one_step == false) {
 		pm_runtime_enable(&pdev->dev);
+		gJpegqDev.pm_runtime_enabled[node_index] = true;
+	}
 
 	if (atomic_read(&nodeCount) == 1) {
 		gJpegqDev.pm_suspend_prepare_notifier.notifier_call =
 			jpeg_drv_hybrid_dec_suspend_prepare_notifier;
 		/* PM_SUSPEND_PREPARE priority should be higher than vcp */
 		gJpegqDev.pm_suspend_prepare_notifier.priority = 1;
-		register_pm_notifier(&gJpegqDev.pm_suspend_prepare_notifier);
+		ret = register_pm_notifier(&gJpegqDev.pm_suspend_prepare_notifier);
+		if (ret) {
+			JPEG_LOG(0, "failed to register suspend prepare notifier");
+			goto err_release;
+		}
+		gJpegqDev.pm_suspend_notifier_registered = true;
 		gJpegqDev.pm_post_suspend_notifier.notifier_call =
 			jpeg_drv_hybrid_dec_post_suspend_notifier;
 		/* PM_POST_SUSPEND priority should be lower than vcp */
 		gJpegqDev.pm_post_suspend_notifier.priority = -1;
-		register_pm_notifier(&gJpegqDev.pm_post_suspend_notifier);
+		ret = register_pm_notifier(&gJpegqDev.pm_post_suspend_notifier);
+		if (ret) {
+			JPEG_LOG(0, "failed to register suspend post notifier");
+			goto err_release;
+		}
+		gJpegqDev.pm_post_suspend_notifier_registered = true;
 		gJpegqDev.is_suspending = 0;
 		gJpegqDev.is_shutdowning = 0;
 		memset(_jpeg_hybrid_dec_int_status, 0, HW_CORE_NUMBER);
-		proc_create("mtk_jpeg", 0x644, NULL, &jpeg_fops);
-		for (i = 0; i < gJpegqDev.first_larb_core_num; i++) {
-			dec_hw_enable[i] = true;
+		if (!proc_create("mtk_jpeg", 0x644, NULL, &jpeg_fops)) {
+			JPEG_LOG(0, "failed to create proc entry");
+			ret = -ENOMEM;
+			goto err_release;
 		}
+		gJpegqDev.proc_created = true;
+		for (i = 0; i < gJpegqDev.first_larb_core_num; i++)
+			dec_hw_enable[i] = true;
 	} else {
 		dec_hw_enable[gJpegqDev.first_larb_core_num] = true;
 	}
@@ -1424,57 +1562,36 @@ static int jpeg_probe(struct platform_device *pdev)
 	JPEG_LOG(0, "JPEG Probe Done");
 
 	return 0;
+
+err_release:
+	jpeg_drv_release_node(pdev, node_index,
+			      atomic_read(&nodeCount) == 1);
+	atomic_dec(&nodeCount);
+	return ret;
 }
 
 static void jpeg_remove(struct platform_device *pdev)
 {
-	int i, node_index;
+	int node_index;
+	bool last_node;
 
+	if (atomic_read(&nodeCount) <= 0) {
+		JPEG_LOG(0, "JPEG Codec remove with no active node");
+		return;
+	}
 	JPEG_LOG(0, "JPEG Codec remove");
-	atomic_dec(&nodeCount);
+	jpeg_drv_hybrid_dec_teardown();
 
 	node_index = jpeg_get_node_index(pdev->dev.of_node->name);
-
-	if (node_index == 0) {
-		for (i = 0; i < HW_CORE_NUMBER - 1; i++) {
-			free_irq(gJpegqDev.hybriddecIrqId[i], NULL);
-			dec_hw_enable[i] = false;
-		}
-	} else {
-		i = HW_CORE_NUMBER - 1;
-		free_irq(gJpegqDev.hybriddecIrqId[i], NULL);
-		dec_hw_enable[i] = false;
-	}
-	jpeg_drv_hybrid_dec_unprepare_dvfs();
+	last_node = atomic_read(&nodeCount) == 1;
+	jpeg_drv_release_node(pdev, node_index, last_node);
+	atomic_dec(&nodeCount);
 }
 
 static void jpeg_shutdown(struct platform_device *pdev)
 {
-	int i;
-	int wait_cnt = 0;
 	JPEG_LOG(0, "JPEG Codec shutdown");
-
-	mutex_lock(&jpeg_hybrid_dec_lock);
-	gJpegqDev.is_shutdowning = true;
-	for (i = 0 ; i < HW_CORE_NUMBER; i++) {
-		if (dec_hw_enable[i]) {
-			while (dec_hwlocked[i]) {
-				if (wait_cnt > 5) {
-					JPEG_LOG(0, "jpeg dec sn unlock core %d", i);
-					_jpeg_drv_hybrid_dec_unlock(i);
-					break;
-				}
-				mutex_unlock(&jpeg_hybrid_dec_lock);
-				JPEG_LOG(1, "jpeg dec sn core %d locked. wait...", i);
-				usleep_range(10000, 20000);
-				wait_cnt++;
-				mutex_lock(&jpeg_hybrid_dec_lock);
-			}
-			dec_hw_enable[i] = false;
-			JPEG_LOG(0, "jpeg dec shutdown core %d", i);
-		}
-	}
-	mutex_unlock(&jpeg_hybrid_dec_lock);
+	jpeg_drv_hybrid_dec_teardown();
 }
 
 /* PM suspend */
@@ -1557,7 +1674,6 @@ static int __init jpeg_init(void)
 
 static void __exit jpeg_exit(void)
 {
-	remove_proc_entry("mtk_jpeg", NULL);
 	platform_driver_unregister(&jpeg_driver);
 }
 module_init(jpeg_init);
