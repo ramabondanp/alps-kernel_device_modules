@@ -10752,49 +10752,25 @@ static ktime_t mtk_check_preset_fence_timestamp(struct drm_crtc *crtc)
 }
 #ifdef MTK_DRM_CMDQ_ASYNC
 #ifdef MTK_DRM_ASYNC_HANDLE
-static void mtk_disp_signal_fence_worker_signal(struct drm_crtc *crtc, struct cmdq_cb_data data)
-{
-	struct mtk_drm_crtc *mtk_crtc = NULL;
-	struct cb_data_store *cb_data_s;
-	struct mtk_cmdq_cb_data *cb_data = data.data;
-	int ret;
-
-	if (IS_ERR_OR_NULL(crtc))
-		return;
-
-	mtk_crtc = to_mtk_crtc(crtc);
-	if (unlikely(!mtk_crtc)) {
-		DDPINFO("%s:invalid ESD context, crtc id:%d\n",
-			__func__, drm_crtc_index(crtc));
-		return;
-	}
-
-	cb_data_s = cb_data->store_cb_data;
-	if (!cb_data_s)
-		DDPMSG("create cb_data_s fail\n");
-	else {
-		cb_data->signal_ts = ktime_get();
-		cb_data_s->data = data;
-		INIT_LIST_HEAD(&cb_data_s->link);
-		ret = mtk_drm_add_cb_data(cb_data_s, drm_crtc_index(crtc));
-		if (ret != 0)
-			kfree(cb_data_s);
-	}
-	atomic_set(&mtk_crtc->cmdq_done, 1);
-	wake_up_interruptible(&mtk_crtc->signal_fence_task_wq);
-}
+/* The queue entry lives until the frame callback finishes waiting for CMDQ. */
+struct mtk_frame_cb {
+	/* Keep first so the shared packet cleanup can free the callback. */
+	struct mtk_cmdq_cb_data cb;
+	struct cb_data_store entry;
+};
 
 static void ddp_cmdq_cb(struct cmdq_cb_data data)
 {
-	struct mtk_cmdq_cb_data *cb_data = data.data;
-	struct drm_crtc_state *crtc_state = cb_data->state;
-	struct drm_crtc *crtc = crtc_state->crtc;
+	struct mtk_cmdq_cb_data *cb = data.data;
+	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(cb->crtc);
+	unsigned int id = drm_crtc_index(cb->crtc);
+	ktime_t signal_ts = ktime_get();
 
-	/* debug log */
-	DDPINFO("%s +\n", __func__);
+	if (!mtk_drm_add_cb_data(data, id, signal_ts))
+		return;
 
-	mtk_disp_signal_fence_worker_signal(crtc, data);
-	DDPINFO("%s -\n", __func__);
+	atomic_set(&mtk_crtc->cmdq_done, 1);
+	wake_up_interruptible(&mtk_crtc->signal_fence_task_wq);
 }
 
 static void _ddp_cmdq_cb(struct cmdq_cb_data data)
@@ -10827,7 +10803,8 @@ static void ddp_cmdq_cb(struct cmdq_cb_data data)
 	if (unlikely(!mtk_crtc)) {
 		DDPPR_ERR("%s:%d invalid pointer mtk_crtc\n",
 			__func__, __LINE__);
-		return;
+		drm_atomic_commit_put(atomic_state);
+		goto free_packet;
 	}
 
 	if (mtk_crtc->base.dev && mtk_crtc->base.dev->dev_private)
@@ -10835,7 +10812,8 @@ static void ddp_cmdq_cb(struct cmdq_cb_data data)
 	else if (!priv) {
 		DDPPR_ERR("%s:%d errors with NULL mtk_crtc->base.dev->dev_private\n",
 			__func__, __LINE__);
-		return;
+		drm_atomic_commit_put(atomic_state);
+		goto free_packet;
 	}
 
 	DDPINFO("crtc_state:0x%llx, atomic_state:%lu, crtc:%lu, pf:%u\n",
@@ -10843,7 +10821,6 @@ static void ddp_cmdq_cb(struct cmdq_cb_data data)
 		(unsigned long)crtc, cb_data->pres_fence_idx);
 
 	session_id = mtk_get_session_id(crtc);
-
 	id = drm_crtc_index(crtc);
 
 	CRTC_MMP_EVENT_START(id, frame_cfg, (unsigned long)cb_data->cmdq_handle,
@@ -11053,21 +11030,20 @@ static void ddp_cmdq_cb(struct cmdq_cb_data data)
 
 	DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
 	DDP_COMMIT_UNLOCK(&priv->commit.lock, __func__, cb_data->pres_fence_idx);
+
+	CRTC_MMP_EVENT_END(id, frame_cfg, 0, mtk_crtc->skip_check_trigger);
+free_packet:
 #ifdef MTK_DRM_ASYNC_HANDLE
 	cmdq_pkt_wait_complete(cb_data->cmdq_handle);
-	mtk_drm_del_cb_data(data, id);
 #endif
 	cmdq_pkt_destroy(cb_data->cmdq_handle);
 	kfree(cb_data);
-
-	CRTC_MMP_EVENT_END(id, frame_cfg, 0, mtk_crtc->skip_check_trigger);
 }
 
 #ifdef MTK_DRM_ASYNC_HANDLE
 static int mtk_drm_signal_fence_worker_kthread(void *data)
 {
 	struct sched_param param = {.sched_priority = 87};
-	int ret = 0;
 	struct mtk_drm_crtc *mtk_crtc = (struct mtk_drm_crtc *)data;
 	struct cb_data_store *store_data;
 	int crtc_id = drm_crtc_index(&mtk_crtc->base);
@@ -11075,14 +11051,14 @@ static int mtk_drm_signal_fence_worker_kthread(void *data)
 	sched_setscheduler(current, SCHED_RR, &param);
 
 	while (!kthread_should_stop()) {
-		ret = wait_event_interruptible(
-			mtk_crtc->signal_fence_task_wq
-			, atomic_read(&mtk_crtc->cmdq_done));
-			atomic_set(&mtk_crtc->cmdq_done, 0);
-		while (mtk_drm_get_cb_data(crtc_id)) {
-			store_data = mtk_drm_get_cb_data(crtc_id);
+		if (wait_event_interruptible(mtk_crtc->signal_fence_task_wq,
+					     atomic_read(&mtk_crtc->cmdq_done) ||
+					     kthread_should_stop()))
+			continue;
+
+		atomic_set(&mtk_crtc->cmdq_done, 0);
+		while ((store_data = mtk_drm_pop_cb_data(crtc_id)))
 			_ddp_cmdq_cb(store_data->data);
-		}
 	}
 	return 0;
 }
@@ -19463,17 +19439,6 @@ int mtk_crtc_gce_flush(struct drm_crtc *crtc, void *gce_cb,
 
 #ifdef MTK_DRM_CMDQ_ASYNC
 #ifdef MTK_DRM_ASYNC_HANDLE
-	if (gce_cb) {
-		((struct mtk_cmdq_cb_data *)cb_data)->store_cb_data
-			= kzalloc(sizeof(struct cb_data_store), GFP_KERNEL);
-		if (!((struct mtk_cmdq_cb_data *)cb_data)->store_cb_data) {
-			DDPPR_ERR("store_cb_data alloc fail\n");
-			cmdq_pkt_destroy(cmdq_handle);
-			kfree(cb_data);
-			return -EINVAL;
-		}
-	}
-
 	/* Record Vblank end timestamp and calculate duration */
 	mtk_vblank_config_rec_end_cal(mtk_crtc, cmdq_handle, FRAME_CONFIG);
 
@@ -20582,6 +20547,25 @@ void mtk_drm_crtc_backup_ovl_status(struct drm_crtc *crtc, struct cmdq_pkt *cmdq
 		mtk_ddp_comp_io_cmd(comp, cmdq_handle, BACKUP_OVL_STATUS, NULL);
 }
 
+static struct mtk_cmdq_cb_data *mtk_alloc_frame_cb(unsigned int index)
+{
+#if defined(MTK_DRM_CMDQ_ASYNC) && defined(MTK_DRM_ASYNC_HANDLE) && !defined(DRM_CMDQ_DISABLE)
+	struct mtk_frame_cb *frame;
+
+	if (index >= MAX_CRTC)
+		return NULL;
+
+	frame = kzalloc_obj(*frame);
+	if (!frame)
+		return NULL;
+
+	frame->cb.store_cb_data = &frame->entry;
+	return &frame->cb;
+#else
+	return kzalloc_obj(struct mtk_cmdq_cb_data);
+#endif
+}
+
 static void mtk_drm_crtc_atomic_flush(struct drm_crtc *crtc,
 				      struct drm_atomic_commit *atomic_state)
 {
@@ -20631,7 +20615,7 @@ static void mtk_drm_crtc_atomic_flush(struct drm_crtc *crtc,
 		}
 	}
 
-	cb_data = kmalloc(sizeof(*cb_data), GFP_KERNEL);
+	cb_data = mtk_alloc_frame_cb(index);
 	if (!cb_data) {
 		DDPPR_ERR("cb data creation failed\n");
 		CRTC_MMP_MARK((int) index, atomic_flush, 0, 1);
@@ -20786,6 +20770,7 @@ static void mtk_drm_crtc_atomic_flush(struct drm_crtc *crtc,
 
 	atomic_set(&mtk_crtc->delayed_trig, 1);
 	cb_data->state = old_crtc_state;
+	cb_data->crtc = crtc;
 	cb_data->cmdq_handle = cmdq_handle;
 	cb_data->misc = mtk_crtc->ddp_mode;
 	cb_data->msync2_enable = 0;

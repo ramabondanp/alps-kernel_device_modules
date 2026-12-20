@@ -2957,89 +2957,44 @@ out2:
 	vfree(panel_ctx);
 }
 
-int mtk_drm_add_cb_data(struct cb_data_store *cb_data, unsigned int crtc_id)
+bool mtk_drm_add_cb_data(struct cmdq_cb_data data, unsigned int crtc_id, ktime_t signal_ts)
 {
-	struct cb_data_store *tmp_cb_data = NULL;
-	int search = 0;
+	struct mtk_cmdq_cb_data *cb = data.data;
+	struct cb_data_store *entry;
 	unsigned long flags;
 
-	/* debug log */
-	DDPINFO("%s +\n", __func__);
-	if (crtc_id >= MAX_CRTC) {
-		DDPMSG("%s, crtc_id is invalid\n", __func__);
-		return -1;
-	}
+	if (crtc_id >= MAX_CRTC)
+		return false;
 
+	/* Claim and publish together so a duplicate cannot overtake its frame. */
 	spin_lock_irqsave(&cb_data_clock_lock, flags);
-	list_for_each_entry(tmp_cb_data, &cb_data_list[crtc_id], link) {
-		if (!memcmp(&tmp_cb_data->data, &cb_data->data,
-				sizeof(struct cmdq_cb_data))) {
-			search = 1;
-			break;
-		}
+	entry = cb->store_cb_data;
+	if (entry) {
+		cb->store_cb_data = NULL;
+		cb->signal_ts = signal_ts;
+		entry->data = data;
+		list_add_tail(&entry->link, &cb_data_list[crtc_id]);
 	}
-	if (search) {
-		spin_unlock_irqrestore(&cb_data_clock_lock, flags);
-		return -1;
-	}
-
-	DDPINFO("%s id %d data0x%08lx\n", __func__, crtc_id, (unsigned long)cb_data->data.data);
-	list_add_tail(&cb_data->link, &cb_data_list[crtc_id]);
 	spin_unlock_irqrestore(&cb_data_clock_lock, flags);
 
-	return 0;
+	return entry != NULL;
 }
 
-struct cb_data_store *mtk_drm_get_cb_data(unsigned int crtc_id)
+struct cb_data_store *mtk_drm_pop_cb_data(unsigned int crtc_id)
 {
-	struct cb_data_store *tmp_cb_data = NULL;
+	struct cb_data_store *entry;
 	unsigned long flags;
 
-	/* debug log */
-	DDPINFO("%s +\n", __func__);
-	spin_lock_irqsave(&cb_data_clock_lock, flags);
-
-	if (crtc_id < MAX_CRTC &&
-		(!list_empty(&cb_data_list[crtc_id])))
-		tmp_cb_data = list_first_entry(&cb_data_list[crtc_id],
-			struct cb_data_store, link);
-	spin_unlock_irqrestore(&cb_data_clock_lock, flags);
-	DDPINFO("%s -\n", __func__);
-
-	return tmp_cb_data;
-}
-
-void mtk_drm_del_cb_data(struct cmdq_cb_data data, unsigned int crtc_id)
-{
-	struct cb_data_store *tmp_cb_data = NULL;
-	unsigned long flags;
-
-	/* debug log */
-	DDPINFO("%s +\n", __func__);
-
-	if (!data.data) {
-		DDPMSG("%s, data==NULL\n", __func__);
-		return;
-	}
-
-	if (crtc_id >= MAX_CRTC) {
-		DDPMSG("%s, crtc_id is invalid\n", __func__);
-		return;
-	}
+	if (crtc_id >= MAX_CRTC)
+		return NULL;
 
 	spin_lock_irqsave(&cb_data_clock_lock, flags);
-	list_for_each_entry(tmp_cb_data, &cb_data_list[crtc_id], link) {
-		if (!memcmp(&tmp_cb_data->data, &data,
-				sizeof(struct cmdq_cb_data))) {
-			DDPINFO("%s id %d data0x%08lx\n", __func__, crtc_id,
-					(unsigned long)data.data);
-			list_del_init(&tmp_cb_data->link);
-			break;
-		}
-	}
-	kfree(tmp_cb_data);
+	entry = list_first_entry_or_null(&cb_data_list[crtc_id], struct cb_data_store, link);
+	if (entry)
+		list_del_init(&entry->link);
 	spin_unlock_irqrestore(&cb_data_clock_lock, flags);
-	DDPINFO("%s -\n", __func__);
+
+	return entry;
 }
 
 #if IS_ENABLED(CONFIG_MTK_DISP_DEBUG)
