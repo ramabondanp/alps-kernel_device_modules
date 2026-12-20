@@ -364,20 +364,48 @@ struct tcpc_device *tcpc_dev_get_by_name(const char *name)
 }
 EXPORT_SYMBOL(tcpc_dev_get_by_name);
 
+static void tcpc_device_cleanup(struct tcpc_device *tcpc)
+{
+	if (!tcpc || tcpc->cleanup_done)
+		return;
+	tcpc->cleanup_done = true;
+
+	cancel_delayed_work_sync(&tcpc->event_init_work);
+#if IS_ENABLED(CONFIG_USB_POWER_DELIVERY)
+	cancel_delayed_work_sync(&tcpc->tx_pending_work);
+#if CONFIG_USB_PD_REV30
+	cancel_delayed_work_sync(&tcpc->bat_update_work);
+	if (tcpc->bat_nb_registered) {
+		power_supply_unreg_notifier(&tcpc->bat_nb);
+		tcpc->bat_nb_registered = false;
+	}
+	if (tcpc->bat_psy) {
+		power_supply_put(tcpc->bat_psy);
+		tcpc->bat_psy = NULL;
+	}
+#endif /* CONFIG_USB_PD_REV30 */
+	tcpci_event_deinit(tcpc);
+#endif /* CONFIG_USB_POWER_DELIVERY */
+	tcpci_timer_deinit(tcpc);
+#if IS_ENABLED(CONFIG_USB_POWER_DELIVERY)
+	wake_up_interruptible_all(&tcpc->event_wait_que);
+	wake_up_interruptible_all(&tcpc->tx_wait_que);
+#endif /* CONFIG_USB_POWER_DELIVERY */
+	wake_up_interruptible_all(&tcpc->resume_wait_que);
+	if (tcpc->evt_wq) {
+		destroy_workqueue(tcpc->evt_wq);
+		tcpc->evt_wq = NULL;
+	}
+	device_init_wakeup(&tcpc->dev, false);
+}
+
 static void tcpc_device_release(struct device *dev)
 {
 	struct tcpc_device *tcpc = to_tcpc_device(dev);
 
 	pr_info("%s : %s device release\n", __func__, dev_name(dev));
 	PD_WARN_ON(tcpc == NULL);
-	/* Un-init pe thread */
-#if IS_ENABLED(CONFIG_USB_POWER_DELIVERY)
-	tcpci_event_deinit(tcpc);
-#endif /* CONFIG_USB_POWER_DELIVERY */
-	/* Un-init timer thread */
-	tcpci_timer_deinit(tcpc);
-	/* Un-init Mutex */
-	/* Do initialization */
+	tcpc_device_cleanup(tcpc);
 }
 
 static void tcpc_event_init_work(struct work_struct *work);
@@ -656,6 +684,8 @@ static void tcpc_event_init_work(struct work_struct *work)
 	retval = power_supply_reg_notifier(&tcpc->bat_nb);
 	if (retval < 0)
 		pr_err("%s register power supply notifier fail\n", __func__);
+	else
+		tcpc->bat_nb_registered = true;
 #endif /* CONFIG_USB_PD_REV30 */
 
 #endif /* CONFIG_USB_POWER_DELIVERY */
@@ -841,6 +871,7 @@ void tcpc_device_unregister(struct device *dev, struct tcpc_device *tcpc)
 		return;
 
 	tcpc_typec_deinit(tcpc);
+	tcpc_device_cleanup(tcpc);
 	device_unregister(&tcpc->dev);
 
 }
@@ -1237,4 +1268,3 @@ MODULE_LICENSE("GPL");
  * 2.0.1_MTK
  *	First released PD3.0 Driver for MTK Platform
  */
-

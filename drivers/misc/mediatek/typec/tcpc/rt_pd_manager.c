@@ -614,22 +614,23 @@ out:
 
 static void rt_pd_manager_remove_helper(struct rt_pd_manager_data *rpmd)
 {
-	int i = 0, ret = 0;
+	int i;
 
 	for (i = 0; i < rpmd->nr_port; i++) {
-		if (!rpmd->tcpc[i])
-			break;
-		if (IS_ERR(rpmd->typec_port[i]))
-			break;
-		typec_unregister_port(rpmd->typec_port[i]);
-		if (IS_ERR(rpmd->mux[i]))
-			break;
-		typec_mux_put(rpmd->mux[i]);
-		ret = unregister_tcp_dev_notifier(rpmd->tcpc[i],
-						  &rpmd->pd_nb[i].nb,
-						  TCP_NOTIFY_TYPE_ALL);
-		if (ret < 0)
-			break;
+		if (rpmd->tcpc[i] && rpmd->pd_nb[i].nb.notifier_call) {
+			unregister_tcp_dev_notifier(rpmd->tcpc[i],
+						    &rpmd->pd_nb[i].nb,
+						    TCP_NOTIFY_TYPE_ALL);
+			rpmd->pd_nb[i].nb.notifier_call = NULL;
+		}
+		if (!IS_ERR_OR_NULL(rpmd->typec_port[i])) {
+			typec_unregister_port(rpmd->typec_port[i]);
+			rpmd->typec_port[i] = NULL;
+		}
+		if (!IS_ERR_OR_NULL(rpmd->mux[i])) {
+			typec_mux_put(rpmd->mux[i]);
+			rpmd->mux[i] = NULL;
+		}
 	}
 }
 
@@ -704,6 +705,7 @@ static int rt_pd_manager_probe(struct platform_device *pdev)
 			dev_notice(rpmd->dev,
 				   "%s register port%d notifier fail(%d)",
 				   __func__, i, ret);
+			rpmd->pd_nb[i].nb.notifier_call = NULL;
 			goto out;
 		}
 	}

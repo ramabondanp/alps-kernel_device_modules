@@ -292,6 +292,7 @@ struct tcpc_device {
 
 	struct delayed_work event_init_work;
 	struct workqueue_struct *evt_wq;
+	bool cleanup_done;
 	struct srcu_notifier_head evt_nh[TCP_NOTIFY_IDX_NR];
 	struct tcpc_managed_res *mr_head;
 	struct mutex mr_lock;
@@ -381,6 +382,7 @@ struct tcpc_device {
 	struct notifier_block bat_nb;
 	struct delayed_work bat_update_work;
 	struct power_supply *bat_psy;
+	bool bat_nb_registered;
 	uint8_t charging_status;
 	int bat_soc;
 #endif /* CONFIG_USB_PD_REV30 */

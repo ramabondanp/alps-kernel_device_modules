@@ -67,7 +67,6 @@ void pe_snk_evaluate_capability_entry(struct pd_port *pd_port)
 	pd_handle_first_pd_command(pd_port);
 
 	pd_dpm_snk_evaluate_caps(pd_port);
-	pd_port->pe_data.explicit_contract = false;
 }
 
 void pe_snk_select_capability_entry(struct pd_port *pd_port)
