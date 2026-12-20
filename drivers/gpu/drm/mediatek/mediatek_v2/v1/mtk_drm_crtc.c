@@ -10864,7 +10864,7 @@ static void ddp_cmdq_cb(struct cmdq_cb_data data)
 		}
 	}
 
-	if ((drm_crtc_index(crtc) != 2) && (priv && priv->power_state)) {
+	if (id != 2 && priv && priv->power_state && cb_data->pres_fence_idx != U32_MAX) {
 		// only VDO mode panel use CMDQ call
 		if (!mtk_crtc_is_frame_trigger_mode(&mtk_crtc->base) &&
 				!cb_data->msync2_enable) {
@@ -10969,7 +10969,7 @@ static void ddp_cmdq_cb(struct cmdq_cb_data data)
 	mtk_crtc_release_input_layer_fence(crtc, session_id);
 
 	// release present fence
-	if ((drm_crtc_index(crtc) != 2) && (priv && priv->power_state)) {
+	if (id != 2 && priv && priv->power_state && cb_data->pres_fence_idx != U32_MAX) {
 		unsigned int fence_idx = readl(mtk_get_gce_backup_slot_va(mtk_crtc,
 				DISP_SLOT_PRESENT_FENCE(drm_crtc_index(crtc))));
 		if (fence_idx != cb_data->pres_fence_idx) {
@@ -20746,19 +20746,20 @@ static void mtk_drm_crtc_atomic_flush(struct drm_crtc *crtc,
 		mtk_disp_mutex_release(mtk_crtc->mutex[0]);
 	}
 
-	/* backup present fence */
-	if (mtk_crtc_state->prop_val[CRTC_PROP_PRES_FENCE_IDX] != (unsigned int)-1) {
+	/* Use the same index for the GCE slot and both completion paths. */
+	cb_data->pres_fence_idx = mtk_crtc_state->prop_val[CRTC_PROP_PRES_FENCE_IDX];
+	if (cb_data->pres_fence_idx != U32_MAX) {
 		dma_addr_t addr =
 			mtk_get_gce_backup_slot_pa(mtk_crtc,
 			DISP_SLOT_PRESENT_FENCE(index));
 
 		cmdq_pkt_write(cmdq_handle,
 			mtk_crtc->gce_obj.base, addr,
-			mtk_crtc_state->prop_val[CRTC_PROP_PRES_FENCE_IDX], ~0);
+			cb_data->pres_fence_idx, ~0);
 		CRTC_MMP_MARK((int) index, update_present_fence, 0,
-			mtk_crtc_state->prop_val[CRTC_PROP_PRES_FENCE_IDX]);
+			cb_data->pres_fence_idx);
 		drm_trace_tag_value("update_present_fence",
-			mtk_crtc_state->prop_val[CRTC_PROP_PRES_FENCE_IDX]);
+			cb_data->pres_fence_idx);
 
 		mtk_vidle_user_power_keep(DISP_VIDLE_USER_FOR_FRAME | VOTER_ONLY);
 	}
@@ -20794,9 +20795,6 @@ static void mtk_drm_crtc_atomic_flush(struct drm_crtc *crtc,
 
 	if (mtk_crtc_state->prop_val[CRTC_PROP_LYE_IDX] != (unsigned int)-1)
 		cb_data->hrt_idx = mtk_crtc_state->prop_val[CRTC_PROP_LYE_IDX];
-
-	if (mtk_crtc_state->prop_val[CRTC_PROP_PRES_FENCE_IDX] != (unsigned int)-1)
-		cb_data->pres_fence_idx = mtk_crtc_state->prop_val[CRTC_PROP_PRES_FENCE_IDX];
 
 	/* This refcnt would be release in ddp_cmdq_cb */
 	drm_atomic_commit_get(old_crtc_state->state);
