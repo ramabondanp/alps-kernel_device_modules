@@ -2178,7 +2178,7 @@ static int mtk_atomic_commit(struct drm_device *drm,
 	uint32_t crtc_mask;
 	struct drm_crtc *crtc;
 	struct mtk_drm_crtc *mtk_crtc;
-	int ret, i = 0, j = 0;
+	int ret, err = 0, i = 0, j = 0;
 	unsigned int pf = 0;
 	struct drm_crtc_state *new_crtc_state = NULL;
 	struct mtk_crtc_state *mtk_crtc_state = NULL;
@@ -2233,20 +2233,25 @@ static int mtk_atomic_commit(struct drm_device *drm,
 	DDPINFO("%s step1,pm_status :%d\n", __func__,
 		atomic_read(&private->kernel_pm.status));
 
-	/* block atomic commit till kernel resume */
-	ret = wait_event_interruptible(private->kernel_pm.wq,
-			atomic_read(&private->kernel_pm.status) != KERNEL_PM_SUSPEND);
+	/* block atomic commit till kernel resume, bounded to 10 seconds */
+	ret = mtk_drm_pm_wait_ready(&private->kernel_pm);
 	trace_mtk_drm_fence("pm_wait_end", crtc_mask, pf, ret);
 	DDPINFO("%s step2,pm_status :%d\n", __func__,
 		atomic_read(&private->kernel_pm.status));
-	if (unlikely(ret != 0))
-		DDPMSG("%s kernel_pm wait queue woke up accidently\n", __func__);
+	if (unlikely(ret)) {
+		DDPPR_ERR("%s kernel_pm wait timeout or signal (%d), pm_status=%d, abort commit\n",
+			__func__, ret, atomic_read(&private->kernel_pm.status));
+		drm_atomic_helper_unprepare_planes(drm, state);
+		err = ret;
+		goto cm_unlock;
+	}
 
 	/* for shutdown case, crtc active state is not allowed */
 	if (unlikely(atomic_read(&private->kernel_pm.status) == KERNEL_SHUTDOWN)) {
 		for_each_new_crtc_in_state(state, crtc, new_crtc_state, j) {
 			if (new_crtc_state->active == true) {
 				DDPMSG("skip atomic commit after drm shutdown\n");
+				drm_atomic_helper_unprepare_planes(drm, state);
 				goto cm_unlock;
 			}
 		}
@@ -2329,7 +2334,7 @@ cm_unlock:
 
 	cpu_hotplug_enable();
 
-	return 0;
+	return err;
 }
 
 static struct drm_atomic_commit *

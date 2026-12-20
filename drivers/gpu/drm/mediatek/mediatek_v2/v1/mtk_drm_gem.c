@@ -903,11 +903,14 @@ int mtk_drm_ioctl_mml_gem_submit(struct drm_device *dev, void *data,
 	bool skip_free = false;
 
 	DDPINFO("%s:%d +\n", __func__, __LINE__);
-	if (priv)
-		ret = wait_event_interruptible(priv->kernel_pm.wq,
-			atomic_read(&priv->kernel_pm.status) == KERNEL_PM_RESUME);
-	if (unlikely(ret != 0))
-		DDPMSG("%s kernel_pm wait queue woke up accidently\n", __func__);
+	if (priv) {
+		ret = mtk_drm_pm_wait_resume(&priv->kernel_pm);
+		if (unlikely(ret)) {
+			DDPPR_ERR("%s kernel_pm wait timeout or signal (%d), pm_status=%d\n",
+				__func__, ret, atomic_read(&priv->kernel_pm.status));
+			return ret;
+		}
+	}
 
 	if (priv && !mtk_drm_helper_get_opt(priv->helper_opt, MTK_DRM_OPT_MML_PRIMARY)) {
 		DDPINFO("%s:%d MTK_DRM_OPT_MML_PRIMARY is not support\n", __func__, __LINE__);

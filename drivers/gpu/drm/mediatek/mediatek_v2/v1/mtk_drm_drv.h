@@ -11,6 +11,8 @@
 #include <uapi/drm/mediatek_drm.h>
 #include <linux/types.h>
 #include <linux/io.h>
+#include <linux/jiffies.h>
+#include <linux/wait.h>
 #include <drm/drm_atomic.h>
 #include "mtk_drm_ddp_comp.h"
 #include "mtk_drm_plane.h"
@@ -208,6 +210,40 @@ struct mtk_drm_kernel_pm {
 	wait_queue_head_t wq;
 	bool skip_mminfra_ctrl;
 };
+
+#define MTK_DRM_PM_WAIT_TIMEOUT	(10 * HZ)
+
+static inline int mtk_drm_pm_wait_ready(struct mtk_drm_kernel_pm *pm)
+{
+	int ret;
+
+	if (atomic_read(&pm->status) != KERNEL_PM_SUSPEND)
+		return 0;
+	ret = wait_event_interruptible_timeout(pm->wq,
+			atomic_read(&pm->status) != KERNEL_PM_SUSPEND,
+			MTK_DRM_PM_WAIT_TIMEOUT);
+	if (atomic_read(&pm->status) != KERNEL_PM_SUSPEND)
+		return 0;
+	return ret < 0 ? ret : -EAGAIN;
+}
+
+static inline int mtk_drm_pm_wait_resume(struct mtk_drm_kernel_pm *pm)
+{
+	int ret;
+
+	if (atomic_read(&pm->status) == KERNEL_PM_RESUME)
+		return 0;
+	if (atomic_read(&pm->status) != KERNEL_PM_SUSPEND)
+		return -EAGAIN;
+	ret = wait_event_interruptible_timeout(pm->wq,
+			atomic_read(&pm->status) == KERNEL_PM_RESUME,
+			MTK_DRM_PM_WAIT_TIMEOUT);
+	if (ret > 0 && atomic_read(&pm->status) == KERNEL_PM_RESUME)
+		return 0;
+	if (atomic_read(&pm->status) != KERNEL_PM_RESUME)
+		return ret < 0 ? ret : -EAGAIN;
+	return 0;
+}
 
 struct lateinit_task {
 	struct kthread_worker *worker;

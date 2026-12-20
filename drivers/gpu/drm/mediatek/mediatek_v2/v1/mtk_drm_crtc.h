@@ -1164,6 +1164,7 @@ struct mtk_drm_crtc {
 
 	char *wk_lock_name;
 	struct wakeup_source *wk_lock;
+	atomic_t wk_lock_cnt;
 
 	struct mtk_drm_fake_vsync *fake_vsync;
 	struct mtk_drm_fake_layer fake_layer;

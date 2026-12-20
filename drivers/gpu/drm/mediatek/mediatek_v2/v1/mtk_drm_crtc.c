@@ -3561,7 +3561,7 @@ int mtk_drm_setbacklight_grp(struct drm_crtc *crtc, unsigned int level,
 	return 0;
 }
 
-static void mtk_drm_crtc_wk_lock(struct drm_crtc *crtc, bool get,
+static int mtk_drm_crtc_wk_lock(struct drm_crtc *crtc, bool get,
 	const char *func, int line);
 
 int mtk_drm_aod_setbacklight(struct drm_crtc *crtc, unsigned int level)
@@ -3573,7 +3573,7 @@ int mtk_drm_aod_setbacklight(struct drm_crtc *crtc, unsigned int level)
 	struct cmdq_pkt *cmdq_handle;
 	bool is_frame_mode;
 	struct cmdq_client *client;
-	int i, j;
+	int i, j, ret;
 	struct mtk_crtc_state *crtc_state;
 	struct mtk_drm_private *priv = crtc->dev->dev_private;
 
@@ -3599,7 +3599,11 @@ int mtk_drm_aod_setbacklight(struct drm_crtc *crtc, unsigned int level)
 
 	client = mtk_crtc->gce_obj.client[CLIENT_CFG];
 	if (!mtk_crtc->enabled) {
-		mtk_drm_crtc_wk_lock(crtc, 1, __func__, __LINE__);
+		ret = mtk_drm_crtc_wk_lock(crtc, 1, __func__, __LINE__);
+		if (ret) {
+			DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
+			return ret;
+		}
 		/* 1. power on mtcmos */
 		mtk_drm_top_clk_prepare_enable(crtc);
 		mtk_crtc_gce_event_config(crtc);
@@ -3639,6 +3643,8 @@ int mtk_drm_aod_setbacklight(struct drm_crtc *crtc, unsigned int level)
 
 	if (!cmdq_handle) {
 		DDPPR_ERR("%s:%d NULL cmdq handle\n", __func__, __LINE__);
+		if (!mtk_crtc->enabled)
+			mtk_drm_crtc_wk_lock(crtc, 0, __func__, __LINE__);
 		DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
 		return -EINVAL;
 	}
@@ -15224,7 +15230,7 @@ end:
 	DDP_PROFILE("[PROFILE] %s-\n", __func__);
 }
 
-static void mtk_drm_crtc_wk_lock(struct drm_crtc *crtc, bool get,
+static int mtk_drm_crtc_wk_lock(struct drm_crtc *crtc, bool get,
 	const char *func, int line)
 {
 	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
@@ -15233,26 +15239,35 @@ static void mtk_drm_crtc_wk_lock(struct drm_crtc *crtc, bool get,
 
 	if (get) {
 		DDPMSG("Enabling CRTC wakelock\n");
-		ret = wait_event_interruptible(priv->kernel_pm.wq,
-				atomic_read(&priv->kernel_pm.status) != KERNEL_PM_SUSPEND);
-		if (unlikely(ret != 0))
-			DDPMSG("%s kernel_pm wait queue woke up accidently\n", __func__);
+		ret = mtk_drm_pm_wait_ready(&priv->kernel_pm);
+		if (unlikely(ret)) {
+			DDPPR_ERR("%s kernel_pm wait timeout or signal (%d), pm_status=%d, skip wakelock\n",
+				__func__, ret, atomic_read(&priv->kernel_pm.status));
+			return ret;
+		}
 		__pm_stay_awake(mtk_crtc->wk_lock);
 		atomic_inc(&priv->kernel_pm.wakelock_cnt);
+		atomic_inc(&mtk_crtc->wk_lock_cnt);
 	} else {
+		if (!atomic_read(&mtk_crtc->wk_lock_cnt)) {
+			DDPMSG("%s wakelock not held, skip release\n", __func__);
+			return 0;
+		}
 #if !IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO_YCT)
 		if ((atomic_read(&priv->kernel_pm.status) != KERNEL_SHUTDOWN) &&
 		    (atomic_read(&priv->kernel_pm.wakelock_cnt) == 1) && vdisp_func.poll_power_cnt) {
 			ret = vdisp_func.poll_power_cnt(0);
 			if (ret < 0) {
 				atomic_dec(&priv->kernel_pm.wakelock_cnt);
+				atomic_dec(&mtk_crtc->wk_lock_cnt);
 				DDPPR_ERR("poll_power_cnt timeout, skip wakelock release\n");
-				return;
+				return ret;
 			}
 		}
 #endif
 		__pm_relax(mtk_crtc->wk_lock);
 		atomic_dec(&priv->kernel_pm.wakelock_cnt);
+		atomic_dec(&mtk_crtc->wk_lock_cnt);
 	}
 
 	DDPMSG("CRTC%d %s wakelock %s %d cnt(%d)\n",
@@ -15263,6 +15278,7 @@ static void mtk_drm_crtc_wk_lock(struct drm_crtc *crtc, bool get,
 	if (vdisp_func.wk_lock)
 		vdisp_func.wk_lock(drm_crtc_index(crtc), get, __func__, __LINE__);
 #endif
+	return 0;
 }
 
 unsigned int mtk_drm_dump_wk_lock(
@@ -15486,7 +15502,10 @@ void mtk_drm_crtc_atomic_resume(struct drm_crtc *crtc,
 			mtk_crtc->enabled, index);
 
 	/* hold wakelock */
-	mtk_drm_crtc_wk_lock(crtc, 1, __func__, __LINE__);
+	if (mtk_drm_crtc_wk_lock(crtc, 1, __func__, __LINE__)) {
+		DDPPR_ERR("crtc%d hold wakelock fail on resume\n", index);
+		return;
+	}
 
 	if (index != 0) {
 		if (vdisp_func.vlp_disp_vote)
@@ -16194,12 +16213,14 @@ void mtk_drm_crtc_first_enable(struct drm_crtc *crtc)
 		return;
 	}
 	DDPINFO("crtc%d do %s\n", crtc_id, __func__);
+	/* 1. hold wakelock */
+	if (mtk_drm_crtc_wk_lock(crtc, 1, __func__, __LINE__)) {
+		DDPPR_ERR("crtc%d hold wakelock fail on first enable\n", crtc_id);
+		return;
+	}
 #ifndef DRM_CMDQ_DISABLE
 	cmdq_mbox_enable(mtk_crtc->gce_obj.client[CLIENT_CFG]->chan);
 #endif
-
-	/* 1. hold wakelock */
-	mtk_drm_crtc_wk_lock(crtc, 1, __func__, __LINE__);
 
 	/*for dual pipe*/
 	mtk_crtc_prepare_dual_pipe(mtk_crtc);
