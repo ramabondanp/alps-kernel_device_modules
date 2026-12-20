@@ -39,7 +39,7 @@ struct tc_tcpc {
 	bool usb_docking_judge;
 };
 
-struct srcu_notifier_head *tcpc_notifier_head = NULL;
+SRCU_NOTIFIER_HEAD_STATIC(tcpc_notifier_head);
 
 static const char *const tc_pd_type_name[TC_PD_CONNECT_MAX] = {
 	[TC_PD_CONNECT_NONE] = "TC_PD_CONNECT_NONE",
@@ -65,29 +65,20 @@ int register_tc_tcpc_notifier(struct notifier_block *nb)
 {
 	int ret;
 
-	if (IS_ERR_OR_NULL(tcpc_notifier_head))
-		return -ENODEV;
-
-	ret = srcu_notifier_chain_register(tcpc_notifier_head, nb);
+	ret = srcu_notifier_chain_register(&tcpc_notifier_head, nb);
 	return ret;
 }
 EXPORT_SYMBOL(register_tc_tcpc_notifier);
 
 int unregister_tc_tcpc_notifier(struct notifier_block *nb)
 {
-	if (IS_ERR_OR_NULL(tcpc_notifier_head))
-		return -ENODEV;
-
-	return srcu_notifier_chain_unregister(tcpc_notifier_head, nb);
+	return srcu_notifier_chain_unregister(&tcpc_notifier_head, nb);
 }
 EXPORT_SYMBOL(unregister_tc_tcpc_notifier);
 
 int tc_tcpc_notify(int event, struct tc_tcpc_noti *noti)
 {
-	if (IS_ERR_OR_NULL(tcpc_notifier_head))
-		return -ENODEV;
-
-	return srcu_notifier_call_chain(tcpc_notifier_head,
+	return srcu_notifier_call_chain(&tcpc_notifier_head,
 		event, noti);
 }
 EXPORT_SYMBOL(tc_tcpc_notify);
@@ -473,10 +464,6 @@ static int tc_tcpc_probe(struct platform_device *pdev)
 	if (!info)
 		return -ENOMEM;
 
-	tcpc_notifier_head = devm_kzalloc(&pdev->dev, sizeof(*tcpc_notifier_head), GFP_KERNEL);
-	if (!tcpc_notifier_head)
-		return -ENOMEM;
-
 	dev_set_drvdata(&pdev->dev, info);
 	info->pdev = pdev;
 	info->dev = &pdev->dev;
@@ -491,8 +478,6 @@ static int tc_tcpc_probe(struct platform_device *pdev)
 	info->usb_docking_judge = of_property_read_bool(info->dev->of_node, "usb_docking_judge");
 	info->is_usb_dock = false;
 	pr_info("%s: docking judge support %d\n", __func__, info->usb_docking_judge);
-
-	srcu_init_notifier_head(tcpc_notifier_head);
 
 	tc_tcpc_prop_init(info);
 
@@ -521,6 +506,10 @@ static const struct of_device_id tc_tcpc_of_match[] = {
 
 static void tc_tcpc_remove(struct platform_device *pdev)
 {
+	struct tc_tcpc *info = platform_get_drvdata(pdev);
+
+	unregister_tcp_dev_notifier(info->plat_tcpc, &info->pd_nb,
+				    TCP_NOTIFY_TYPE_ALL);
 }
 
 MODULE_DEVICE_TABLE(of, tc_tcpc_of_match);

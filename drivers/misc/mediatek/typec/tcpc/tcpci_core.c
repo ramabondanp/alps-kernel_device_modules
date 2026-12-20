@@ -758,11 +758,13 @@ static int __register_tcp_dev_notifier(struct tcpc_device *tcpc,
 	}
 	retval = __add_wrapper_to_managed_res_list(
 				tcpc, nb_wrapper, nb, idx);
-	if (retval < 0)
-		dev_notice(&tcpc->dev,
-			   "Failed to add resource to manager(%d)\n", retval);
+	if (retval < 0) {
+		srcu_notifier_chain_unregister(&tcpc->evt_nh[idx],
+					       &nb_wrapper->stub_nb);
+		devm_kfree(&tcpc->dev, nb_wrapper);
+	}
 
-	return 0;
+	return retval;
 }
 
 static bool __is_mulit_bits_set(uint32_t flags)
@@ -775,6 +777,9 @@ static bool __is_mulit_bits_set(uint32_t flags)
 	return false;
 }
 
+static int __unregister_tcp_dev_notifier(struct tcpc_device *tcpc,
+					 struct notifier_block *nb, uint8_t idx);
+
 int register_tcp_dev_notifier(struct tcpc_device *tcpc,
 			struct notifier_block *nb, uint8_t flags)
 {
@@ -786,7 +791,7 @@ int register_tcp_dev_notifier(struct tcpc_device *tcpc,
 				ret = __register_tcp_dev_notifier(
 							tcpc, nb, i);
 				if (ret < 0)
-					return ret;
+					goto rollback;
 			}
 		}
 	} else { /* single bit */
@@ -799,6 +804,12 @@ int register_tcp_dev_notifier(struct tcpc_device *tcpc,
 		}
 	}
 
+	return ret;
+
+rollback:
+	while (--i >= 0)
+		if (flags & BIT(i))
+			__unregister_tcp_dev_notifier(tcpc, nb, i);
 	return ret;
 }
 EXPORT_SYMBOL(register_tcp_dev_notifier);
