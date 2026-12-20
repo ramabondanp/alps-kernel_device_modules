@@ -3219,12 +3219,13 @@ int mtk_drm_setbacklight(struct drm_crtc *crtc, unsigned int level,
 				mtk_crtc->gce_obj.client[CLIENT_DSI_CFG]);
 	}
 
-	if (!cmdq_handle) {
-		DDPPR_ERR("%s:%d NULL cmdq handle\n", __func__, __LINE__);
+	if (IS_ERR_OR_NULL(cmdq_handle)) {
+		DDPPR_ERR("%s:%d failed to allocate cmdq packet\n", __func__, __LINE__);
+		kfree(cb_data);
 		if (lock)
 			DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
 		CRTC_MMP_EVENT_END(index, backlight, 0, 1);
-		return -EINVAL;
+		return IS_ERR(cmdq_handle) ? PTR_ERR(cmdq_handle) : -ENOMEM;
 	}
 
 	if (mtk_crtc_with_sub_path(crtc, mtk_crtc->ddp_mode))
@@ -3392,14 +3393,15 @@ int mtk_drm_switch_spr(struct drm_crtc *crtc, unsigned int en, unsigned int need
 		params->spr_params.relay == 0) {
 		cmdq_handle =
 				cmdq_pkt_create(mtk_crtc->gce_obj.client[CLIENT_CFG]);
-		if (!cmdq_handle) {
-			DDPMSG("%s:%d NULL cmdq handle\n", __func__, __LINE__);
-			ret = -EINVAL;
+		if (IS_ERR_OR_NULL(cmdq_handle)) {
+			DDPMSG("%s:%d failed to allocate cmdq packet\n", __func__, __LINE__);
+			ret = IS_ERR(cmdq_handle) ? PTR_ERR(cmdq_handle) : -ENOMEM;
 			goto out;
 		}
 
 		cb_data = kmalloc(sizeof(*cb_data), GFP_KERNEL);
 		if (!cb_data) {
+			cmdq_pkt_destroy(cmdq_handle);
 			DDPMSG("ERROR: cb data creation failed\n");
 			ret = -EINVAL;
 			goto out;
@@ -3502,10 +3504,11 @@ int mtk_drm_setbacklight_grp(struct drm_crtc *crtc, unsigned int level,
 
 	is_frame_mode = mtk_crtc_is_frame_trigger_mode(crtc);
 	cmdq_handle = cmdq_pkt_create(mtk_crtc->gce_obj.client[CLIENT_CFG]);
-	if (!cmdq_handle) {
-		DDPPR_ERR("%s:%d NULL cmdq handle\n", __func__, __LINE__);
+	if (IS_ERR_OR_NULL(cmdq_handle)) {
+		DDPPR_ERR("%s:%d failed to allocate cmdq packet\n", __func__, __LINE__);
 		DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
-		return -EINVAL;
+		CRTC_MMP_EVENT_END(index, backlight_grp, 0, 0);
+		return IS_ERR(cmdq_handle) ? PTR_ERR(cmdq_handle) : -ENOMEM;
 	}
 
 	if (is_frame_mode) {
@@ -3571,7 +3574,7 @@ int mtk_drm_aod_setbacklight(struct drm_crtc *crtc, unsigned int level)
 	struct mtk_ddp_comp *output_comp, *comp;
 	unsigned int crtc_id = drm_crtc_index(&mtk_crtc->base);
 	struct cmdq_pkt *cmdq_handle;
-	bool is_frame_mode;
+	bool is_frame_mode, temporary_power;
 	struct cmdq_client *client;
 	int i, j, ret;
 	struct mtk_crtc_state *crtc_state;
@@ -3598,7 +3601,8 @@ int mtk_drm_aod_setbacklight(struct drm_crtc *crtc, unsigned int level)
 	}
 
 	client = mtk_crtc->gce_obj.client[CLIENT_CFG];
-	if (!mtk_crtc->enabled) {
+	temporary_power = !mtk_crtc->enabled;
+	if (temporary_power) {
 		ret = mtk_drm_crtc_wk_lock(crtc, 1, __func__, __LINE__);
 		if (ret) {
 			DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
@@ -3641,12 +3645,10 @@ int mtk_drm_aod_setbacklight(struct drm_crtc *crtc, unsigned int level)
 			cmdq_pkt_create(
 			mtk_crtc->gce_obj.client[CLIENT_DSI_CFG]);
 
-	if (!cmdq_handle) {
-		DDPPR_ERR("%s:%d NULL cmdq handle\n", __func__, __LINE__);
-		if (!mtk_crtc->enabled)
-			mtk_drm_crtc_wk_lock(crtc, 0, __func__, __LINE__);
-		DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
-		return -EINVAL;
+	if (IS_ERR_OR_NULL(cmdq_handle)) {
+		DDPPR_ERR("%s:%d failed to allocate cmdq packet\n", __func__, __LINE__);
+		ret = IS_ERR(cmdq_handle) ? PTR_ERR(cmdq_handle) : -ENOMEM;
+		goto power_down;
 	}
 
 	if (is_frame_mode) {
@@ -3681,10 +3683,11 @@ int mtk_drm_aod_setbacklight(struct drm_crtc *crtc, unsigned int level)
 	/* Record Vblank end timestamp and calculate duration */
 	mtk_vblank_config_rec_end_cal(mtk_crtc, cmdq_handle, SET_BL);
 
-	cmdq_pkt_flush(cmdq_handle);
+	ret = cmdq_pkt_flush(cmdq_handle);
 	cmdq_pkt_destroy(cmdq_handle);
 
-	if (!mtk_crtc->enabled) {
+power_down:
+	if (temporary_power) {
 		if (mtk_drm_helper_get_opt(priv->helper_opt, MTK_DRM_OPT_OVL_BW_MONITOR) &&
 			(priv->data->mmsys_id == MMSYS_MT6991 ||
 			priv->data->mmsys_id == MMSYS_MT6993) && crtc_id == 0)
@@ -3710,7 +3713,7 @@ int mtk_drm_aod_setbacklight(struct drm_crtc *crtc, unsigned int level)
 
 	DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
 
-	return 0;
+	return ret;
 }
 
 int mtk_drm_aod_scp_get_dsi_ulps_wakeup_prd(struct drm_crtc *crtc)
@@ -3759,9 +3762,9 @@ int mtk_drm_crtc_set_panel_hbm(struct drm_crtc *crtc, bool en)
 	cmdq_handle =
 		cmdq_pkt_create(client);
 
-	if (!cmdq_handle) {
-		DDPPR_ERR("%s:%d NULL cmdq handle\n", __func__, __LINE__);
-		return -EINVAL;
+	if (IS_ERR_OR_NULL(cmdq_handle)) {
+		DDPPR_ERR("%s:%d failed to allocate cmdq packet\n", __func__, __LINE__);
+		return IS_ERR(cmdq_handle) ? PTR_ERR(cmdq_handle) : -ENOMEM;
 	}
 
 	if (atomic_read(&mtk_crtc->singal_for_mode_switch)) {
@@ -4136,10 +4139,10 @@ int mtk_crtc_user_cmd_impl(struct drm_crtc *crtc, struct mtk_ddp_comp *comp,
 	}
 
 	cmdq_handle = cmdq_pkt_create(mtk_crtc->gce_obj.client[CLIENT_CFG]);
-	if (!cmdq_handle) {
-		DDPPR_ERR("%s:%d NULL cmdq handle\n", __func__, __LINE__);
-		ret = -EINVAL;
-		goto err;
+	if (IS_ERR_OR_NULL(cmdq_handle)) {
+		DDPPR_ERR("%s:%d failed to allocate cmdq packet\n", __func__, __LINE__);
+		ret = IS_ERR(cmdq_handle) ? PTR_ERR(cmdq_handle) : -ENOMEM;
+		goto err2;
 	}
 
 	CRTC_MMP_MARK(index, user_cmd, user_cmd_cnt, (unsigned long)cmdq_handle);
