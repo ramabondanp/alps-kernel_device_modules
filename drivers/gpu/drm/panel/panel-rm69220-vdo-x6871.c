@@ -540,6 +540,8 @@ static const struct LCM_setting_table lcm_init_table_a[] = {
 
 static int lcm_panel_init(struct lcm *ctx)
 {
+	unsigned int level;
+
 	pr_info("[LCM] %s begin\n", __func__);
 #if IS_ENABLED(CONFIG_PXLW_IRIS)
 	if (iris_is_chip_supported())
@@ -566,6 +568,12 @@ static int lcm_panel_init(struct lcm *ctx)
 		iris_enable(NULL);
 #endif
 	push_init_table_cpu(ctx, lcm_init_table_a, ARRAY_SIZE(lcm_init_table_a));
+
+	/* SP09 restores the last panel code after the display-on delay. */
+	level = READ_ONCE(mapped_level);
+	if (!ctx->error && level)
+		lcm_dcs_write_seq(ctx, 0x51, level >> 8, level & 0xff);
+
 #if IS_ENABLED(CONFIG_PXLW_IRIS)
 	if (iris_is_chip_supported()) {
 		if (ctx->error < 0) {
