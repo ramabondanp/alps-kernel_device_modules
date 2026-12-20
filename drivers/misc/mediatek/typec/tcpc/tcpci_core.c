@@ -374,11 +374,11 @@ static void tcpc_device_cleanup(struct tcpc_device *tcpc)
 #if IS_ENABLED(CONFIG_USB_POWER_DELIVERY)
 	cancel_delayed_work_sync(&tcpc->tx_pending_work);
 #if CONFIG_USB_PD_REV30
-	cancel_delayed_work_sync(&tcpc->bat_update_work);
 	if (tcpc->bat_nb_registered) {
 		power_supply_unreg_notifier(&tcpc->bat_nb);
 		tcpc->bat_nb_registered = false;
 	}
+	cancel_delayed_work_sync(&tcpc->bat_update_work);
 	if (tcpc->bat_psy) {
 		power_supply_put(tcpc->bat_psy);
 		tcpc->bat_psy = NULL;
@@ -408,6 +408,9 @@ static void tcpc_device_release(struct device *dev)
 	tcpc_device_cleanup(tcpc);
 }
 
+#if CONFIG_USB_PD_REV30
+static void bat_update_work_func(struct work_struct *work);
+#endif
 static void tcpc_event_init_work(struct work_struct *work);
 
 struct tcpc_device *tcpc_device_register(struct device *parent,
@@ -468,6 +471,9 @@ struct tcpc_device *tcpc_device_register(struct device *parent,
 	atomic_set(&tcpc->tx_pending, 0);
 	mutex_init(&tcpc->rxbuf_lock);
 	INIT_DELAYED_WORK(&tcpc->tx_pending_work, tcpc_tx_pending_work_func);
+#if CONFIG_USB_PD_REV30
+	INIT_DELAYED_WORK(&tcpc->bat_update_work, bat_update_work_func);
+#endif
 	pd_core_init(tcpc);
 #endif /* CONFIG_USB_POWER_DELIVERY */
 
@@ -671,7 +677,6 @@ static void tcpc_event_init_work(struct work_struct *work)
 	tcpci_unlock_typec(tcpc);
 
 #if CONFIG_USB_PD_REV30
-	INIT_DELAYED_WORK(&tcpc->bat_update_work, bat_update_work_func);
 	tcpc->bat_psy = power_supply_get_by_name("battery");
 	if (!tcpc->bat_psy) {
 		TCPC_ERR("%s get battery psy fail\n", __func__);
