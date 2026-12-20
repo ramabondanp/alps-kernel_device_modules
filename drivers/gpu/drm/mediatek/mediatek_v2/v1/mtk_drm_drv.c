@@ -1626,6 +1626,8 @@ static enum mml_mode _mtk_atomic_mml_plane(struct drm_device *dev,
 	mtk_crtc->is_mml_submit = true;
 
 	atomic_set(&(mtk_crtc->wait_mml_last_job_is_flushed), 0);
+	trace_mtk_drm_fence("mml_submit", BIT(drm_crtc_index(crtc)),
+			    submit_kernel->disp_id, submit_kernel->info.mode);
 
 	CRTC_MMP_MARK(0, mml_job_status, mtk_crtc->is_mml,
 		atomic_read(&mtk_crtc->wait_mml_last_job_is_flushed));
@@ -2214,8 +2216,11 @@ static int mtk_atomic_commit(struct drm_device *drm,
 
 		if (mtk_crtc->is_mml) {
 			/* if last frame is mml, need to wait job done before holding lock */
+			trace_mtk_drm_fence("mml_wait", BIT(drm_crtc_index(crtc)), pf,
+					    atomic_read(&mtk_crtc->wait_mml_last_job_is_flushed));
 			ret = wait_event_interruptible(mtk_crtc->signal_mml_last_job_is_flushed_wq,
 					atomic_read(&mtk_crtc->wait_mml_last_job_is_flushed));
+			trace_mtk_drm_fence("mml_wait_end", BIT(drm_crtc_index(crtc)), pf, ret);
 			if (ret < 0) {
 				DDPPR_ERR("%s[%d] wait_event_interruptible fail, ret:%d\n",
 					__func__, __LINE__, ret);

@@ -10880,6 +10880,7 @@ static void ddp_cmdq_cb(struct cmdq_cb_data data)
 	}
 
 	if (cb_data->is_mml) {
+		trace_mtk_drm_fence("mml_wake", BIT(id), cb_data->pres_fence_idx, data.err);
 		atomic_set(&(mtk_crtc->wait_mml_last_job_is_flushed), 1);
 		wake_up_interruptible(&(mtk_crtc->signal_mml_last_job_is_flushed_wq));
 	}
