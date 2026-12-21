@@ -334,14 +334,6 @@ static void probe_android_vh_rwsem_wait_start(void *ignore, struct rw_semaphore 
 	rwsem_start_turbo_inherit(sem);
 }
 
-static void turbo_transaction_init(void *ignore, u32 *state)
-{
-	if (!smp_load_acquire(&turbo_ready))
-		return;
-
-	*state &= ~MTK_BINDER_TURBO;
-}
-
 static void turbo_set_priority(void *ignore, struct task_struct *from,
 			       struct task_struct *to, u32 *state)
 {
@@ -1596,22 +1588,18 @@ static int __init init_task_turbo(void)
 	if (ret)
 		return ret;
 
-	ret = register_trace_android_vh_rust_binder_transaction_init(
-			turbo_transaction_init, NULL);
-	if (ret)
-		goto free_domains;
-	ret = register_trace_android_vh_rust_binder_restore_priority(
+	ret = register_trace_android_vh_rust_binder_release_priority(
 			turbo_restore_priority, NULL);
 	if (ret)
-		goto undo_rust_binder_transaction_init;
-	ret = register_trace_android_vh_rust_binder_set_priority(
+		goto free_domains;
+	ret = register_trace_android_vh_rust_binder_inherit_priority(
 			turbo_set_priority, NULL);
 	if (ret)
-		goto undo_rust_binder_restore_priority;
+		goto undo_rust_binder_release_priority;
 	ret = register_trace_android_vh_rwsem_init(
 			probe_android_vh_rwsem_init, NULL);
 	if (ret)
-		goto undo_rust_binder_set_priority;
+		goto undo_rust_binder_inherit_priority;
 	ret = register_trace_android_vh_rwsem_read_wait_finish(
 			probe_android_vh_rwsem_wait_finish, NULL);
 	if (ret)
@@ -1672,15 +1660,12 @@ undo_rwsem_read_wait_finish:
 undo_rwsem_init:
 	unregister_trace_android_vh_rwsem_init(
 			probe_android_vh_rwsem_init, NULL);
-undo_rust_binder_set_priority:
-	unregister_trace_android_vh_rust_binder_set_priority(
+undo_rust_binder_inherit_priority:
+	unregister_trace_android_vh_rust_binder_inherit_priority(
 			turbo_set_priority, NULL);
-undo_rust_binder_restore_priority:
-	unregister_trace_android_vh_rust_binder_restore_priority(
+undo_rust_binder_release_priority:
+	unregister_trace_android_vh_rust_binder_release_priority(
 			turbo_restore_priority, NULL);
-undo_rust_binder_transaction_init:
-	unregister_trace_android_vh_rust_binder_transaction_init(
-			turbo_transaction_init, NULL);
 	/* All reversible hooks above are non-faultable tracepoints. */
 	synchronize_srcu(&tracepoint_srcu);
 free_domains:

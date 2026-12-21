@@ -2126,11 +2126,11 @@ static int __init init_vip_engine(void)
 	ret = platform_driver_register(&mtk_platform_vip_engine_driver);
 	if (ret)
 		goto destroy_queue;
-	ret = register_trace_android_vh_rust_binder_restore_priority(
+	ret = register_trace_android_vh_rust_binder_release_priority(
 			vip_restore_priority, NULL);
 	if (ret)
 		goto unregister_driver;
-	ret = register_trace_android_vh_rust_binder_set_priority(
+	ret = register_trace_android_vh_rust_binder_inherit_priority(
 			vip_set_priority, NULL);
 	if (ret)
 		goto unregister_restore;
@@ -2177,9 +2177,9 @@ unregister_input:
 unregister_tick:
 	unregister_trace_android_vh_scheduler_tick(tt_tick, NULL);
 unregister_set:
-	unregister_trace_android_vh_rust_binder_set_priority(vip_set_priority, NULL);
+	unregister_trace_android_vh_rust_binder_inherit_priority(vip_set_priority, NULL);
 unregister_restore:
-	unregister_trace_android_vh_rust_binder_restore_priority(vip_restore_priority, NULL);
+	unregister_trace_android_vh_rust_binder_release_priority(vip_restore_priority, NULL);
 	/* All reversible hooks above are non-faultable tracepoints. */
 	synchronize_srcu(&tracepoint_srcu);
 unregister_driver:
