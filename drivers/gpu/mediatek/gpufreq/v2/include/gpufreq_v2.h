@@ -650,6 +650,13 @@ struct gpufreq_shared_status {
 	struct gpufreq_opp_info working_table_stack[GPUFREQ_MAX_OPP_NUM];
 	struct gpufreq_opp_info signed_table_gpu[GPUFREQ_MAX_OPP_NUM];
 	struct gpufreq_opp_info signed_table_stack[GPUFREQ_MAX_OPP_NUM];
+#if IS_ENABLED(CONFIG_MTK_GPUFREQ_TRAN_MT6895_ABI)
+	/*
+	 * X6871 165SP09 GPUEB copies the limiter table to offset 0x2be4.
+	 * Keep the firmware data after the signed OPP tables opaque.
+	 */
+	unsigned char reserved_after_signed_opp[0xd20];
+#endif
 	struct gpuppm_limit_info limit_table[LIMIT_NUM];
 	struct gpufreq_adj_info aging_table_gpu[GPUFREQ_MAX_ADJ_NUM];
 	struct gpufreq_adj_info aging_table_stack[GPUFREQ_MAX_ADJ_NUM];

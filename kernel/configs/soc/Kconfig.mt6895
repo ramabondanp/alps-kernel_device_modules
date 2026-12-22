@@ -15,9 +15,9 @@ config MTK_GPUFREQ_TRAN_MT6895_ABI
 	bool "Transsion MT6895 GPUEB shared status ABI padding"
 	default n
 	help
-	  Insert the two 4-byte GPUEB firmware reserved fields before
-	  power_count in struct gpufreq_shared_status to match the stock
-	  Transsion MT6895 GPUEB firmware layout (segment_id at 0x11c).
+	  Match the Transsion MT6895 GPUEB shared status layout by reserving
+	  space before power_count and after the signed OPP tables. This
+	  places segment_id at 0x11c and the limiter table at 0x2be4.
 	  Leave disabled on devices with standard MediaTek GPUEB layout.
 
 config MTK_VCODEC_TRAN_MT6895_ABI

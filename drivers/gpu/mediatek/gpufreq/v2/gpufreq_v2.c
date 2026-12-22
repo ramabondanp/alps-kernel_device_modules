@@ -13,6 +13,7 @@
  * Include
  * ===============================================
  */
+#include <linux/build_bug.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/of_address.h>
@@ -40,6 +41,14 @@
 #endif
 #if IS_ENABLED(CONFIG_DEVAPC_ARCH_MULTI)
 #include <linux/soc/mediatek/devapc_public.h>
+#endif
+
+#if IS_ENABLED(CONFIG_MTK_GPUFREQ_TRAN_MT6895_ABI)
+static_assert(offsetof(struct gpufreq_shared_status, segment_id) == 0x11c);
+static_assert(offsetof(struct gpufreq_shared_status, limit_table) == 0x2be4);
+static_assert(sizeof(struct gpuppm_limit_info) == 0x2c);
+static_assert(offsetof(struct gpufreq_shared_status, prbc_info.avg_freq) == 0x33c8);
+static_assert(sizeof(struct gpufreq_shared_status) == 0x36a8);
 #endif
 
 /**
