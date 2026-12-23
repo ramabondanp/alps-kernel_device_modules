@@ -315,18 +315,53 @@ static bool disp_gamma_flush_sram(struct mtk_ddp_comp *comp, int cmd_type)
 	return true;
 }
 
-static void disp_gamma_flip_sram(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle)
+static void disp_gamma_select_sram(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle)
+{
+	struct mtk_disp_gamma_primary *primary = comp_to_gamma(comp)->primary_data;
+
+	cmdq_pkt_write(handle, comp->cmdq_base, comp->regs_pa + DISP_GAMMA_SHADOW_SRAM,
+		       primary->table_config_sel << 1 | primary->table_out_sel, 0x3);
+}
+
+static void disp_gamma_enable_lut(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle)
+{
+	cmdq_pkt_write(handle, comp->cmdq_base, comp->regs_pa + DISP_GAMMA_CFG,
+		       GAMMA_LUT_EN, GAMMA_LUT_EN);
+}
+
+static void disp_gamma_apply_lut(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle)
+{
+	struct mtk_ddp_comp *companion = comp_to_gamma(comp)->companion;
+
+	if (!comp->mtk_crtc->is_dual_pipe)
+		companion = NULL;
+
+	/* Select both SRAM banks before enabling either LUT. */
+	disp_gamma_select_sram(comp, handle);
+	if (companion)
+		disp_gamma_select_sram(companion, handle);
+	disp_gamma_enable_lut(comp, handle);
+	if (companion)
+		disp_gamma_enable_lut(companion, handle);
+}
+
+static void disp_gamma_restore_lut(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle)
 {
 	struct mtk_disp_gamma *gamma = comp_to_gamma(comp);
-	struct mtk_disp_gamma_primary *primary_data = gamma->primary_data;
+	struct mtk_disp_gamma_primary *primary = gamma->primary_data;
+	bool paired = comp->mtk_crtc->is_dual_pipe && gamma->companion;
 
-	cmdq_pkt_write(handle, comp->cmdq_base,
-			comp->regs_pa + DISP_GAMMA_CFG,
-			GAMMA_LUT_EN, GAMMA_LUT_EN);
-
-	cmdq_pkt_write(handle, comp->cmdq_base,
-			comp->regs_pa + DISP_GAMMA_SHADOW_SRAM,
-			primary_data->table_config_sel << 1 | primary_data->table_out_sel, ~0);
+	/* The right pipe restores the shared packet and both selectors. */
+	if (!paired || gamma->is_right_pipe) {
+		if (primary->need_refinalize) {
+			disp_gamma_flush_sram(comp, GAMMA_RESUME);
+			primary->need_refinalize = false;
+		}
+		if (paired)
+			disp_gamma_select_sram(gamma->companion, handle);
+		disp_gamma_select_sram(comp, handle);
+	}
+	disp_gamma_enable_lut(comp, handle);
 }
 
 static int disp_gamma_cfg_set_12bit_gammalut(struct mtk_ddp_comp *comp,
@@ -336,7 +371,6 @@ static int disp_gamma_cfg_set_12bit_gammalut(struct mtk_ddp_comp *comp,
 	struct mtk_disp_gamma_primary *primary_data = gamma->primary_data;
 	struct mtk_drm_crtc *mtk_crtc = comp->mtk_crtc;
 	struct DISP_GAMMA_12BIT_LUT_T *config = data;
-	struct mtk_ddp_comp *companion = gamma->companion;
 	int ret = -1, pm_ret = 0;
 
 	if (!data || !mtk_crtc) {
@@ -391,9 +425,7 @@ static int disp_gamma_cfg_set_12bit_gammalut(struct mtk_ddp_comp *comp,
 	}
 
 	ret = disp_gamma_flush_sram(comp, GAMMA_USERSPACE);
-	disp_gamma_flip_sram(comp, handle);
-	if (comp->mtk_crtc->is_dual_pipe && companion)
-		disp_gamma_flip_sram(companion, handle);
+	disp_gamma_apply_lut(comp, handle);
 	mutex_unlock(&primary_data->data_lock);
 
 	if (!atomic_read(&primary_data->gamma_sram_hw_init)) {
@@ -749,11 +781,7 @@ static void disp_gamma_config(struct mtk_ddp_comp *comp,
 			gamma->primary_data->data_mode != HW_12BIT_MODE_IN_10BIT) {
 			disp_gamma_set_lut(comp, handle, 0, &gamma->primary_data->gamma_lut_cur);
 		} else {
-			if (primary_data->need_refinalize) {
-				disp_gamma_flush_sram(comp, GAMMA_RESUME);
-				primary_data->need_refinalize = false;
-			}
-			disp_gamma_flip_sram(comp, handle);
+			disp_gamma_restore_lut(comp, handle);
 		}
 	}
 
