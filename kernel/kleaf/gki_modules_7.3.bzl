@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# Android 18 GKI arm64, common f737500ce56a. KUnit is added separately.
+# Android 18 GKI arm64, common eeb97cbfb69f. KUnit is added separately.
 
 GKI_MODULES = [
     "drivers/block/virtio_blk.ko",
@@ -11,7 +11,6 @@ GKI_MODULES = [
     "drivers/char/virtio_console.ko",
     "drivers/gnss/gnss.ko",
     "drivers/misc/open-dice.ko",
-    "drivers/misc/vcpu_stall_detector.ko",
     "drivers/net/can/dev/can-dev.ko",
     "drivers/net/can/slcan/slcan.ko",
     "drivers/net/can/vcan.ko",
@@ -92,4 +91,5 @@ GKI_MODULES = [
     "drivers/hwtracing/coresight/coresight-funnel.ko",
     "drivers/hwtracing/coresight/coresight-replicator.ko",
     "drivers/hwtracing/coresight/coresight-trbe.ko",
+    "drivers/misc/vcpu_stall_detector.ko",
 ]
