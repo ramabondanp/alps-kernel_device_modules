@@ -38,6 +38,10 @@
 #endif
 #include "tran_flash_custom.h"
 
+/* torch and flash currents per flashlight type, selected in fl_parse_dt() */
+static const struct project_current_config_struct *g_project_current_config =
+	g_project_current_config_default;
+
 static char *envp[2];
 static struct device *g_device[FLASHLIGHT_TYPE_MAX];
 int sysfs_debug = 0;
@@ -2130,11 +2134,21 @@ static int fl_uninit(void)
 static int fl_parse_dt(struct device *dev)
 {
 	struct device_node *np;
+	u32 config_id = 0;
 
 	if (!dev || !dev->of_node)
 		return -ENODEV;
 
 	np = dev->of_node;
+	if (!of_property_read_u32(np, "current-config-id", &config_id)) {
+		if (config_id == 1)
+			g_project_current_config =
+				g_project_current_config_single;
+		else
+			dev_warn(dev, "unknown current-config-id %u\n",
+				 config_id);
+	}
+
 #ifdef CONFIG_MTK_FLASHLIGHT_PT
 	if (of_property_read_u32(np, "low-battery-level", &pt_low_bat_level))
 		pr_info("Parse no dt, low-battery-level.\n");
