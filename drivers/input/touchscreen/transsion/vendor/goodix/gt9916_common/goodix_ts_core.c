@@ -2671,7 +2671,6 @@ static struct tran_controller_ops controller_ops = {
     .tran_ts_init = goodix_ts_init,
     .tran_ts_suspend = suspend,
     .tran_ts_resume = resume,
-    .tran_gesture_enable = goodix_gesture_enable,
     .set_ts_mode = set_ts_mode,
 };
 

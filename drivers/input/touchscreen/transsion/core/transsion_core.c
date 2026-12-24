@@ -348,11 +348,8 @@ static void controller_match_work(struct work_struct *work)
 	if (g_tran_ts.platform_data && g_tran_ts.platform_data->ops &&
 	    g_tran_ts.platform_data->ops->plat_init)
 		g_tran_ts.platform_data->ops->plat_init(&g_tran_ts);
-	if (g_tran_ts.controller->ops && g_tran_ts.controller->ops->tran_gesture_enable)
-		g_tran_ts.controller->ops->tran_gesture_enable(1);
 }
 
-static int g_tran_gesture_mode = 1;
 static u8 g_tran_gesture_code;
 
 struct tran_gesture_map {
@@ -360,28 +357,66 @@ struct tran_gesture_map {
 	u8 unused;
 	u8 enabled;
 	u8 code;
-	u32 type;
+	enum tran_gesture_type type;
 };
 
 static struct tran_gesture_map g_tran_gesture_maps[] = {
-	{ {'a', 'l'}, 0, 1, 0xff, 3 },
-	{ {'c', 'c'}, 0, 1, 0xcc, 0 },
-	{ {'a', 'a'}, 0, 0, 0xaa, 1 },
-	{ {'b', 'b'}, 0, 0, 0xbb, 1 },
-	{ {'a', 'b'}, 0, 0, 0xab, 1 },
-	{ {'b', 'a'}, 0, 0, 0xba, 1 },
-	{ {'5', 'e'}, 0, 0, 0x5e, 4 },
-	{ {'3', 'e'}, 0, 0, 0x3e, 4 },
-	{ {'f', 'p'}, 0, 1, 0xbe, 4 },
-	{ {'w', '0'}, 0, 0, 'w',  2 },
-	{ {'o', '0'}, 0, 0, 'o',  2 },
-	{ {'m', '0'}, 0, 0, 'm',  2 },
-	{ {'e', '0'}, 0, 0, 'e',  2 },
-	{ {'c', '0'}, 0, 0, 'c',  2 },
-	{ {'z', '0'}, 0, 0, 'z',  2 },
-	{ {'s', '0'}, 0, 0, 's',  2 },
-	{ {'v', '0'}, 0, 0, 'v',  2 },
+	{ {'a', 'l'}, 0, 0, 0xff, TRAN_GESTURE_LETTER_ALL },
+	{ {'c', 'c'}, 0, 1, 0xcc, TRAN_GESTURE_DOUBLE_TAP },
+	{ {'a', 'a'}, 0, 0, 0xaa, TRAN_GESTURE_MUSIC },
+	{ {'b', 'b'}, 0, 0, 0xbb, TRAN_GESTURE_MUSIC },
+	{ {'a', 'b'}, 0, 0, 0xab, TRAN_GESTURE_MUSIC },
+	{ {'b', 'a'}, 0, 0, 0xba, TRAN_GESTURE_MUSIC },
+	{ {'5', 'e'}, 0, 0, 0x5e, TRAN_GESTURE_CLICK },
+	{ {'3', 'e'}, 0, 0, 0x3e, TRAN_GESTURE_CLICK },
+	{ {'f', 'p'}, 0, 1, 0xbe, TRAN_GESTURE_CLICK },
+	{ {'w', '0'}, 0, 0, 'w', TRAN_GESTURE_LETTER },
+	{ {'o', '0'}, 0, 0, 'o', TRAN_GESTURE_LETTER },
+	{ {'m', '0'}, 0, 0, 'm', TRAN_GESTURE_LETTER },
+	{ {'e', '0'}, 0, 0, 'e', TRAN_GESTURE_LETTER },
+	{ {'c', '0'}, 0, 0, 'c', TRAN_GESTURE_LETTER },
+	{ {'z', '0'}, 0, 0, 'z', TRAN_GESTURE_LETTER },
+	{ {'s', '0'}, 0, 0, 's', TRAN_GESTURE_LETTER },
+	{ {'v', '0'}, 0, 0, 'v', TRAN_GESTURE_LETTER },
 };
+
+/*
+ * Report which gesture types userspace switched on, as BIT(type).  Letters
+ * have a common switch besides their own; a letter counts only if both are on.
+ */
+u32 tran_gesture_types(void)
+{
+	bool letters = false;
+	u32 types = 0;
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(g_tran_gesture_maps); i++) {
+		if (!READ_ONCE(g_tran_gesture_maps[i].enabled))
+			continue;
+		if (g_tran_gesture_maps[i].type == TRAN_GESTURE_LETTER_ALL)
+			letters = true;
+		else
+			types |= BIT(g_tran_gesture_maps[i].type);
+	}
+	if (!letters)
+		types &= ~BIT(TRAN_GESTURE_LETTER);
+	return types;
+}
+EXPORT_SYMBOL_GPL(tran_gesture_types);
+
+static bool tran_double_tap_enabled(void)
+{
+	return tran_gesture_types() & BIT(TRAN_GESTURE_DOUBLE_TAP);
+}
+
+static void tran_double_tap_set(bool enable)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(g_tran_gesture_maps); i++)
+		if (g_tran_gesture_maps[i].type == TRAN_GESTURE_DOUBLE_TAP)
+			WRITE_ONCE(g_tran_gesture_maps[i].enabled, enable);
+}
 
 void tran_gesture_set_code(u8 code)
 {
@@ -445,26 +480,17 @@ static ssize_t tran_gesture_data_write(struct file *file, const char __user *buf
 		for (i = 0; i < ARRAY_SIZE(g_tran_gesture_maps); i++) {
 			if (g_tran_gesture_maps[i].cmd[0] == tmp[0] &&
 			    g_tran_gesture_maps[i].cmd[1] == tmp[1]) {
-				g_tran_gesture_maps[i].enabled = en;
+				WRITE_ONCE(g_tran_gesture_maps[i].enabled, en);
 				TRAN_INFO("gesture_data_write %c%c code[0x%02x] enable[%d]",
 					  tmp[0], tmp[1], g_tran_gesture_maps[i].code, en);
-				if (g_tran_gesture_maps[i].code == 0xcc) {
-					g_tran_gesture_mode = en;
-					if (g_tran_ts.controller && g_tran_ts.controller->ops &&
-					    g_tran_ts.controller->ops->tran_gesture_enable)
-						g_tran_ts.controller->ops->tran_gesture_enable(en);
-				}
 				return count;
 			}
 		}
 	}
 
 	en = (tmp[0] != '0' && tmp[0] != '2' && tmp[0] != '\0' && tmp[0] != '\n') ? 1 : 0;
-	g_tran_gesture_mode = en;
+	tran_double_tap_set(en);
 	TRAN_INFO("gesture data write fallback: '%c' -> enable=%d", tmp[0], en);
-	if (g_tran_ts.controller && g_tran_ts.controller->ops &&
-	    g_tran_ts.controller->ops->tran_gesture_enable)
-		g_tran_ts.controller->ops->tran_gesture_enable(en);
 	return count;
 }
 
@@ -489,7 +515,7 @@ static ssize_t tran_gesture_proc_read(struct file *file, char __user *buf,
 	char tmp[8];
 	int len;
 
-	len = scnprintf(tmp, sizeof(tmp), "%d\n", g_tran_gesture_mode);
+	len = scnprintf(tmp, sizeof(tmp), "%d\n", tran_double_tap_enabled());
 	return simple_read_from_buffer(buf, count, ppos, tmp, len);
 }
 
@@ -506,11 +532,8 @@ static ssize_t tran_gesture_proc_write(struct file *file, const char __user *buf
 		return -EFAULT;
 	tmp[n] = '\0';
 	en = (tmp[0] != '0' && tmp[0] != '2' && tmp[0] != '\0' && tmp[0] != '\n') ? 1 : 0;
-	g_tran_gesture_mode = en;
+	tran_double_tap_set(en);
 	TRAN_INFO("gesture proc write: '%c' -> enable=%d", tmp[0], en);
-	if (g_tran_ts.controller && g_tran_ts.controller->ops &&
-	    g_tran_ts.controller->ops->tran_gesture_enable)
-		g_tran_ts.controller->ops->tran_gesture_enable(en);
 	return count;
 }
 

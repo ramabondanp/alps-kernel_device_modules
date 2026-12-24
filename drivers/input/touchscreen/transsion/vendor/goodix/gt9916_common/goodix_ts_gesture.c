@@ -18,8 +18,6 @@
 #include <linux/uaccess.h>
 #include "goodix_ts_core.h"
 
-extern void tran_gesture_set_code(u8 code);
-
 #define GESTURE_DOUBLE_TAP_BIT		BIT(0)
 #define GESTURE_SINGLE_TAP_BIT		BIT(1)
 #define GESTURE_FOD_PRESS_BIT		BIT(2)
@@ -28,7 +26,7 @@ struct gesture_module {
 	atomic_t registered;
 	bool irq_wake_enabled;
 	bool gesture_suspended;
-	u8 gesture_type;
+	bool fod_enabled;
 	struct goodix_ts_core *ts_core;
 	struct goodix_ext_module module;
 	struct proc_dir_entry *fp_proc;
@@ -40,16 +38,19 @@ static bool module_initialized;
 int tran_fingerprint_status;
 int g_fp_flag;
 
-void goodix_gesture_enable(int enable)
+/* Userspace switches FOD through its own node; add it to the core's types. */
+static u8 gsx_gesture_types(struct gesture_module *gsx)
 {
-	if (!gsx_gesture)
-		return;
-	if (enable)
-		gsx_gesture->gesture_type |= (GESTURE_DOUBLE_TAP_BIT | GESTURE_SINGLE_TAP_BIT);
-	else
-		gsx_gesture->gesture_type &= ~(GESTURE_DOUBLE_TAP_BIT | GESTURE_SINGLE_TAP_BIT);
-	ts_info("gesture switch: %s (type=0x%02x)",
-		enable ? "ON" : "OFF", gsx_gesture->gesture_type);
+	u32 types = tran_gesture_types();
+	u8 mask = 0;
+
+	if (types & BIT(TRAN_GESTURE_DOUBLE_TAP))
+		mask |= GESTURE_DOUBLE_TAP_BIT;
+	if (types & BIT(TRAN_GESTURE_CLICK))
+		mask |= GESTURE_SINGLE_TAP_BIT;
+	if (READ_ONCE(gsx->fod_enabled))
+		mask |= GESTURE_FOD_PRESS_BIT;
+	return mask;
 }
 
 static ssize_t fingerprint_status_read(struct file *file, char __user *buf,
@@ -111,10 +112,7 @@ static ssize_t fingerprint_status_write(struct file *file, const char __user *bu
 
 	tran_fingerprint_status = val;
 	gsx_gesture->fp_status = val;
-	if (val)
-		gsx_gesture->gesture_type |= GESTURE_FOD_PRESS_BIT;
-	else
-		gsx_gesture->gesture_type &= ~GESTURE_FOD_PRESS_BIT;
+	WRITE_ONCE(gsx_gesture->fod_enabled, val != 0);
 	ts_info("tran_fingerprint_status = %d", tran_fingerprint_status);
 	return count;
 }
@@ -135,8 +133,8 @@ static int gsx_gesture_init(struct goodix_ts_core *cd,
 	}
 
 	gsx->ts_core = cd;
-	/* Enable double-tap + FOD by default so wake/FOD work immediately */
-	gsx->gesture_type = GESTURE_DOUBLE_TAP_BIT | GESTURE_SINGLE_TAP_BIT | GESTURE_FOD_PRESS_BIT;
+	/* Let FOD work before userspace writes fingerprint_status. */
+	WRITE_ONCE(gsx->fod_enabled, true);
 	atomic_set(&gsx->registered, 1);
 
 	return 0;
@@ -166,13 +164,19 @@ static int gsx_gesture_ist(struct goodix_ts_core *cd,
 	struct gesture_module *gsx = module->priv_data;
 	struct goodix_ts_hw_ops *hw_ops = cd->hw_ops;
 	struct goodix_ts_event gs_event = { 0 };
+	u8 types;
 	int ret;
 
-	if (atomic_read(&cd->suspended) == 0 || gsx->gesture_type == 0)
+	/*
+	 * Once the IC is in gesture mode every event is ours, even if userspace
+	 * has switched all gestures off since.
+	 */
+	if (atomic_read(&cd->suspended) == 0 || !gsx->gesture_suspended)
 		return EVT_CONTINUE;
+	types = gsx_gesture_types(gsx);
 
 	ts_info("gesture irq: suspended=%d type=0x%02x",
-		atomic_read(&cd->suspended), gsx->gesture_type);
+		atomic_read(&cd->suspended), types);
 
 	memset(&gs_event, 0, sizeof(gs_event));
 	ret = hw_ops->event_handler(cd, &gs_event);
@@ -190,7 +194,7 @@ static int gsx_gesture_ist(struct goodix_ts_core *cd,
 
 	switch (gs_event.gesture_type) {
 	case GESTURE_SINGLECLICK:
-		if (gsx->gesture_type & GESTURE_SINGLE_TAP_BIT) {
+		if (types & GESTURE_SINGLE_TAP_BIT) {
 			tran_gesture_set_code(GESTURE_SINGLECLICK);
 			input_report_key(cd->input_dev, TRAN_KEY_SINGLE_TAP, 1);
 			input_sync(cd->input_dev);
@@ -199,7 +203,7 @@ static int gsx_gesture_ist(struct goodix_ts_core *cd,
 		}
 		break;
 	case GESTURE_DOUBLECLICK:
-		if (gsx->gesture_type & GESTURE_DOUBLE_TAP_BIT) {
+		if (types & GESTURE_DOUBLE_TAP_BIT) {
 			tran_gesture_set_code(GESTURE_DOUBLECLICK);
 			input_report_key(cd->input_dev, TRAN_KEY_DT2W, 1);
 			input_sync(cd->input_dev);
@@ -208,14 +212,14 @@ static int gsx_gesture_ist(struct goodix_ts_core *cd,
 		}
 		break;
 	case GESTURE_FOD_DOWN:
-		if (gsx->gesture_type & GESTURE_FOD_PRESS_BIT) {
+		if (types & GESTURE_FOD_PRESS_BIT) {
 			tran_gesture_set_code(GESTURE_FOD_DOWN);
 			input_report_key(cd->input_dev, TRAN_KEY_FOD, 1);
 			input_sync(cd->input_dev);
 		}
 		break;
 	case GESTURE_FOD_UP:
-		if (gsx->gesture_type & GESTURE_FOD_PRESS_BIT) {
+		if (types & GESTURE_FOD_PRESS_BIT) {
 			tran_gesture_set_code(GESTURE_FOD_UP);
 			input_report_key(cd->input_dev, TRAN_KEY_FOD, 0);
 			input_sync(cd->input_dev);
@@ -254,23 +258,23 @@ static int gsx_gesture_before_suspend(struct goodix_ts_core *cd,
 	struct gesture_module *gsx = module->priv_data;
 	int ret;
 	const struct goodix_ts_hw_ops *hw_ops = cd->hw_ops;
+	u8 types = gsx_gesture_types(gsx);
 
-	if (gsx->gesture_type == 0)
+	if (!types)
 		return EVT_CONTINUE;
 
 	ret = hw_ops->gesture(cd, 0);
 	if (ret)
 		ts_err("failed enter gesture mode");
 	else
-		ts_info("enter gesture mode, type[0x%02x]", gsx->gesture_type);
+		ts_info("enter gesture mode, type[0x%02x]", types);
 
+	gsx->gesture_suspended = true;
 	hw_ops->irq_enable(cd, true);
 	if (!enable_irq_wake(cd->irq))
 		gsx->irq_wake_enabled = true;
 	else
 		ts_err("failed to enable irq wake");
-
-	gsx->gesture_suspended = true;
 
 	return EVT_CANCEL_SUSPEND;
 }

@@ -52,6 +52,7 @@ int register_ts_controller(struct tran_ts_controller *controller);
 int unregister_ts_controller(struct tran_ts_controller *controller);
 int get_tpd_ops(struct tran_ts_controller *controller, struct tran_core_ops **ops);
 void tran_gesture_set_code(u8 code);
+u32 tran_gesture_types(void);
 
 enum TS_CORE_MODE {
 	TRAN_ACTIVE_MODE = 10,
@@ -72,11 +73,19 @@ enum TRAN_TRIGER_EVENT {
 #define TRAN_TP_CMD_EDGE_LEVEL		0x6b
 #define TRAN_TP_CMD_POCKET_MODE		0x6e
 
+/* Screen-off gesture types; userspace switches each one separately. */
+enum tran_gesture_type {
+	TRAN_GESTURE_DOUBLE_TAP = 0,
+	TRAN_GESTURE_MUSIC = 1,
+	TRAN_GESTURE_LETTER = 2,
+	TRAN_GESTURE_LETTER_ALL = 3,
+	TRAN_GESTURE_CLICK = 4,
+};
+
 struct tran_controller_ops {
 	int (*tran_ts_init)(void);
 	void (*tran_ts_suspend)(struct device *h);
 	void (*tran_ts_resume)(struct device *h);
-	void (*tran_gesture_enable)(int enable);
 	void (*set_ts_mode)(int cmd, int value);
 };
 
