@@ -1107,6 +1107,7 @@ static void tc_charger_parse_dt(struct tc_charger *info,
 		data->kpoc = true;
 	}
 
+	desc->support_allround_bypass = of_property_read_bool(np, "support_allround_bypass");
 	desc->support_dual_switch = of_property_read_bool(np, "support_dual_switch");
 	if (desc->support_dual_switch) {
 		length = of_property_count_elems_of_size(np, "chg_tab", sizeof(u32));
@@ -2155,6 +2156,8 @@ void tc_chg_vote_reset(struct tc_charger *info)
 	vote(data->chg1_hiz_vote, CHG_THREAD_VOTER, false, 0);
 	vote(data->chg2_hiz_vote, CHG_THREAD_VOTER, false, 0);
 	vote(data->total_aicr_vote, PD_CHG_VOTER, false, 0);
+	/* tc_chg_data_reset() has cleared bypass_en */
+	vote(data->total_ichg_vote, BYPASS_CHG_VOTER, false, 0);
 	vote(data->chg2_disable_vote, CHG_THREAD_VOTER, true, true);
 	vote(data->total_ichg_vote, CHG_THREAD_VOTER, true, 100000);
 	vote(data->total_aicr_vote, CHG_THREAD_VOTER, true, 100000);
@@ -3872,12 +3875,36 @@ static void tc_init_charge_decimal_timeout_timer(struct real_soc_decimal_data *d
 	tchr_info("%s: alarm charge decimal timeout timer & report timer init\n", __func__);
 }
 
+/*
+ * Keep the cable supplying the system and only trickle charge the battery.
+ * tc_algo_protocol_process() keeps PE5 stopped while bypass_en is set.
+ */
+static void tc_allround_bypass_hdlr(struct tc_charger *info, int val)
+{
+	struct tc_data *data = info->data;
+
+	if (val != BYPASS_ALLROUND_ENABLE && val != BYPASS_DISABLE) {
+		tchr_err("%s: invalid bypass value %d\n", __func__, val);
+		return;
+	}
+
+	data->bypasschg_data.bypass_en = val == BYPASS_ALLROUND_ENABLE;
+	vote(data->total_ichg_vote, BYPASS_CHG_VOTER,
+	     data->bypasschg_data.bypass_en, BYPASS_CHARGING_ICHG);
+	_wake_up_charger(info);
+}
+
 static void tc_bypass_charger_hdlr(struct tc_charger *info)
 {
 	union com_propval vote_val = {0};
 	struct tc_data *data = info->data;
 	struct bypass_chg_data *bypasschg_data = &data->bypasschg_data;
 	int val = data->wait_protocol_array[BYPASS_CHG].value;
+
+	if (info->desc->support_allround_bypass) {
+		tc_allround_bypass_hdlr(info, val);
+		return;
+	}
 
 	if (val == BYPASS_ENABLE) {
 		bypasschg_data->bypass_en = true;

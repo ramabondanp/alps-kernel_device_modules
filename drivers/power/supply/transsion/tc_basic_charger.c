@@ -815,6 +815,15 @@ static bool tc_algo_protocol_process(struct tc_charger *info)
 			continue;
 		}
 
+		if (alg->alg_id == PE5_ID &&
+		    info->desc->support_allround_bypass &&
+		    data->bypasschg_data.bypass_en) {
+			/* the direct charger feeds the battery, stay on basic */
+			tchg_alg_stop_algo(alg);
+			alg_state = ALG_TA_CHECKING;
+			break;
+		}
+
 		alg_state = tchg_alg_is_algo_ready(alg);
 
 		tchr_err("%s %s alg_state:%s\n", __func__,

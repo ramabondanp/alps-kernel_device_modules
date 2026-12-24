@@ -471,6 +471,7 @@ enum smtchg_energy_enum{
 
 enum bypass_setting_enum {
 	BYPASS_DISABLE = 0,
+	BYPASS_ALLROUND_ENABLE = 1,
 	BYPASS_ENABLE = 110,
 };
 
@@ -516,6 +517,7 @@ enum attach_type {
 
 #define BYPASS_CHARGING_DEFAULT_AICR	2000000
 #define AI_CHARGING_DEFAULT_AICR	2000000
+#define BYPASS_CHARGING_ICHG		300000
 
 
 
@@ -589,6 +591,7 @@ struct tc_desc {
 	bool support_dual_battery;
 	bool support_reset_eoc;
 	bool support_real_soc_decimal;
+	bool support_allround_bypass;
 	bool disable_high_temp_lock_uisoc;
 	bool low_temp_err_limit;
 	u32 low_temp_err_limit_input;
