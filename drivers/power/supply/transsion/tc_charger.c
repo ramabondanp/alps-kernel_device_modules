@@ -2410,65 +2410,70 @@ static bool tc_is_charger_on(struct tc_charger *info)
 	return true;
 }
 
-static void charger_send_kpoc_uevent(struct tc_charger *info)
+static void kpoc_power_off_work(struct work_struct *work)
 {
-	static bool first_time = true;
-	struct tc_data *data = info->data;
-	ktime_t ktime_now;
+	struct tc_data *data = container_of(to_delayed_work(work),
+			struct tc_data, kpoc_power_off_work);
+	struct tc_charger *info = data->info;
+	int vbus = tc_get_vbus();
 
-	if (first_time) {
-		data->uevent_time_check = ktime_get();
-		first_time = false;
-	} else {
-		ktime_now = ktime_get();
-		if ((ktime_ms_delta(ktime_now, data->uevent_time_check) / 1000) >= 60) {
-			tc_chgstat_notify(info);
-			data->uevent_time_check = ktime_now;
-		}
+	/*
+	 * Read the type directly. tc_is_charger_on() also runs the plug in/out
+	 * handling, which belongs to the charger thread.
+	 */
+	if (vbus >= KPOC_VBUS_MIN_MV ||
+	    tc_get_charger_type() != POWER_SUPPLY_TYPE_UNKNOWN) {
+		tchr_err("KPOC: charger is back, vbus=%d, abort shutdown\n", vbus);
+		__pm_relax(data->kpoc_wakelock);
+		data->kpoc_countdown = 0;
+		return;
 	}
+
+	tc_chgstat_notify(info);
+
+	if (data->kpoc_countdown > 1) {
+		data->kpoc_countdown--;
+	} else if (pm_suspend_target_state != PM_SUSPEND_ON) {
+		tchr_err("skip shutdown during pm suspend state %d\n",
+			 pm_suspend_target_state);
+	} else {
+		tchr_err("KPOC: charger is gone, power off\n");
+		ksys_sync_helper();
+		kernel_power_off();
+		return;
+	}
+
+	schedule_delayed_work(&data->kpoc_power_off_work,
+			      msecs_to_jiffies(KPOC_POWER_OFF_TICK_MS));
 }
 
-static void kpoc_power_off_check(struct tc_charger *info)
+/* Called from the charger thread only */
+static void kpoc_power_off_check(struct tc_charger *info, bool is_charger_on)
 {
 	struct tc_data *data = info->data;
-	int vbus = 0;
-	int counter = 0;
+	int vbus;
 
-	if (data->kpoc) {
-		vbus = tc_get_vbus();
-		if (vbus >= 0 && vbus < 2500 && !tc_is_charger_on(info) && !data->pd_reset) {
-			tchr_err("Unplug Charger/USB in KPOC mode, vbus=%d, shutdown\n", vbus);
-			charger_send_kpoc_uevent(info);
-			while (1) {
-				if (counter >= 20000) {
-					tchr_err("%s, wait too long\n", __func__);
-					if (pm_suspend_target_state != PM_SUSPEND_ON) {
-						tchr_err("skip shutdown during pm suspend state %d", pm_suspend_target_state);
-					} else {
-						ksys_sync_helper();
-						kernel_power_off();
-					}
+	if (!data->kpoc)
+		return;
 
-					break;
-				}
-				if (data->is_suspend == false) {
-					//tchr_err("%s, not in suspend, shutdown\n", __func__);
-					if (pm_suspend_target_state != PM_SUSPEND_ON) {
-						tchr_err("skip shutdown during pm suspend state %d", pm_suspend_target_state);
-					} else {
-						ksys_sync_helper();
-						//kernel_power_off();
-					}
-
-				} else {
-					tchr_err("%s, suspend! cannot shutdown\n", __func__);
-					msleep(20);
-				}
-				counter++;
-			}
-		}
-		//charger_send_kpoc_uevent(info);
+	if (is_charger_on) {
+		cancel_delayed_work_sync(&data->kpoc_power_off_work);
+		__pm_relax(data->kpoc_wakelock);
+		data->kpoc_countdown = 0;
+		return;
 	}
+
+	vbus = tc_get_vbus();
+	if (vbus < 0 || vbus >= KPOC_VBUS_MIN_MV || data->pd_reset ||
+	    data->kpoc_countdown)
+		return;
+
+	tchr_err("Unplug Charger/USB in KPOC mode, vbus=%d, start shutdown timer\n",
+		 vbus);
+	/* the first run is immediate, so one more than the number of delays */
+	data->kpoc_countdown = KPOC_POWER_OFF_TICKS + 1;
+	__pm_stay_awake(data->kpoc_wakelock);
+	schedule_delayed_work(&data->kpoc_power_off_work, 0);
 }
 
 static void charger_status_check(struct tc_charger *info)
@@ -2637,9 +2642,8 @@ static int charger_routine_thread(void *arg)
 			dump_charger_type(tc_get_charger_type(), tc_get_usb_type()),
 			data->pd_type, get_ibat(info), chg_cv);
 
-		kpoc_power_off_check(info);
-
 		is_charger_on = tc_is_charger_on(info);
+		kpoc_power_off_check(info, is_charger_on);
 		if (!is_charger_on) {
 			tchr_info("chargering off, goto out\n");
 			goto out;
@@ -4016,6 +4020,8 @@ static int tc_charger_probe(struct platform_device *pdev)
 	name = devm_kasprintf(&pdev->dev, GFP_KERNEL, "%s", "charger suspend wakelock");
 	data->charger_wakelock = wakeup_source_register(NULL, name);
 	spin_lock_init(&data->slock);
+	data->kpoc_wakelock = wakeup_source_register(NULL, "kpoc power off wakelock");
+	INIT_DELAYED_WORK(&data->kpoc_power_off_work, kpoc_power_off_work);
 
 	init_waitqueue_head(&data->wait_que);
 	tc_charger_init_timer(info);
@@ -4070,6 +4076,9 @@ static void tc_charger_shutdown(struct platform_device *dev)
 	struct tc_charger *info = platform_get_drvdata(dev);
 	struct tc_data *data = info->data;
 	int i;
+
+	/* May run from this work through kernel_power_off(), so do not wait */
+	cancel_delayed_work(&data->kpoc_power_off_work);
 
 	for (i = 0; i < MAX_ALG_NO; i++) {
 		if (data->alg[i] == NULL)

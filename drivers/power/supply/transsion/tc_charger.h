@@ -23,6 +23,10 @@
 #define CHARGING_ALG_CHECK_INTERVAL 	3
 #define CHARGING_WIRELESS_INTERVAL 	6
 
+#define KPOC_VBUS_MIN_MV		2500
+#define KPOC_POWER_OFF_TICK_MS		2000
+#define KPOC_POWER_OFF_TICKS		15
+
 #define CHRLOG_ERROR_LEVEL	1
 #define CHRLOG_INFO_LEVEL		2
 #define CHRLOG_DEBUG_LEVEL	3
@@ -789,7 +793,10 @@ struct tc_data {
 	unsigned int report_code;
 	int bat_warning_cmd;
 
-	ktime_t uevent_time_check;
+	/* power off after the charger is unplugged in KPOC */
+	struct delayed_work kpoc_power_off_work;
+	struct wakeup_source *kpoc_wakelock;
+	int kpoc_countdown;
 
 	struct smart_chg_data smtchg_data;
 	struct ai_chg_data aichg_data;
