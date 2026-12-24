@@ -404,6 +404,21 @@ u32 tran_gesture_types(void)
 }
 EXPORT_SYMBOL_GPL(tran_gesture_types);
 
+bool tran_gesture_code_enabled(u8 code)
+{
+	u32 types = tran_gesture_types();
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(g_tran_gesture_maps); i++) {
+		if (g_tran_gesture_maps[i].code != code)
+			continue;
+		return READ_ONCE(g_tran_gesture_maps[i].enabled) &&
+		       (types & BIT(g_tran_gesture_maps[i].type));
+	}
+	return false;
+}
+EXPORT_SYMBOL_GPL(tran_gesture_code_enabled);
+
 static bool tran_double_tap_enabled(void)
 {
 	return tran_gesture_types() & BIT(TRAN_GESTURE_DOUBLE_TAP);

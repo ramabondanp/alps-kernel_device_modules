@@ -21,6 +21,8 @@
 #define GESTURE_DOUBLE_TAP_BIT		BIT(0)
 #define GESTURE_SINGLE_TAP_BIT		BIT(1)
 #define GESTURE_FOD_PRESS_BIT		BIT(2)
+#define GESTURE_LETTER_BIT		BIT(3)
+#define GESTURE_MUSIC_BIT		BIT(4)
 
 struct gesture_module {
 	atomic_t registered;
@@ -48,6 +50,10 @@ static u8 gsx_gesture_types(struct gesture_module *gsx)
 		mask |= GESTURE_DOUBLE_TAP_BIT;
 	if (types & BIT(TRAN_GESTURE_CLICK))
 		mask |= GESTURE_SINGLE_TAP_BIT;
+	if (types & BIT(TRAN_GESTURE_LETTER))
+		mask |= GESTURE_LETTER_BIT;
+	if (types & BIT(TRAN_GESTURE_MUSIC))
+		mask |= GESTURE_MUSIC_BIT;
 	if (READ_ONCE(gsx->fod_enabled))
 		mask |= GESTURE_FOD_PRESS_BIT;
 	return mask;
@@ -203,8 +209,21 @@ static int gsx_gesture_ist(struct goodix_ts_core *cd,
 		}
 		break;
 	case GESTURE_DOUBLECLICK:
-		if (types & GESTURE_DOUBLE_TAP_BIT) {
-			tran_gesture_set_code(GESTURE_DOUBLECLICK);
+	case GESTURE_C:
+	case GESTURE_E:
+	case GESTURE_M:
+	case GESTURE_O:
+	case GESTURE_S:
+	case GESTURE_V:
+	case GESTURE_W:
+	case GESTURE_Z:
+	case GESTURE_UP:
+	case GESTURE_DOWN:
+	case GESTURE_LEFT:
+	case GESTURE_RIGHT:
+		/* One key for all; userspace reads the code from procfs. */
+		if (tran_gesture_code_enabled(gs_event.gesture_type)) {
+			tran_gesture_set_code(gs_event.gesture_type);
 			input_report_key(cd->input_dev, TRAN_KEY_DT2W, 1);
 			input_sync(cd->input_dev);
 			input_report_key(cd->input_dev, TRAN_KEY_DT2W, 0);
