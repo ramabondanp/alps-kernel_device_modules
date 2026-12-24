@@ -1886,8 +1886,10 @@ static long hf_manager_ioctl_request_cust_data(struct file *filp,
 	}
 	if (packet.rx_buf && packet.rx_len) {
 		rx_buf = kzalloc(packet.rx_len, GFP_KERNEL);
-		if (!rx_buf)
-			return -ENOMEM;
+		if (!rx_buf) {
+			ret = -ENOMEM;
+			goto err_out;
+		}
 		rx_len = packet.rx_len;
 	}
 	ret = hf_manager_custom_data(client,
