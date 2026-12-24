@@ -1265,6 +1265,10 @@ static int goodix_parse_dt(struct device_node *node,
     if (board_data->custom_mistouch_support) {
         ts_info("custom_mistouch_support enabled");
     }
+    board_data->pocket_support = of_property_read_bool(node,
+                                 "goodix,pocket-function-support");
+    if (board_data->pocket_support)
+        ts_info("pocket mode supported");
     ts_debug("[DT]x:%d, y:%d, w:%d, p:%d", board_data->panel_max_x,
              board_data->panel_max_y, board_data->panel_max_w,
              board_data->panel_max_p);
@@ -1652,6 +1656,7 @@ static int goodix_ts_input_dev_config(struct goodix_ts_core *core_data)
     __set_bit(190, input_dev->keybit);
     __set_bit(195, input_dev->keybit);
     __set_bit(198, input_dev->keybit);
+    __set_bit(TRAN_KEY_POCKET, input_dev->keybit);
 
 #ifdef INPUT_PROP_DIRECT
     __set_bit(INPUT_PROP_DIRECT, input_dev->propbit);
@@ -1972,6 +1977,7 @@ static int goodix_ts_suspend(struct goodix_ts_core *core_data)
 
 out:
     goodix_ts_release_connects(core_data);
+    goodix_pocket_report(core_data, false);
     ts_info("Suspend end");
     return 0;
 }
@@ -2598,6 +2604,52 @@ static void __exit goodix_ts_core_exit(void)
 }
 
 /*************************transsion************************/
+
+static bool goodix_pocket_enabled(struct goodix_ts_core *cd)
+{
+    struct tran_ts_core *tran_ts = goodix_controller.tran_ts_data;
+
+    return cd->board_data.pocket_support && tran_ts && tran_ts->pocket_state;
+}
+
+/*
+ * Report a change of the pocket state found by the IC. The key is only
+ * pressed while the screen is on and always released on suspend.
+ */
+void goodix_pocket_report(struct goodix_ts_core *cd, bool in_pocket)
+{
+    if (atomic_read(&cd->suspended) || !goodix_pocket_enabled(cd))
+        in_pocket = false;
+    if (in_pocket == cd->pocket_reported)
+        return;
+
+    cd->pocket_reported = in_pocket;
+    input_report_key(cd->input_dev, TRAN_KEY_POCKET, in_pocket);
+    input_sync(cd->input_dev);
+    ts_info("pocket state: %d", in_pocket);
+}
+
+static void goodix_pocket_mode_switch(struct goodix_ts_core *cd, int val)
+{
+    struct goodix_ts_cmd cmd = {0};
+    int ret;
+
+    if (!cd->board_data.pocket_support)
+        return;
+
+    cmd.len = 5;
+    cmd.cmd = 0x70;
+    cmd.data[0] = val ? 1 : 0;
+    ret = cd->hw_ops->send_cmd(cd, &cmd);
+    if (ret)
+        ts_err("failed send pocket mode cmd");
+    else
+        ts_info("pocket mode %s", val ? "open" : "close");
+    /* The IC may not send another event once the mode is off. */
+    if (!val)
+        goodix_pocket_report(cd, false);
+}
+
 extern int register_ts_controller(struct tran_ts_controller *controller);
 extern int unregister_ts_controller(struct tran_ts_controller *controller);
 
@@ -2664,6 +2716,9 @@ static void set_ts_mode(int cmd, int val)
         break;
     case TRAN_TP_CMD_EDGE_LEVEL:
         goodix_edge_level_switch(cd, val);
+        break;
+    case TRAN_TP_CMD_POCKET_MODE:
+        goodix_pocket_mode_switch(cd, val);
         break;
     default:
         break;

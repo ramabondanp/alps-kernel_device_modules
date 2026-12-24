@@ -265,6 +265,7 @@ struct goodix_ts_board_data {
     char iovdd_name[GOODIX_MAX_STR_LABLE_LEN];
     int reset_gpio;
     int custom_mistouch_support;
+    bool pocket_support;
     int irq_gpio;
     int avdd_gpio;
     int iovdd_gpio;
@@ -477,6 +478,7 @@ struct goodix_ts_core {
 
     atomic_t irq_enabled;
     atomic_t suspended;
+    bool pocket_reported;
     atomic_t host_downloading;
     /* when this flag is true, driver should not clean the sync flag */
     bool tools_ctrl_sync;
@@ -648,6 +650,8 @@ int goodix_get_ic_type(struct device_node *node);
 extern int tran_fingerprint_status;
 extern int g_fp_flag;
 
+#define TRAN_KEY_POCKET                     251 /* 0xfb, as in stock */
+
 #define GESTURE_UP                          0xba
 #define GESTURE_C                           0x63
 #define GESTURE_O                           0x6f
@@ -675,6 +679,7 @@ extern int g_fp_flag;
 extern struct tran_ts_controller goodix_controller;
 int gesture_module_init(void);
 void gesture_module_exit(void);
+void goodix_pocket_report(struct goodix_ts_core *cd, bool in_pocket);
 
 /************transsion****************/
 

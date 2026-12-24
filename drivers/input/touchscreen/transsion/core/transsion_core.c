@@ -39,6 +39,10 @@ static void tp_state_recovery(void)
 	if (g_tran_ts.dynamic_report_rate_support)
 		tran_set_ts_mode(TRAN_TP_CMD_REPORT_RATE,
 				 g_tran_ts.tran_report_rate);
+	/* Off is the IC default after the reset on resume. */
+	if (g_tran_ts.pocket_mode_amt_support && g_tran_ts.pocket_state)
+		tran_set_ts_mode(TRAN_TP_CMD_POCKET_MODE,
+				 g_tran_ts.pocket_state);
 
 	TRAN_INFO("recover edge:%u rate:%u transient:%u lock:%u level:%u",
 		  g_tran_ts.edge_mode, g_tran_ts.tran_report_rate,
@@ -626,6 +630,7 @@ enum tran_feat_gate {
 	TRAN_FEAT_ESPORTS,
 	TRAN_FEAT_CURVED_EDGE,
 	TRAN_FEAT_DYNAMIC_RATE,
+	TRAN_FEAT_POCKET_MODE,
 };
 
 struct tran_mode_node {
@@ -641,6 +646,8 @@ static const struct tran_mode_node g_tran_mode_nodes[] = {
 	{ "game_mode", TRAN_TP_CMD_LOCK_POINT, TRAN_FEAT_ESPORTS },
 	{ "game_state", TRAN_TP_CMD_GAME_STATE, TRAN_FEAT_ESPORTS },
 	{ "tran_edge_level", TRAN_TP_CMD_EDGE_LEVEL, TRAN_FEAT_CURVED_EDGE },
+	{ "tp_large_area_mistouch_switch", TRAN_TP_CMD_POCKET_MODE,
+	  TRAN_FEAT_POCKET_MODE },
 };
 
 static struct proc_dir_entry *g_tran_mode_procs[ARRAY_SIZE(g_tran_mode_nodes)];
@@ -656,6 +663,8 @@ static bool tran_is_feat_supported(enum tran_feat_gate feat)
 		return g_tran_ts.curved_edge_amt_support;
 	case TRAN_FEAT_DYNAMIC_RATE:
 		return g_tran_ts.dynamic_report_rate_support;
+	case TRAN_FEAT_POCKET_MODE:
+		return g_tran_ts.pocket_mode_amt_support;
 	default:
 		return false;
 	}
@@ -676,6 +685,8 @@ static int tran_mode_get(int cmd)
 		return g_tran_ts.transient_report_rate;
 	case TRAN_TP_CMD_EDGE_LEVEL:
 		return g_tran_ts.edge_level;
+	case TRAN_TP_CMD_POCKET_MODE:
+		return g_tran_ts.pocket_state;
 	default:
 		return -EINVAL;
 	}
@@ -713,6 +724,11 @@ static int tran_mode_update(int cmd, int val)
 		if (val != 0 && val != 2 && val != 3)
 			return -EINVAL;
 		g_tran_ts.edge_level = val;
+		break;
+	case TRAN_TP_CMD_POCKET_MODE:
+		if (val < 0 || val > 1)
+			return -EINVAL;
+		g_tran_ts.pocket_state = val;
 		break;
 	default:
 		return -EINVAL;
@@ -814,6 +830,8 @@ struct tp_ioctl_data {
 #define TP_IOC_W_ROTATION		_IOW(TRAN_TP_IOC_MAGIC, 0x0a, struct tp_ioctl_data)
 #define TP_IOC_R_REPORT_RATE		_IOR(TRAN_TP_IOC_MAGIC, 0x0b, struct tp_ioctl_data)
 #define TP_IOC_W_REPORT_RATE		_IOW(TRAN_TP_IOC_MAGIC, 0x0b, struct tp_ioctl_data)
+#define TP_IOC_R_POCKET_MODE		_IOR(TRAN_TP_IOC_MAGIC, 0x0c, struct tp_ioctl_data)
+#define TP_IOC_W_POCKET_MODE		_IOW(TRAN_TP_IOC_MAGIC, 0x0c, struct tp_ioctl_data)
 #define TP_IOC_R_EDGE_LEVEL		_IOR(TRAN_TP_IOC_MAGIC, 0x0d, struct tp_ioctl_data)
 #define TP_IOC_W_EDGE_LEVEL		_IOW(TRAN_TP_IOC_MAGIC, 0x0d, struct tp_ioctl_data)
 #define TP_IOC_R_GAME_MODE		_IOR(TRAN_TP_IOC_MAGIC, 0x12, struct tp_ioctl_data)
@@ -853,6 +871,14 @@ static long tp_poll_ioctl(struct file *filp, unsigned int cmd, unsigned long arg
 		fallthrough;
 	case TP_IOC_W_ROTATION:
 		tp_cmd = TRAN_TP_CMD_EDGE_MODE;
+		break;
+	case TP_IOC_R_POCKET_MODE:
+		is_read = true;
+		fallthrough;
+	case TP_IOC_W_POCKET_MODE:
+		if (!g_tran_ts.pocket_mode_amt_support)
+			return -EOPNOTSUPP;
+		tp_cmd = TRAN_TP_CMD_POCKET_MODE;
 		break;
 	case TP_IOC_R_EDGE_LEVEL:
 		is_read = true;

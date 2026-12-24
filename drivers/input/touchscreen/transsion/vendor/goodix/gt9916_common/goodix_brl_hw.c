@@ -1005,6 +1005,7 @@ static int brl_esd_check(struct goodix_ts_core *cd)
 #define GOODIX_TOUCH_EVENT			0x80
 #define GOODIX_REQUEST_EVENT		0x40
 #define GOODIX_GESTURE_EVENT		0x20
+#define GOODIX_POCKET_STATE		0x10	/* in byte 2 */
 #define POINT_TYPE_STYLUS_HOVER		0x01
 #define POINT_TYPE_STYLUS			0x03
 
@@ -1193,6 +1194,7 @@ static int brl_event_handler(struct goodix_ts_core *cd,
         ts_event->retry = 1;
         return -EINVAL;
     }
+    goodix_pocket_report(cd, pre_buf[2] & GOODIX_POCKET_STATE);
     ts_event->event_type = EVENT_INVALID;
     event_status = pre_buf[0];
     if (tran_fingerprint_status && event_status == 0x88 && !g_fp_flag) {
