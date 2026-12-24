@@ -19,6 +19,8 @@
 #include <linux/errno.h>
 #include <linux/slab.h>
 #include <linux/string.h>
+#include <linux/thermal.h>
+#include <linux/workqueue.h>
 
 #ifdef CONFIG_COMPAT
 #include <linux/compat.h>
@@ -93,6 +95,109 @@ static int tran_vdcall_flag = 0;
 //debug switch
 int debug_mask = 0;
 EXPORT_SYMBOL(debug_mask);
+/******************************************************************************
+ * Torch thermal limit
+ *****************************************************************************/
+#define FL_THERMAL_ZONE		"ap_ntc"
+#define FL_THERMAL_FIRST_MS	1000
+#define FL_THERMAL_PERIOD_MS	5000
+
+static const struct {
+	int temp;	/* board temperature, millidegree Celsius */
+	int percent;	/* share of the requested torch current */
+} fl_thermal_stage[] = {
+	{ 40000, 90 },
+	{ 45000, 80 },
+	{ 50000, 70 },
+};
+
+static void fl_thermal_work_func(struct work_struct *work);
+static DECLARE_DELAYED_WORK(fl_thermal_work, fl_thermal_work_func);
+
+/* The fields below are protected by fl_mutex */
+static struct flashlight_dev *fl_thermal_dev;	/* torch that is on, or NULL */
+static int fl_thermal_current;			/* requested current in mA */
+static int fl_thermal_applied;			/* number of stages applied */
+
+/* A new current replaces the limited one, so evaluate the limit again */
+static void fl_thermal_set_current(struct flashlight_dev *fdev, int mA)
+{
+	lockdep_assert_held(&fl_mutex);
+
+	if (fdev->dev_id.type)
+		return;
+
+	fl_thermal_current = mA;
+	fl_thermal_applied = 0;
+}
+
+static void fl_thermal_start(struct flashlight_dev *fdev)
+{
+	lockdep_assert_held(&fl_mutex);
+
+	if (fdev->dev_id.type)
+		return;
+
+	/* the chip driver keeps the current that other paths programmed */
+	if (!fl_thermal_current)
+		fl_thermal_current = g_flashCurrNow / 1000;
+
+	fl_thermal_dev = fdev;
+	fl_thermal_applied = 0;
+	mod_delayed_work(system_percpu_wq, &fl_thermal_work,
+			 msecs_to_jiffies(FL_THERMAL_FIRST_MS));
+}
+
+/*
+ * Do not wait for the work here because it takes fl_mutex. If it is already
+ * running, it finds no device and stops.
+ */
+static void fl_thermal_stop(struct flashlight_dev *fdev)
+{
+	lockdep_assert_held(&fl_mutex);
+
+	if (fl_thermal_dev != fdev)
+		return;
+
+	fl_thermal_dev = NULL;
+	cancel_delayed_work(&fl_thermal_work);
+}
+
+static void fl_thermal_work_func(struct work_struct *work)
+{
+	struct thermal_zone_device *tz;
+	int temp, target, i, stage = 0;
+
+	tz = thermal_zone_get_zone_by_name(FL_THERMAL_ZONE);
+	if (IS_ERR(tz) || thermal_zone_get_temp(tz, &temp))
+		temp = THERMAL_TEMP_INVALID;
+
+	mutex_lock(&fl_mutex);
+	/* sysfs and power throttling can turn the torch off as well */
+	if (!fl_thermal_dev || !fl_thermal_dev->enable)
+		goto unlock;
+
+	for (i = 0; i < ARRAY_SIZE(fl_thermal_stage); i++)
+		if (temp >= fl_thermal_stage[i].temp)
+			stage = i + 1;
+
+	/* Only step down. A cooler board does not brighten a lit torch. */
+	if (fl_thermal_current > 0 && stage > fl_thermal_applied) {
+		target = fl_thermal_current *
+			 fl_thermal_stage[stage - 1].percent / 100;
+		if (!fl_set_current(fl_thermal_dev, target)) {
+			fl_thermal_applied = stage;
+			pr_info("board at %d mC, torch limited to %d mA\n",
+				temp, target);
+		}
+	}
+
+	mod_delayed_work(system_percpu_wq, &fl_thermal_work,
+			 msecs_to_jiffies(FL_THERMAL_PERIOD_MS));
+unlock:
+	mutex_unlock(&fl_mutex);
+}
+
 /******************************************************************************
  * Flashlight operations
  *****************************************************************************/
@@ -453,6 +558,7 @@ int flashlight_dev_unregister(const char *name)
 			fdev = flashlight_find_dev_by_device_id(
 					&flashlight_id[i]);
 			if (fdev) {
+				fl_thermal_stop(fdev);
 				list_del(&fdev->node);
 				kfree(fdev);
 			}
@@ -526,6 +632,7 @@ int flashlight_dev_unregister_by_device_id(struct flashlight_device_id *dev_id)
 	mutex_lock(&fl_mutex);
 	fdev = flashlight_find_dev_by_device_id(dev_id);
 	if (fdev) {
+		fl_thermal_stop(fdev);
 		list_del(&fdev->node);
 		kfree(fdev);
 	}
@@ -873,6 +980,9 @@ static long _flashlight_ioctl(
 				type, ct, part, fl_arg.arg);
 		mutex_lock(&fl_mutex);
 		ret = fl_set_level(fdev, fl_arg.arg);
+		/* the chip driver stores the resulting torch current in uA */
+		if (!ret)
+			fl_thermal_set_current(fdev, g_flashCurrNow / 1000);
 		mutex_unlock(&fl_mutex);
 		break;
 	case FLASH_IOC_SET_ONOFF:
@@ -905,6 +1015,10 @@ static long _flashlight_ioctl(
 			kobject_uevent_env(&g_device[type]->kobj, KOBJ_CHANGE, envp);
 		}
 		tran_camera_flag = 0;
+		if (!fl_arg.arg)
+			fl_thermal_stop(fdev);
+		else if (!ret)
+			fl_thermal_start(fdev);
 		mutex_unlock(&fl_mutex);
 		break;
 	case FLASH_IOC_GET_DUTY_NUMBER:
@@ -959,6 +1073,7 @@ static long _flashlight_ioctl(
 				mutex_unlock(&fl_mutex);
 				return -EFAULT;
 			}
+			fl_thermal_set_current(fdev, fl_dev_arg.arg);
 		} else {
 			pr_info("Failed with no flashlight ops\n");
 			mutex_unlock(&fl_mutex);
@@ -2123,10 +2238,13 @@ static int fl_uninit(void)
 		}
 
 		/* clear node and free memory */
+		fl_thermal_stop(fdev);
 		list_del(&fdev->node);
 		kfree(fdev);
 	}
 	mutex_unlock(&fl_mutex);
+
+	cancel_delayed_work_sync(&fl_thermal_work);
 
 	return 0;
 }
