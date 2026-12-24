@@ -536,6 +536,8 @@ static int transceiver_comm_traced(int sensor_type, int cmd, void *data,
 
 	ctrl_size = ipi_comm_size(sizeof(*ctrl) + length);
 	ctrl = kzalloc(ctrl_size, GFP_KERNEL);
+	if (!ctrl)
+		return -ENOMEM;
 	ctrl->sensor_type = sensor_type;
 	ctrl->command = cmd;
 	ctrl->length = length;

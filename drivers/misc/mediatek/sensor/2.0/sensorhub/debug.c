@@ -70,6 +70,8 @@ static int __debug_seq_get_debug_v1(uint8_t sensor_type, uint8_t *buffer,
 
 	ctrl_size = ipi_comm_size(sizeof(*ctrl) + sizeof(*msg));
 	ctrl = kzalloc(ctrl_size, GFP_KERNEL);
+	if (!ctrl)
+		return -ENOMEM;
 	ctrl->sensor_type = sensor_type;
 	ctrl->command = SENS_COMM_CTRL_DEBUG_CMD;
 	ctrl->length = sizeof(*msg);
@@ -111,6 +113,10 @@ static int __debug_seq_get_debug_v1(uint8_t sensor_type, uint8_t *buffer,
 		goto out1;
 	}
 	shm_debug = kzalloc(sizeof(*shm_debug), GFP_KERNEL);
+	if (!shm_debug) {
+		ret = -ENOMEM;
+		goto out1;
+	}
 	ret = share_mem_read(&debug_shm_reader, shm_debug, sizeof(*shm_debug));
 	if (ret < 0) {
 		pr_err("%u read fail %d\n", sensor_type, ret);
