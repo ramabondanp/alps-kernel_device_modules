@@ -30,6 +30,7 @@
 #include <linux/mfd/mt6397/core.h>
 #include "mt6368-accdet.h"
 #include "mt6368.h"
+#include "splitswitch-gpio.h"
 /* grobal variable definitions */
 #define REGISTER_VAL(x)	(x - 1)
 #define HAS_CAP(_c, _x)	(((_c) & (_x)) == (_x))
@@ -82,6 +83,8 @@ struct mt63xx_accdet_data {
 	struct class *accdet_class;
 	int button_status;
 	bool eint_sync_flag;
+	/* ACCDET interrupt seen since the last plug-in, under res_lock */
+	bool irq_seen;
 	/* accdet FSM State & lock*/
 	u32 cur_eint_state;
 	u32 eint0_state;
@@ -1680,8 +1683,24 @@ static void eint_work_callback(struct work_struct *work)
 		accdet_init();
 
 		enable_accdet(0);
+
+		if (tran_splitswitch_support()) {
+			/*
+			 * Some USB-C headsets never raise the ACCDET
+			 * interrupt. Report them as headphones.
+			 */
+			msleep(200);
+			mutex_lock(&accdet->res_lock);
+			if (accdet->eint_sync_flag && !accdet->irq_seen) {
+				accdet->cable_type = HEADSET_NO_MIC;
+				send_status_event(accdet->cable_type, 1);
+			}
+			accdet->irq_seen = false;
+			mutex_unlock(&accdet->res_lock);
+		}
 	} else {
 		mutex_lock(&accdet->res_lock);
+		accdet->irq_seen = false;
 		accdet->eint_sync_flag = false;
 		accdet->thing_in_flag = false;
 		mutex_unlock(&accdet->res_lock);
@@ -1766,6 +1785,47 @@ void accdet_set_debounce(int state, unsigned int debounce)
 	}
 }
 
+/*
+ * The plug can be inserted either way up, so the microphone may sit on the
+ * other SBU contact. Select one side and look at the microphone voltage.
+ * Returns true when the result is final. Called with res_lock held.
+ */
+static bool splitswitch_check_mic(bool swap)
+{
+	int vol;
+
+	lockdep_assert_held(&accdet->res_lock);
+
+	tran_splitswitch_set_gpio(swap ? ANA_TYPEC_ACCDET_CHECK_1 :
+				  ANA_TYPEC_ACCDET_CHECK_0);
+	usleep_range(2000, 2500);
+	vol = accdet_get_auxadc();
+	pr_info("%s() swap=%d, vol=%d\n", __func__, swap, vol);
+
+	if (vol > 400 && vol < 1700) {
+		accdet->accdet_status = MIC_BIAS;
+		accdet->cable_type = HEADSET_MIC;
+		accdet_set_debounce(accdet_state011,
+				    cust_pwm_deb->debounce3 * 30);
+		accdet_set_debounce(accdet_state000, button_press_debounce);
+		return true;
+	}
+
+	/* Open circuit, nothing is connected. */
+	if (vol >= 1900) {
+		accdet->accdet_status = PLUG_OUT;
+		accdet->cable_type = NO_DEVICE;
+		tran_splitswitch_set_gpio(ANA_TYPEC_PLUG_OUT);
+		return true;
+	}
+
+	/* No microphone on either side, the caller already set the type. */
+	if (swap)
+		tran_splitswitch_set_gpio(ANA_TYPEC_NO_MIC);
+
+	return false;
+}
+
 static inline void check_cable_type(void)
 {
 	u32 cur_AB = 0;
@@ -1782,6 +1842,12 @@ static inline void check_cable_type(void)
 			if (accdet->eint_sync_flag) {
 				accdet->cable_type = HEADSET_NO_MIC;
 				accdet->accdet_status = HOOK_SWITCH;
+				if (tran_splitswitch_support()) {
+					if (!splitswitch_check_mic(false))
+						splitswitch_check_mic(true);
+					mutex_unlock(&accdet->res_lock);
+					break;
+				}
 			} else
 				pr_notice("accdet hp has been plug-out\n");
 			mutex_unlock(&accdet->res_lock);
@@ -1793,6 +1859,7 @@ static inline void check_cable_type(void)
 			if (accdet->eint_sync_flag) {
 				accdet->accdet_status = MIC_BIAS;
 				accdet->cable_type = HEADSET_MIC;
+				tran_splitswitch_set_gpio(ANA_TYPEC_ACCDET_CHECK_0);
 			} else
 				pr_notice("accdet hp has been plug-out\n");
 			mutex_unlock(&accdet->res_lock);
@@ -2162,6 +2229,9 @@ void accdet_irq_handle(void)
 	eint_sts = accdet_read(ACCDET_EINT0_MEM_IN_ADDR);
 
 	if ((irq_status & ACCDET_IRQ_MASK_SFT) && (eintID == 0)) {
+		mutex_lock(&accdet->res_lock);
+		accdet->irq_seen = true;
+		mutex_unlock(&accdet->res_lock);
 		clear_accdet_int();
 		accdet_queue_work();
 		clear_accdet_int_check();
@@ -3306,25 +3376,30 @@ static long mt_accdet_unlocked_ioctl(struct file *file, unsigned int cmd,
 	return 0;
 }
 
-#if IS_ENABLED(CONFIG_USB_SWITCH_ET7480)
+/* Reports a USB-C analog headset, which has no jack detection pin. */
 void accdet_eint_callback_wrapper(unsigned int plug_status)
 {
-	int ret = 0;
+	if (!accdet || !accdet->eint_workqueue)
+		return;
 
-	pr_info("%s: call ex eint handler, plug_status %d\n", __func__, plug_status);
+	pr_info("%s() plug_status=%u\n", __func__, plug_status);
 
-	accdet->cur_eint_state = (plug_status == 1 ? EINT_PLUG_IN : EINT_PLUG_OUT);
+	if (plug_status) {
+		accdet->cur_eint_state = EINT_PLUG_IN;
+		if (accdet_dts.moisture_detect_mode != 0x5)
+			mod_timer(&micbias_timer,
+				  jiffies + MICBIAS_DISABLE_TIMER);
+	} else {
+		accdet->cur_eint_state = EINT_PLUG_OUT;
+	}
 
-	disable_irq_nosync(accdet->gpioirq);//
+	/* eint_work_callback() enables the interrupt again. */
+	if (HAS_CAP(accdet->data->caps, ACCDET_AP_GPIO_EINT))
+		disable_irq_nosync(accdet->gpioirq);
 
-	pr_info("accdet %s(), cur_eint_state=%d\n", __func__, accdet->cur_eint_state);
-
-	ret = queue_work(accdet->eint_workqueue, &accdet->eint_work);
-
-	pr_info("%s: exit queue work\n", __func__);
+	queue_work(accdet->eint_workqueue, &accdet->eint_work);
 }
 EXPORT_SYMBOL(accdet_eint_callback_wrapper);
-#endif
 
 static const struct file_operations accdet_fops = {
 	.owner = THIS_MODULE,

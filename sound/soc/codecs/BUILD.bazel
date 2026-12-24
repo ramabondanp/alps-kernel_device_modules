@@ -60,6 +60,9 @@ define_mgk_ddk_ko(
     ],
     hdrs = glob(["**/*.h"]),
     includes = ["."],
+    ko_deps = [
+        "//kernel_device_modules-{}/sound/soc/transsion/splitswitch:splitswitch-gpio".format(kernel_version),
+    ],
 )
 
 define_mgk_ddk_ko(

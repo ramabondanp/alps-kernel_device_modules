@@ -137,5 +137,6 @@ extern void mt_accdet_suspend(void);
 extern void mt_accdet_resume(void);
 extern void accdet_set_debounce(int state, unsigned int debounce);
 extern void mt6368_accdet_modify_vref_volt(void);
+void accdet_eint_callback_wrapper(unsigned int plug_status);
 extern int mt6368_accdet_init(struct snd_soc_component *component, struct snd_soc_card *card);
 #endif
