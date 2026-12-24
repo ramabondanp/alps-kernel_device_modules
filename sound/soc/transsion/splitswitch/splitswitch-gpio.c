@@ -3,121 +3,137 @@
  * Copyright (c) 2023 Transsion Inc.
  */
 
-#include <linux/kernel.h>
+#include <linux/gpio.h>
 #include <linux/module.h>
-#include <linux/power_supply.h>
-#include <linux/regmap.h>
-#include <linux/mutex.h>
+#include <linux/of.h>
+#include <linux/of_gpio.h>
 #include <linux/platform_device.h>
 #include <linux/printk.h>
-#include <linux/timer.h>
-#include <linux/delay.h>
-#include <linux/time.h>
-#if IS_ENABLED(CONFIG_TC_CHARGER)
-#endif
-#include <linux/of_gpio.h>
+
+#include "splitswitch-gpio.h"
+
+/* tran_typec_type in the tran-audio-controller node */
+#define TRAN_TYPEC_DIO1520	3
 
 struct splitswitch_gpio_priv {
+	/* Swaps the microphone and ground contacts (SBU1/SBU2). */
 	int mic_gnd_switch_dio1520;
+	/* Routes D+/D- to the codec when high and to USB when low. */
 	int audio_usb_switch_dio32020;
+	bool ready;
 };
 
-struct splitswitch_gpio_priv g_splitswitch_gpio_data = {
-	.mic_gnd_switch_dio1520 = -1,
-	.audio_usb_switch_dio32020 = -1,
-};
+static struct splitswitch_gpio_priv g_splitswitch_gpio_data;
 
-enum g_splitswitch_gpio_status {
-	ANA_TYPEC_PLUG_OUT,
-	ANA_TYPEC_PLUG_IN,
-	ANA_TYPEC_ACCDET_CHECK_0,
-	ANA_TYPEC_ACCDET_CHECK_1,
-	ANA_TYPEC_NO_MIC,
-};
-
-void tran_gpio_set_for_dio1520(int cmd)
+bool tran_splitswitch_support(void)
 {
-	switch (cmd) {
-	case ANA_TYPEC_PLUG_IN:
-		gpio_set_value(g_splitswitch_gpio_data.audio_usb_switch_dio32020, 1);
-		break;
-	case ANA_TYPEC_PLUG_OUT:
-		gpio_set_value(g_splitswitch_gpio_data.mic_gnd_switch_dio1520, 0);
-		gpio_set_value(g_splitswitch_gpio_data.audio_usb_switch_dio32020, 0);
-		break;
-	case ANA_TYPEC_ACCDET_CHECK_0:
-		gpio_set_value(g_splitswitch_gpio_data.mic_gnd_switch_dio1520, 0);
-		break;
-	case ANA_TYPEC_ACCDET_CHECK_1:
-		gpio_set_value(g_splitswitch_gpio_data.mic_gnd_switch_dio1520, 1);
-		break;
-	case ANA_TYPEC_NO_MIC:
-		gpio_set_value(g_splitswitch_gpio_data.mic_gnd_switch_dio1520, 0);
-		break;
-	default:
-		break;
-	}
-	pr_info("%s() cmd=%d, audio_usb_switch_dio32020=%d, mic_gnd_switch_dio1520=%d", __func__, cmd, gpio_get_value(g_splitswitch_gpio_data.audio_usb_switch_dio32020), gpio_get_value(g_splitswitch_gpio_data.mic_gnd_switch_dio1520));
+	/* Pairs with the release in probe so the GPIO numbers are visible. */
+	return smp_load_acquire(&g_splitswitch_gpio_data.ready);
 }
+EXPORT_SYMBOL(tran_splitswitch_support);
 
 void tran_splitswitch_set_gpio(int cmd)
 {
-#if IS_ENABLED(CONFIG_USB_SWITCH_DIO1520)
-	tran_gpio_set_for_dio1520(cmd);
-#endif
+	struct splitswitch_gpio_priv *priv = &g_splitswitch_gpio_data;
+
+	if (!tran_splitswitch_support())
+		return;
+
+	switch (cmd) {
+	case ANA_TYPEC_PLUG_IN:
+		gpio_set_value(priv->audio_usb_switch_dio32020, 1);
+		break;
+	case ANA_TYPEC_PLUG_OUT:
+		gpio_set_value(priv->mic_gnd_switch_dio1520, 0);
+		gpio_set_value(priv->audio_usb_switch_dio32020, 0);
+		break;
+	case ANA_TYPEC_ACCDET_CHECK_0:
+	case ANA_TYPEC_NO_MIC:
+		gpio_set_value(priv->mic_gnd_switch_dio1520, 0);
+		break;
+	case ANA_TYPEC_ACCDET_CHECK_1:
+		gpio_set_value(priv->mic_gnd_switch_dio1520, 1);
+		break;
+	default:
+		return;
+	}
+
+	pr_info("%s() cmd=%d, audio_usb_switch=%d, mic_gnd_switch=%d\n",
+		__func__, cmd, gpio_get_value(priv->audio_usb_switch_dio32020),
+		gpio_get_value(priv->mic_gnd_switch_dio1520));
 }
 EXPORT_SYMBOL(tran_splitswitch_set_gpio);
 
-static int sliptswitch_gpio_probe(struct platform_device *pdev)
+static int splitswitch_request_gpio(struct device *dev, struct device_node *np,
+				    const char *name)
 {
-	pr_info("%s() enter", __func__);
-	struct device_node *np = of_find_compatible_node(NULL, NULL, "transsion,sliptswitch-gpio-audioswitch");
-	if (np) {
-#if IS_ENABLED(CONFIG_USB_SWITCH_DIO1520)
-		g_splitswitch_gpio_data.audio_usb_switch_dio32020 = of_get_named_gpio(np, "audio_usb_switch_dio32020", 0);
-		g_splitswitch_gpio_data.mic_gnd_switch_dio1520 = of_get_named_gpio(np, "mic_gnd_switch_dio1520", 0);
-		pr_info("%s() audio_usb_switch_dio32020=%d, mic_gnd_switch_dio1520=%d", __func__, g_splitswitch_gpio_data.audio_usb_switch_dio32020, g_splitswitch_gpio_data.mic_gnd_switch_dio1520);
-#endif
-	}
+	int gpio, ret;
 
-	return 0;
+	gpio = of_get_named_gpio(np, name, 0);
+	if (gpio < 0)
+		return dev_err_probe(dev, gpio, "failed to get %s\n", name);
+
+	/* gpiolib ignores writes to a line that is not an output. */
+	ret = devm_gpio_request_one(dev, gpio, GPIOF_OUT_INIT_LOW, name);
+	if (ret)
+		return dev_err_probe(dev, ret, "failed to request %s\n", name);
+
+	return gpio;
 }
 
-static void sliptswitch_gpio_remove(struct platform_device *pdev)
+static int sliptswitch_gpio_probe(struct platform_device *pdev)
 {
+	struct splitswitch_gpio_priv *priv = &g_splitswitch_gpio_data;
+	struct device *dev = &pdev->dev;
+	struct device_node *np;
+	u32 type = 0;
+	int ret = 0;
+
+	/* The switch type and GPIOs live in the audio controller node. */
+	np = of_find_compatible_node(NULL, NULL, "tran-audio-controller");
+	if (!np)
+		return -ENODEV;
+
+	if (of_property_read_u32(np, "tran_typec_type", &type) ||
+	    type != TRAN_TYPEC_DIO1520) {
+		dev_info(dev, "no DIO1520 switch, tran_typec_type=%u\n", type);
+		goto out;
+	}
+
+	ret = splitswitch_request_gpio(dev, np, "audio_usb_switch_dio32020");
+	if (ret < 0)
+		goto out;
+	priv->audio_usb_switch_dio32020 = ret;
+
+	ret = splitswitch_request_gpio(dev, np, "mic_gnd_switch_dio1520");
+	if (ret < 0)
+		goto out;
+	priv->mic_gnd_switch_dio1520 = ret;
+
+	/* Pairs with the acquire in tran_splitswitch_support(). */
+	smp_store_release(&priv->ready, true);
+	ret = 0;
+out:
+	of_node_put(np);
+	return ret;
 }
 
 static const struct of_device_id sliptswitch_gpio_match[] = {
 	{ .compatible = "transsion,sliptswitch-gpio-audioswitch", },
 	{ },
 };
+MODULE_DEVICE_TABLE(of, sliptswitch_gpio_match);
 
 static struct platform_driver sliptswitch_gpio_driver = {
 	.probe = sliptswitch_gpio_probe,
-	.remove = sliptswitch_gpio_remove,
 	.driver = {
 		.name = "sliptswitch_gpio",
-		.owner = THIS_MODULE,
 		.of_match_table = sliptswitch_gpio_match,
+		/* Consumers cannot cope with the GPIOs going away. */
+		.suppress_bind_attrs = true,
 	},
 };
-
-static int __init sliptswitch_gpio_init(void)
-{
-	int ret = 0;
-	ret = platform_driver_register(&sliptswitch_gpio_driver);
-	if (ret)
-		pr_info("sliptswitch_gpio_driver driver register error %d", ret);
-	return ret;
-}
-
-static void __exit sliptswitch_gpio_exit(void)
-{
-	platform_driver_unregister(&sliptswitch_gpio_driver);
-}
-
-module_init(sliptswitch_gpio_init);
-module_exit(sliptswitch_gpio_exit);
+module_platform_driver(sliptswitch_gpio_driver);
 
 MODULE_DESCRIPTION("SLIPTSWITCH GPIO Driver");
 MODULE_AUTHOR("transsion.com");

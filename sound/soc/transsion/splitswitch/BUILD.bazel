@@ -21,4 +21,6 @@ define_mgk_ddk_ko(
     srcs = [
         "splitswitch-gpio.c",
     ],
+    hdrs = ["splitswitch-gpio.h"],
+    includes = ["."],
 )
