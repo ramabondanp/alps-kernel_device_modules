@@ -327,6 +327,12 @@ static void disp_c3d_write_3dlut_sram(struct mtk_ddp_comp *comp,
 				sram_offset += 4) {
 			write_value = cfg[sram_offset/4];
 
+			/* The address is constant, so it needs no reuse slot. */
+			if (c3d_data->data->sram_addr_per_word)
+				cmdq_pkt_write_value_addr(handle,
+					comp->regs_pa + C3D_SRAM_RW_IF_0,
+					sram_offset, ~0);
+
 			// use cmdq reuse to save time
 			cmdq_pkt_write_value_addr_reuse(handle, comp->regs_pa + C3D_SRAM_RW_IF_1,
 				write_value, ~0, &reuse[sram_offset/4 + 1]);
@@ -1345,6 +1351,7 @@ static const struct mtk_disp_c3d_data mt6895_c3d_driver_data = {
 	.def_bin_num = 17,
 	.def_sram_start_addr = 0,
 	.def_sram_end_addr = 19648,
+	.sram_addr_per_word = true,
 };
 
 static const struct mtk_disp_c3d_data mt6879_c3d_driver_data = {

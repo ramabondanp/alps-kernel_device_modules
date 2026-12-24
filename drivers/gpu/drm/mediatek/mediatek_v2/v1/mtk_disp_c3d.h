@@ -58,6 +58,7 @@ struct mtk_disp_c3d_data {
 	int def_bin_num;
 	int def_sram_start_addr;
 	int def_sram_end_addr;
+	bool sram_addr_per_word;
 };
 
 struct mtk_disp_c3d_tile_overhead {
