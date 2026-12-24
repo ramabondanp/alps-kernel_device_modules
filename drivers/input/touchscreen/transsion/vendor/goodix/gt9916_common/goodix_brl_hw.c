@@ -282,19 +282,28 @@ int brl_resume(struct goodix_ts_core *cd)
  *fp              cmd1  bit4-bit5   (0 enable,1 disable)
  */
 #define GOODIX_GESTURE_CMD	0xA6
-int brl_gesture(struct goodix_ts_core *cd, int gesture_type)
+#define GOODIX_GESTURE_LETTER_OFF	0x1f
+#define GOODIX_GESTURE_DOUBLE_TAP_OFF	0x80
+#define GOODIX_GESTURE_MUSIC_OFF	0x0f
+#define GOODIX_GESTURE_CLICK_OFF	0x30
+int brl_gesture(struct goodix_ts_core *cd, int gesture_types)
 {
     struct goodix_ts_cmd cmd;
 
     memset(&cmd, 0, sizeof(cmd));
     cmd.cmd = GOODIX_GESTURE_CMD;
     cmd.len = 6;
-    cmd.data[0] = 0x00;
-    cmd.data[1] = 0x00;
-    cmd.data[2] = 0xac;
-    cmd.data[3] = 0x00;
-    (void)gesture_type;
-    ts_info("single_double_finger");
+    if (!(gesture_types & GESTURE_LETTER_BIT))
+        cmd.data[0] |= GOODIX_GESTURE_LETTER_OFF;
+    if (!(gesture_types & GESTURE_DOUBLE_TAP_BIT))
+        cmd.data[0] |= GOODIX_GESTURE_DOUBLE_TAP_OFF;
+    if (!(gesture_types & GESTURE_MUSIC_BIT))
+        cmd.data[1] |= GOODIX_GESTURE_MUSIC_OFF;
+    /* These bits cover both single tap and FOD. */
+    if (!(gesture_types & (GESTURE_SINGLE_TAP_BIT | GESTURE_FOD_PRESS_BIT)))
+        cmd.data[1] |= GOODIX_GESTURE_CLICK_OFF;
+    ts_info("gesture types 0x%02x, disable mask %02x %02x", gesture_types,
+            cmd.data[0], cmd.data[1]);
     if (cd->hw_ops->send_cmd(cd, &cmd))
         ts_err("failed send gesture cmd");
 

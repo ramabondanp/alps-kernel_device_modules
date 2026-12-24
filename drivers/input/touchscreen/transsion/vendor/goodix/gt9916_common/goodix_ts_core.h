@@ -406,7 +406,7 @@ struct goodix_ts_hw_ops {
     int (*power_on)(struct goodix_ts_core *cd, bool on);
     int (*resume)(struct goodix_ts_core *cd);
     int (*suspend)(struct goodix_ts_core *cd);
-    int (*gesture)(struct goodix_ts_core *cd, int gesture_type);
+    int (*gesture)(struct goodix_ts_core *cd, int gesture_types);
     int (*reset)(struct goodix_ts_core *cd, int delay_ms);
     int (*irq_enable)(struct goodix_ts_core *cd, bool enable);
     int (*read)(struct goodix_ts_core *cd, unsigned int addr,
@@ -664,6 +664,13 @@ extern int g_fp_flag;
 #define GESTURE_SINGLECLICK                 0x4c
 #define GESTURE_FOD_DOWN                    0x46
 #define GESTURE_FOD_UP                      0x55
+
+/* Gesture types passed to hw_ops->gesture() */
+#define GESTURE_DOUBLE_TAP_BIT		BIT(0)
+#define GESTURE_SINGLE_TAP_BIT		BIT(1)
+#define GESTURE_FOD_PRESS_BIT		BIT(2)
+#define GESTURE_LETTER_BIT		BIT(3)
+#define GESTURE_MUSIC_BIT		BIT(4)
 
 extern struct tran_ts_controller goodix_controller;
 int gesture_module_init(void);

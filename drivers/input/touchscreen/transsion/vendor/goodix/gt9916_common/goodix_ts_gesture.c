@@ -18,12 +18,6 @@
 #include <linux/uaccess.h>
 #include "goodix_ts_core.h"
 
-#define GESTURE_DOUBLE_TAP_BIT		BIT(0)
-#define GESTURE_SINGLE_TAP_BIT		BIT(1)
-#define GESTURE_FOD_PRESS_BIT		BIT(2)
-#define GESTURE_LETTER_BIT		BIT(3)
-#define GESTURE_MUSIC_BIT		BIT(4)
-
 struct gesture_module {
 	atomic_t registered;
 	bool irq_wake_enabled;
@@ -261,7 +255,7 @@ static int gsx_gesture_ist(struct goodix_ts_core *cd,
 	return EVT_CANCEL_IRQEVT;
 
 re_send_ges_cmd:
-	if (hw_ops->gesture(cd, 0))
+	if (hw_ops->gesture(cd, types))
 		ts_info("warning: failed re_send gesture cmd");
 
 	/* Stock clears the event on the invalid/error path too. */
@@ -282,7 +276,7 @@ static int gsx_gesture_before_suspend(struct goodix_ts_core *cd,
 	if (!types)
 		return EVT_CONTINUE;
 
-	ret = hw_ops->gesture(cd, 0);
+	ret = hw_ops->gesture(cd, types);
 	if (ret)
 		ts_err("failed enter gesture mode");
 	else
