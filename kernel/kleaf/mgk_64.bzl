@@ -1690,6 +1690,7 @@ mgk_64_kleaf_platform_modules = {
     "//kernel_device_modules-{}/sound/soc/transsion/elliptic:elliptic-ultrasound".format(kernel_version): "mt6895",
     "//kernel_device_modules-{}/sound/soc/transsion/tran_audio_control:tran_audio_control".format(kernel_version): "mt6895",
     "//kernel_device_modules-{}/sound/soc/transsion/splitswitch:splitswitch-gpio".format(kernel_version): "mt6895",
+    "//kernel_device_modules-{}/sound/soc/transsion/tran_audio_typec:tran_audio_typec".format(kernel_version): "mt6895",
     "//kernel_device_modules-{}/drivers/misc/hiber:hiber".format(kernel_version): "mt6895",
 
     "//kernel_device_modules-{}/sound/soc/codecs:snd-soc-mt6366".format(kernel_version): "mt6789",

@@ -29,6 +29,7 @@ _x6871_board_modules = {
     "//kernel_device_modules-{}/drivers/power/supply:tc_port_corrosion_prevention".format(kernel_version): True,
     "//kernel_device_modules-{}/sound/soc/transsion/fs1599:snd-soc-fs1599".format(kernel_version): True,
     "//kernel_device_modules-{}/sound/soc/transsion/splitswitch:splitswitch-gpio".format(kernel_version): True,
+    "//kernel_device_modules-{}/sound/soc/transsion/tran_audio_typec:tran_audio_typec".format(kernel_version): True,
 }
 
 x6871_runtime_modules = {}
