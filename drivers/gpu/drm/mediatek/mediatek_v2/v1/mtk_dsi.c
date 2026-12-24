@@ -15160,6 +15160,7 @@ static const struct mtk_dsi_driver_data mt6895_dsi_driver_data = {
 	.sram_unit = 18,
 	.max_vfp = 0xffe,
 	.mmclk_by_datarate = mtk_dsi_set_mmclk_by_datarate_V2,
+	.vm_rgb_time_interval = true,
 };
 
 static const struct mtk_dsi_driver_data mt6886_dsi_driver_data = {
