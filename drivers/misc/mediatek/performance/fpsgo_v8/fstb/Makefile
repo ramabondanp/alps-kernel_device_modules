@@ -11,7 +11,7 @@
 # GNU General Public License for more details.
 #
 
-obj-y += fstb.o
+obj-y += fstb.o fstb_cap.o
 
 MTK_TOP = $(DEVICE_MODULES_PATH)/drivers/misc/mediatek/
 

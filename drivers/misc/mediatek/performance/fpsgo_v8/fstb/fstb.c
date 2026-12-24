@@ -28,6 +28,7 @@
 #include "../fbt/include/xgf.h"
 #include "fpsgo_sysfs.h"
 #include "fstb.h"
+#include "fstb_cap.h"
 #include "fstb_usedext.h"
 #include "fpsgo_usedext.h"
 #include "fps_composer.h"
@@ -224,6 +225,9 @@ static int fstb_enter_get_target_fps(int pid, unsigned long long bufID, int tgid
 			dfps_ceiling, fstb_max_dep_path_num, fstb_max_dep_task_num,
 			target_fps_margin, &ctrl_fps_tid, &ctrl_fps_flag,
 			cur_queue_end_ts, eara_is_active, detect_mode);
+	else if (!detect_mode)
+		ret = fstb_cap_get_target_fps(pid, bufID, dfps_ceiling,
+			cur_queue_end_ts, eara_is_active);
 	else {
 		ret = -ENOENT;
 		mtk_fstb_dprintk_always("fstb_get_target_fps_fp is NULL\n");
@@ -2025,6 +2029,31 @@ out:
 }
 static KOBJ_ATTR_RW(fstb_debug);
 
+static ssize_t fstb_cap_enable_show(struct kobject *kobj,
+		struct kobj_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "%d\n", fstb_cap_get_enable());
+}
+
+static ssize_t fstb_cap_enable_store(struct kobject *kobj,
+		struct kobj_attribute *attr, const char *buf, size_t count)
+{
+	bool enable;
+	int ret;
+
+	ret = kstrtobool(buf, &enable);
+	if (ret)
+		return ret;
+
+	mutex_lock(&fstb_ko_lock);
+	fstb_cap_set_enable(enable);
+	fstb_cap_reset();
+	mutex_unlock(&fstb_ko_lock);
+
+	return count;
+}
+static KOBJ_ATTR_RW(fstb_cap_enable);
+
 static ssize_t fpsgo_status_show(struct kobject *kobj,
 		struct kobj_attribute *attr,
 		char *buf)
@@ -2463,6 +2492,8 @@ int mtk_fstb_init(void)
 		fpsgo_sysfs_create_file(fstb_kobj,
 				&kobj_attr_fstb_debug);
 		fpsgo_sysfs_create_file(fstb_kobj,
+				&kobj_attr_fstb_cap_enable);
+		fpsgo_sysfs_create_file(fstb_kobj,
 				&kobj_attr_fstb_tune_quantile);
 		fpsgo_sysfs_create_file(fstb_kobj,
 				&kobj_attr_fstb_no_r_timer_enable);
@@ -2505,6 +2536,8 @@ int __exit mtk_fstb_exit(void)
 			&kobj_attr_fpsgo_status);
 	fpsgo_sysfs_remove_file(fstb_kobj,
 			&kobj_attr_fstb_debug);
+	fpsgo_sysfs_remove_file(fstb_kobj,
+			&kobj_attr_fstb_cap_enable);
 	fpsgo_sysfs_remove_file(fstb_kobj,
 			&kobj_attr_fstb_tune_quantile);
 	fpsgo_sysfs_remove_file(fstb_kobj,
