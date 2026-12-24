@@ -25,6 +25,7 @@
 #include <mt-plat/fpsgo_common.h>
 #include "fpsgo_frame_info.h"
 #include "xgf.h"
+#include "xgf_union.h"
 #include "fpsgo_base.h"
 #include "fpsgo_sysfs.h"
 #include "fpsgo_usedext.h"
@@ -1025,6 +1026,7 @@ static void xgf_enter_delete_render_info(int pid, unsigned long long bufID)
 {
 	if (xgf_delete_render_info_fp)
 		xgf_delete_render_info_fp(pid, bufID);
+	xgf_union_delete(pid, bufID);
 }
 
 static void xgf_reset_render(struct xgf_render_if *iter)
@@ -1278,6 +1280,31 @@ param_err:
 	return -EINVAL;
 }
 
+static int xgf_estimate_union(struct xgf_render_if *render,
+	const int *spid_list, int spid_list_num,
+	int *dep_list, int *dep_list_num, int max_dep_list_num,
+	unsigned long long *raw_t_cpu, unsigned long long *ema_t_cpu)
+{
+	int extra_tid[4] = { render->spid };
+	struct xgf_union_frame frame = {
+		.pid = render->pid,
+		.bufid = render->bufid,
+		.tgid = render->tgid,
+		.extra_tid = extra_tid,
+		.extra_num = 1,
+		.ema_dividend = xgf_ema_dividend,
+		.start_ts = render->prev_queue_end_ts,
+		.end_ts = render->cur_queue_end_ts,
+	};
+	int i;
+
+	for (i = 0; i < spid_list_num && frame.extra_num < ARRAY_SIZE(extra_tid); i++)
+		extra_tid[frame.extra_num++] = spid_list[i];
+
+	return xgf_union_estimate(&frame, dep_list, dep_list_num,
+				max_dep_list_num, raw_t_cpu, ema_t_cpu);
+}
+
 static int xgf_get_specific_task(struct xgf_render_if *render)
 {
 	int len, ret = 0;
@@ -1445,6 +1472,11 @@ void fpsgo_other2xgf_calculate_dep(int pid, unsigned long long bufID,
 				t_dequeue_start, t_dequeue_end,
 				t_enqueue_start, t_enqueue_end,
 				iter->prev_queue_end_ts, iter->cur_queue_end_ts);
+	/* Callers which bring their own window don't report every frame. */
+	if (ret == -ENOENT && !def_start_ts)
+		ret = xgf_estimate_union(iter, local_spid_list, local_spid_list_num,
+				local_dep_list, &local_dep_list_num, max_local_dep_list_num,
+				&local_raw_t_cpu, &local_ema_t_cpu);
 	fpsgo_systrace_c_fbt(iter->pid, iter->bufid, ret, "xgf_ret");
 	iter->raw_t_cpu = local_raw_t_cpu;
 	iter->ema_t_cpu = local_ema_t_cpu;
@@ -2576,6 +2608,38 @@ out:
 }
 static KOBJ_ATTR_RW(xgf_record_trace_enable);
 
+static ssize_t xgf_union_enable_show(struct kobject *kobj,
+	struct kobj_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "%d\n", xgf_union_get_enable());
+}
+
+static ssize_t xgf_union_enable_store(struct kobject *kobj,
+	struct kobj_attribute *attr, const char *buf, size_t count)
+{
+	bool enable;
+	int ret;
+
+	ret = kstrtobool(buf, &enable);
+	if (ret)
+		return ret;
+
+	ret = xgf_union_set_enable(enable);
+	if (ret)
+		return ret;
+
+	if (!enable) {
+		mutex_lock(&xgf_main_lock);
+		xgf_union_delete_all();
+		mutex_unlock(&xgf_main_lock);
+		/* FBT keeps using the last CPU time of a render otherwise. */
+		fpsgo_clear_running_time();
+	}
+
+	return count;
+}
+static KOBJ_ATTR_RW(xgf_union_enable);
+
 XGF_SYSFS_WRITE_POLICY_CMD_BY_PROCESS(xgf_ema2_enable_by_process, 0, 0, 1);
 static KOBJ_ATTR_WO(xgf_ema2_enable_by_process);
 
@@ -2948,6 +3012,8 @@ EXPORT_SYMBOL(fpsgo_ktf2xgf_fuzz_test_node);
 int __init init_xgf(void)
 {
 	init_xgf_ko();
+	if (xgf_union_init(xgf_tracepoints[2].tp))
+		pr_warn("%s: no built-in CPU time estimator\n", __func__);
 
 	if (!fpsgo_sysfs_create_dir(NULL, "xgf", &xgf_kobj)) {
 		fpsgo_sysfs_create_file(xgf_kobj, &kobj_attr_xgf_cfg_spid);
@@ -2965,6 +3031,7 @@ int __init init_xgf(void)
 		fpsgo_sysfs_create_file(xgf_kobj, &kobj_attr_xgf_policy_cmd);
 		fpsgo_sysfs_create_file(xgf_kobj, &kobj_attr_xgf_force_set_perf_min);
 		fpsgo_sysfs_create_file(xgf_kobj, &kobj_attr_xgf_record_trace_enable);
+		fpsgo_sysfs_create_file(xgf_kobj, &kobj_attr_xgf_union_enable);
 		fpsgo_sysfs_create_file(xgf_kobj, &kobj_attr_xgf_calculate_dep_enable_by_process);
 		fpsgo_sysfs_create_file(xgf_kobj, &kobj_attr_xgf_calculate_dep_enable_by_render);
 		fpsgo_sysfs_create_file(xgf_kobj, &kobj_attr_xgf_extra_sub_by_process);
@@ -2979,6 +3046,10 @@ int __init init_xgf(void)
 
 int __exit exit_xgf(void)
 {
+	xgf_union_exit();
+	mutex_lock(&xgf_main_lock);
+	xgf_union_delete_all();
+	mutex_unlock(&xgf_main_lock);
 	xgf_reset_all_renders();
 	xgff_reset_all_renders();
 
@@ -2999,6 +3070,7 @@ int __exit exit_xgf(void)
 	fpsgo_sysfs_remove_file(xgf_kobj, &kobj_attr_xgf_policy_cmd);
 	fpsgo_sysfs_remove_file(xgf_kobj, &kobj_attr_xgf_force_set_perf_min);
 	fpsgo_sysfs_remove_file(xgf_kobj, &kobj_attr_xgf_record_trace_enable);
+	fpsgo_sysfs_remove_file(xgf_kobj, &kobj_attr_xgf_union_enable);
 	fpsgo_sysfs_remove_file(xgf_kobj, &kobj_attr_xgf_calculate_dep_enable_by_process);
 	fpsgo_sysfs_remove_file(xgf_kobj, &kobj_attr_xgf_calculate_dep_enable_by_render);
 	fpsgo_sysfs_remove_file(xgf_kobj, &kobj_attr_xgf_extra_sub_by_process);

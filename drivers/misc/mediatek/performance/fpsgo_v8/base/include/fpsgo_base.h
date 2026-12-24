@@ -475,6 +475,7 @@ int fpsgo_get_all_render_info(struct hlist_head *arr);
 int fpsgo_get_all_acquire_info(struct hlist_head *arr);
 void fpsgo_main_trace(const char *fmt, ...);
 void fpsgo_clear_uclamp_boost(void);
+void fpsgo_clear_running_time(void);
 void fpsgo_del_linger(struct render_info *thr);
 int fpsgo_base_is_finished(struct render_info *thr);
 int fpsgo_update_swap_buffer(int pid);

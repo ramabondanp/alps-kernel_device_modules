@@ -1506,6 +1506,27 @@ void fpsgo_clear_uclamp_boost(void)
 	fpsgo_render_tree_unlock(__func__);
 }
 
+/* Stop boosting every render until its CPU time is known again. */
+void fpsgo_clear_running_time(void)
+{
+	struct render_info *iter;
+	struct rb_node *n;
+
+	fpsgo_render_tree_lock(__func__);
+
+	for (n = rb_first(&render_pid_tree); n; n = rb_next(n)) {
+		iter = rb_entry(n, struct render_info, render_key_node);
+
+		fpsgo_thread_lock(&iter->thr_mlock);
+		iter->raw_runtime = 0;
+		iter->running_time = 0;
+		fpsgo_stop_boost_by_render(iter);
+		fpsgo_thread_unlock(&iter->thr_mlock);
+	}
+
+	fpsgo_render_tree_unlock(__func__);
+}
+
 void fpsgo_clear(void)
 {
 	int i;

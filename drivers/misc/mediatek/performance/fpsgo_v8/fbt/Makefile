@@ -26,6 +26,7 @@ obj-y += platform/$(MTK_PLATFORM)/fbt_cpu_platform.o
 obj-y += \
 	src/fbt_cpu.o \
 	src/xgf.o \
+	src/xgf_union.o \
 	src/mini_top.o
 
 ccflags-y += \
