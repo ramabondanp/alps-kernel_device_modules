@@ -1646,7 +1646,7 @@ static int mt_rcv_event(struct snd_soc_dapm_widget *w,
 			regmap_update_bits(priv->regmap,
 					   MT6368_AUDDEC_ANA_CON0,
 					   RG_AUDDACLPWRUP_VAUDP32_MASK_SFT |
-					   RG_AUD_DAC_PWR_UP_VA32_MASK_SFT,
+					   RG_AUD_DAC_PWL_UP_VA32_MASK_SFT,
 					   0x0);
 		else if (priv->mux_select[MUX_RCV] == RCV_MUX_PLAYBACK_R_DAC)
 			regmap_update_bits(priv->regmap,
