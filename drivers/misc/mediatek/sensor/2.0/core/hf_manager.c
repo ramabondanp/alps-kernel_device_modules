@@ -2354,6 +2354,10 @@ static int hf_manager_proc_show_manager(struct seq_file *m, void *v)
 	seq_puts(m, "**************************************************\n");
 	mutex_lock(&core->manager_lock);
 	debug_buffer = kzalloc(debug_len, GFP_KERNEL);
+	if (!debug_buffer) {
+		mutex_unlock(&core->manager_lock);
+		return -ENOMEM;
+	}
 	list_for_each_entry(manager, &core->manager_list, list) {
 		device = READ_ONCE(manager->hf_dev);
 		if (!device || !device->support_list || !device->debug)
@@ -2378,6 +2382,7 @@ static int hf_manager_proc_show_sensor(struct seq_file *m, void *v,
 	struct hf_device *device = NULL;
 	const unsigned int debug_len = 4096;
 	uint8_t *debug_buffer = NULL;
+	int ret = 0;
 
 	seq_puts(m, "**************************************************\n");
 	seq_printf(m, "Debug Host Sensor Type: %u\n", sensor_type);
@@ -2389,6 +2394,10 @@ static int hf_manager_proc_show_sensor(struct seq_file *m, void *v,
 	if (!device || !device->dev_name)
 		goto out;
 	debug_buffer = kzalloc(debug_len, GFP_KERNEL);
+	if (!debug_buffer) {
+		ret = -ENOMEM;
+		goto out;
+	}
 	if (device->debug(device, sensor_type, debug_buffer,
 			debug_len) > 0) {
 		seq_printf(m, "On Host Sub Module: %s\n", device->dev_name);
@@ -2398,7 +2407,7 @@ static int hf_manager_proc_show_sensor(struct seq_file *m, void *v,
 out:
 	mutex_unlock(&core->manager_lock);
 
-	return 0;
+	return ret;
 }
 
 static int hf_manager_proc_show(struct seq_file *m, void *v)
@@ -2406,11 +2415,9 @@ static int hf_manager_proc_show(struct seq_file *m, void *v)
 	uint8_t sensor_type = READ_ONCE(hf_manager_debug_sensor_type);
 
 	if (sensor_type == SENSOR_TYPE_INVALID)
-		hf_manager_proc_show_manager(m, v);
-	else
-		hf_manager_proc_show_sensor(m, v, sensor_type);
+		return hf_manager_proc_show_manager(m, v);
 
-	return 0;
+	return hf_manager_proc_show_sensor(m, v, sensor_type);
 }
 
 static int hf_manager_proc_open(struct inode *inode, struct file *filp)
