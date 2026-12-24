@@ -2347,6 +2347,9 @@ upgrade:
     }
     gesture_module_init();
     cd->init_stage = CORE_INIT_STAGE2;
+    /* The notifier only records a charger seen before this point. */
+    if (charger_flag)
+        brl_charger_detect(cd, 1);
     return 0;
 
 uninit_fw:
