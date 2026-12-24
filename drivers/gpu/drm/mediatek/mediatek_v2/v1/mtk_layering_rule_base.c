@@ -3255,7 +3255,8 @@ static void clear_layer(struct drm_mtk_layering_info *disp_info,
 		for (i = disp_info->layer_num[di] - 1; i >= g_head; i--) {
 			c = &disp_info->input_config[di][i];
 			if (mtk_has_layer_cap(c, MTK_LAYERING_OVL_ONLY) &&
-			    mtk_has_layer_cap(c, MTK_CLIENT_CLEAR_LAYER)) {
+			    mtk_has_layer_cap(c, MTK_CLIENT_CLEAR_LAYER) &&
+			    !c->force_gpu) {
 				top = i;
 				break;
 			}
@@ -4620,7 +4621,7 @@ static void check_is_mml_layer(const int disp_idx,
 
 	for (i = 0; i < disp_info->layer_num[disp_idx]; i++) {
 		c = &disp_info->input_config[disp_idx][i];
-		if (MTK_MML_OVL_LAYER & c->layer_caps) {
+		if ((MTK_MML_OVL_LAYER & c->layer_caps) && !c->force_gpu) {
 			if (mml_multi_layer) {
 				multi_mml_info[mml_cnt] = (disp_info->mml_cfg[disp_idx][i]);
 				if (!output_comp) {
@@ -4717,7 +4718,8 @@ static void check_is_mml_layer(const int disp_idx,
 	for (i = 0; i < disp_info->layer_num[disp_idx]; i++) {
 		if (disp_idx >= 0 && disp_idx < LYE_CRTC)
 			c = &disp_info->input_config[disp_idx][i];
-		if (!(MTK_MML_OVL_LAYER & c->layer_caps) || disp_idx < 0 || disp_idx > LYE_CRTC)
+		if (!(MTK_MML_OVL_LAYER & c->layer_caps) || c->force_gpu ||
+		    disp_idx < 0 || disp_idx > LYE_CRTC)
 			continue;
 
 		mml_info = &disp_info->mml_cfg[disp_idx][i];
