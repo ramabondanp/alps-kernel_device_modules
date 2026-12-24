@@ -57,6 +57,12 @@ module_param(bypass_skip_trans, int, 0644);
 
 extern unsigned int g_mml_mode;
 
+/* Layout used by the X6871 hwcomposer */
+static_assert(sizeof(struct drm_mtk_layer_config) == 0x48);
+static_assert(offsetof(struct drm_mtk_layer_config, force_gpu) == 0x42);
+static_assert(offsetof(struct drm_mtk_layering_info, color_mode) == 0x16c);
+static_assert(sizeof(struct drm_mtk_layering_info) == 0x180);
+
 static struct drm_mtk_layering_info layering_info;
 static bool g_hrt_valid;
 #ifdef HRT_UT_DEBUG
@@ -501,7 +507,7 @@ static void dump_disp_info(struct drm_mtk_layering_info *disp_info,
 	"HRT hrt_num:0x%x/disp_idx:%x/disp_list:%x/mod:%d/dal:%d/addon_scn:(%d, %d, %d)/bd_tb:%d/i:%d\n"
 #define _L_FMT \
 	"L%d->%d/(%d,%d,%d,%d)/(%d,%d,%d,%d)/f0x%x/ds%d/e%d/cap0x%x" \
-	"/compr%d/secure%d/frame:%u/AID:%llu\n"
+	"/compr%d/secure%d/frame:%u/force_gpu:%u/AID:%llu\n"
 
 	layer_info = kzalloc(sizeof(struct drm_mtk_layer_config),
 			GFP_KERNEL);
@@ -534,10 +540,11 @@ static void dump_disp_info(struct drm_mtk_layering_info *disp_info,
 				continue;
 			}
 
-			DDPMSG("HRT D%d/M%d/LN%d/hrt:0x%x/G(%d,%d)/id%u\n", i,
+			DDPMSG("HRT D%d/M%d/LN%d/hrt:0x%x/G(%d,%d)/CM%d/id%u\n", i,
 			       disp_info->disp_mode[i], disp_info->layer_num[i],
 			       disp_info->hrt_num, disp_info->gles_head[i],
-			       disp_info->gles_tail[i], disp_info->hrt_idx);
+			       disp_info->gles_tail[i], disp_info->color_mode[i],
+			       disp_info->hrt_idx);
 
 			for (j = 0; j < disp_info->layer_num[i]; j++) {
 				if (access_ok(&disp_info->input_config[i][j],
@@ -576,6 +583,7 @@ static void dump_disp_info(struct drm_mtk_layering_info *disp_info,
 				       layer_info->compress,
 				       layer_info->secure,
 				       disp_info->frame_idx[i],
+				       layer_info->force_gpu,
 				       layer_info->buffer_alloc_id);
 			}
 		}
@@ -598,11 +606,12 @@ static void dump_disp_info(struct drm_mtk_layering_info *disp_info,
 				continue;
 			}
 
-			DDPINFO("HRT D%d/M%d/LN%d/hrt:0x%x/G(%d,%d)/id%u\n", i,
+			DDPINFO("HRT D%d/M%d/LN%d/hrt:0x%x/G(%d,%d)/CM%d/id%u\n", i,
 				disp_info->disp_mode[i],
 				disp_info->layer_num[i], disp_info->hrt_num,
 				disp_info->gles_head[i],
-				disp_info->gles_tail[i], disp_info->hrt_idx);
+				disp_info->gles_tail[i], disp_info->color_mode[i],
+				disp_info->hrt_idx);
 
 			for (j = 0; j < disp_info->layer_num[i]; j++) {
 				if (access_ok(&disp_info->input_config[i][j],
@@ -641,6 +650,7 @@ static void dump_disp_info(struct drm_mtk_layering_info *disp_info,
 					layer_info->compress,
 					layer_info->secure,
 					disp_info->frame_idx[i],
+					layer_info->force_gpu,
 					layer_info->buffer_alloc_id);
 
 			}
