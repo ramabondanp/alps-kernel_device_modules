@@ -2343,6 +2343,7 @@ bool mtk_drm_cwb_enable(int en,
 
 	cwb_info->funcs = funcs;
 	cwb_info->type = type;
+	WRITE_ONCE(cwb_info->skip_next, false);
 	cwb_info->enable = en;
 	cwb_buffer_idx = 0;
 	cwb_cursor_seq++;

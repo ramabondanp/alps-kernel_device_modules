@@ -905,6 +905,7 @@ struct mtk_cwb_info {
 	struct mtk_rect src_roi;
 	unsigned int count;
 	bool is_sec;
+	bool skip_next;
 
 	unsigned int buf_idx;
 	struct mtk_cwb_buffer_info buffer[CWB_BUFFER_NUM];
@@ -1234,6 +1235,7 @@ struct mtk_drm_crtc {
 	struct task_struct *cwb_task;
 	wait_queue_head_t cwb_wq;
 	atomic_t cwb_task_active;
+	unsigned int display_fps;
 	int last_wb_scn;
 
 	ktime_t pf_time;

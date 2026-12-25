@@ -7962,6 +7962,7 @@ static void mtk_crtc_disp_mode_switch_begin(struct drm_crtc *crtc,
 
 	if (!(mtk_crtc->path_data->is_discrete_path))
 		drm_invoke_fps_chg_callbacks(fps_dst);
+	WRITE_ONCE(mtk_crtc->display_fps, fps_dst);
 
 	/* update framedur_ns for VSYNC report */
 	drm_calc_timestamping_constants(crtc, &crtc->state->mode);
@@ -15765,6 +15766,7 @@ void mtk_drm_crtc_init_para(struct drm_crtc *crtc)
 	invoke_fps = drm_mode_vrefresh(timing);
 
 	drm_invoke_fps_chg_callbacks(invoke_fps);
+	WRITE_ONCE(mtk_crtc->display_fps, invoke_fps);
 	mtk_crtc_attach_ddp_comp(crtc, mtk_crtc->ddp_mode, true);
 
 	if (invoke_fps > 0)
@@ -21864,6 +21866,32 @@ static void mtk_drm_cwb_give_buf(struct drm_crtc *crtc)
 	DDP_MUTEX_UNLOCK(&mtk_crtc->cwb_lock, __func__, __LINE__);
 }
 
+/*
+ * A video mode panel completes a writeback on every refresh, even when the
+ * content is static. Read back every other frame at high refresh rates.
+ * A skipped frame leaves buf_idx alone, so WDMA rewrites the same buffer.
+ */
+static bool mtk_drm_cwb_skip_frame(struct drm_crtc *crtc,
+				   struct mtk_cwb_info *cwb_info)
+{
+	bool skip;
+
+	if (mtk_crtc_is_frame_trigger_mode(crtc))
+		return false;
+
+	switch (READ_ONCE(to_mtk_crtc(crtc)->display_fps)) {
+	case 90:
+	case 120:
+	case 144:
+		skip = READ_ONCE(cwb_info->skip_next);
+		WRITE_ONCE(cwb_info->skip_next, !skip);
+		return skip;
+	default:
+		WRITE_ONCE(cwb_info->skip_next, false);
+		return false;
+	}
+}
+
 static int mtk_drm_cwb_monitor_thread(void *data)
 {
 	int ret = 0;
@@ -21883,7 +21911,8 @@ static int mtk_drm_cwb_monitor_thread(void *data)
 		if (!cwb_info || !cwb_info->enable)
 			continue;
 
-		mtk_drm_cwb_give_buf(crtc);
+		if (!mtk_drm_cwb_skip_frame(crtc, cwb_info))
+			mtk_drm_cwb_give_buf(crtc);
 
 		if (kthread_should_stop())
 			break;
