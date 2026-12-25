@@ -51,7 +51,13 @@ class RuntimeContract(unittest.TestCase):
                     if "mt6895" in socs.split()
                 )
                 self.assertEqual(actual, set(env["DEVICE_MODULES"]["x6871"]))
-                self.assertEqual(len(actual), 413)
+                self.assertEqual(len(actual), 415)
+                device = f"//kernel_device_modules-{env['kernel_version']}"
+                self.assertIn(f"{device}/drivers/misc/mediatek/sched:trans_sched", actual)
+                self.assertIn(
+                    f"{device}/sound/soc/transsion/tran_audio_typec:tran_audio_typec",
+                    actual,
+                )
                 targets = {label.split(":")[-1] for label in actual}
                 self.assertTrue({"scheduler", "mtk_core_ctl", "cpufreq_sugov_ext",
                                  "videogo", "mtk_game", "mtk-vcodec-dec",
