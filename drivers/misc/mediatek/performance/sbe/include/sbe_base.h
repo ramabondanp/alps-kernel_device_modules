@@ -70,6 +70,8 @@ struct sbe_render_info {
 	int frame_count;
 	int frame_cap_count;
 	int dy_compute_rescue;
+	bool skip_loading;
+	bool boost_loading;
 	int affinity_task_mask;
 	int affinity_task_mask_cnt;
 	int calculate_dy_enhance_idx;

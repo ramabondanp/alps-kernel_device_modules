@@ -89,6 +89,7 @@ static int sbe_extra_sub_deque_margin_time;
 static int sbe_dptv2_enable;
 static int sbe_dptv2_status;
 static int sbe_force_bypass_dptv2;
+static int sbe_loading_j_percent = 20;
 static int sbe_loading_threashold_l;
 static int sbe_loading_threashold_m;
 static int sbe_loading_threashold_h;
@@ -162,6 +163,7 @@ module_param(sbe_extra_sub_deque_margin_time, int, 0644);
 module_param(sbe_notify_fpsgo_vir_boost, int, 0644);
 module_param(sbe_dptv2_enable, int, 0644);
 module_param(sbe_force_bypass_dptv2, int, 0644);
+module_param(sbe_loading_j_percent, int, 0644);
 module_param(sbe_loading_threashold_l, int, 0644);
 module_param(sbe_loading_threashold_m, int, 0644);
 module_param(sbe_loading_threashold_h, int, 0644);
@@ -765,6 +767,17 @@ void sbe_notify_ai_frame_hint(int frame_start, int capacity_area, struct sbe_ren
 
 }
 
+static bool sbe_peak_reached(const struct sbe_render_info *thr)
+{
+	int percent = clamp(READ_ONCE(sbe_loading_j_percent), 0, 100);
+	int fps = thr->target_fps > 0 ? thr->target_fps : SBE_DEFAULT_TARGET_FPS;
+
+	if (thr->skip_loading || thr->loading_type == RENDER_LOADING_PEAK)
+		return false;
+
+	return thr->peak_frame_count >= div_s64((s64)fps * percent, 100);
+}
+
 void sbe_do_frame_start(struct sbe_render_info *thr, unsigned long long frameid, unsigned long long ts)
 {
 	if (!thr)
@@ -778,7 +791,7 @@ void sbe_do_frame_start(struct sbe_render_info *thr, unsigned long long frameid,
 
 	sbe_set_per_task_cap(thr);
 
-	if (thr->peak_frame_count >= 15 && thr->loading_type != RENDER_LOADING_PEAK) {
+	if (sbe_peak_reached(thr)) {
 		thr->peak_frame_count = 0;
 		thr->affinity_task_mask = SBE_PREFER_NONE;
 		thr->loading_type = RENDER_LOADING_PEAK;
@@ -1422,11 +1435,13 @@ int sbe_calculate_dy_enhance(struct sbe_render_info *thr)
 	if (max_avg_cap > 0 && max_avg_cap < sbe_loading_threashold_l)
 		l_score++;
 
-	if (thr->is_webfunctor)
+	if (thr->is_webfunctor || thr->boost_loading)
 		h_score += 5;
 
 	//update render loading type
-	if (p_score >= 5)
+	if (thr->skip_loading)
+		thr->loading_type = 0;
+	else if (p_score >= 5)
 		thr->loading_type = RENDER_LOADING_PEAK;
 	else if (h_score >= 5)
 		thr->loading_type = RENDER_LOADING_HIGH;

@@ -1083,7 +1083,8 @@ static int sbe_do_hwui_scrolling_status_policy(int tgid, char *name, unsigned lo
 		 */
 		thr->latest_use_ts = ts;
 		thr->scroll_status = start;
-		//thr->dpt_policy_enable = 1;
+		thr->boost_loading = test_bit(SBE_BOOST_LOADING, &mask);
+		thr->skip_loading = test_bit(SBE_SKIP_LOADING, &mask);
 		thr->dep_self_ctrl = 1;
 		thr->critical_basic_cap = 0;
 		critical_basic_cap = get_sbe_critical_basic_cap();
