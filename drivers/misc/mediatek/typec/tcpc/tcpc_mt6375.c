@@ -11,6 +11,8 @@
 #include <linux/sched/clock.h>
 #include <linux/suspend.h>
 
+#include <drivers/usb/mtu3/mtu3_pd.h>
+
 #include "inc/tcpci.h"
 #include "inc/tcpci_typec.h"
 #include "inc/tcpci_core.h"
@@ -2458,6 +2460,20 @@ static int mt6375_check_revision(struct mt6375_tcpc_data *ddata)
 	return 0;
 }
 
+static void mt6375_bind_usb_pd(struct mt6375_tcpc_data *ddata, bool attach)
+{
+#if IS_ENABLED(CONFIG_USB_POWER_DELIVERY) && \
+	IS_REACHABLE(CONFIG_DEVICE_MODULES_USB_MTU3) && \
+	IS_ENABLED(CONFIG_DEVICE_MODULES_USB_MTU3_DUAL_ROLE)
+	if (attach && (!ddata->desc->name ||
+		       strcmp(ddata->desc->name, "type_c_port0") ||
+		       !of_machine_is_compatible("mediatek,MT6895")))
+		return;
+
+	mtu3_port0_pd_contract(&ddata->tcpc->pd_port.pe_data.explicit_contract, attach);
+#endif
+}
+
 static int mt6375_tcpc_probe(struct platform_device *pdev)
 {
 	int ret;
@@ -2566,6 +2582,7 @@ static int mt6375_tcpc_probe(struct platform_device *pdev)
 		goto err;
 	}
 
+	mt6375_bind_usb_pd(ddata, true);
 	dev_info(ddata->dev, "%s successfully!\n", __func__);
 	return 0;
 err:
@@ -2577,6 +2594,7 @@ static void mt6375_tcpc_remove(struct platform_device *pdev)
 {
 	struct mt6375_tcpc_data *ddata = platform_get_drvdata(pdev);
 
+	mt6375_bind_usb_pd(ddata, false);
 	disable_irq(ddata->irq);
 	device_init_wakeup(ddata->dev, false);
 	cancel_delayed_work_sync(&ddata->vbus_to_cc_dwork);
@@ -2592,6 +2610,7 @@ static void mt6375_tcpc_shutdown(struct platform_device *pdev)
 {
 	struct mt6375_tcpc_data *ddata = platform_get_drvdata(pdev);
 
+	mt6375_bind_usb_pd(ddata, false);
 	disable_irq(ddata->irq);
 	cancel_delayed_work_sync(&ddata->vbus_to_cc_dwork);
 	cancel_delayed_work_sync(&ddata->fod_polling_dwork);

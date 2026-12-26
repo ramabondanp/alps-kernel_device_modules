@@ -12,6 +12,7 @@
 
 #include "mtu3.h"
 #include "mtu3_debug.h"
+#include "mtu3_pd.h"
 #include "mtu3_trace.h"
 
 #define MU3D_EP0_RX_WAIT_WA 1
@@ -38,6 +39,44 @@ static const u8 mtu3_test_packet[53] = {
 	0xfc, 0x7e, 0xbf, 0xdf, 0xef, 0xf7, 0xfb, 0xfd, 0x7e,
 	/* implicit CRC16 then EOP to end */
 };
+
+/*
+ * MTU3 loads before the Type-C controller. Protect the lifetime of its
+ * contract flag without taking the sleeping PD lock in the EP0 handler.
+ */
+static DEFINE_SPINLOCK(port0_pd_lock);
+static const bool *port0_contract;
+
+void mtu3_port0_pd_contract(const bool *contract, bool attach)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&port0_pd_lock, flags);
+	if (attach)
+		port0_contract = contract;
+	else if (port0_contract == contract)
+		port0_contract = NULL;
+	spin_unlock_irqrestore(&port0_pd_lock, flags);
+}
+EXPORT_SYMBOL_GPL(mtu3_port0_pd_contract);
+
+static bool mtu3_pd_config_reply(struct mtu3 *mtu, const struct usb_ctrlrequest *setup)
+{
+	unsigned long flags;
+	bool active;
+
+	if (setup->bRequestType != USB_DIR_IN ||
+	    setup->bRequest != USB_REQ_GET_DESCRIPTOR ||
+	    le16_to_cpu(setup->wValue) >> 8 != USB_DT_CONFIG ||
+	    strcmp(dev_name(mtu->dev), "11201000.usb0"))
+		return false;
+
+	spin_lock_irqsave(&port0_pd_lock, flags);
+	active = port0_contract && READ_ONCE(*port0_contract);
+	spin_unlock_irqrestore(&port0_pd_lock, flags);
+
+	return active;
+}
 
 /* update bmAttributes for usb pd compliance */
 static void set_usb_selfpower(struct mtu3 *mtu, bool selfpower)
@@ -603,6 +642,31 @@ static void ep0_rx_state(struct mtu3 *mtu)
 
 }
 
+/*
+ * Patch only the wire image. Keep the composite configuration and the
+ * request buffer intact, including across short descriptor reads.
+ */
+static void ep0_write_pd_config(struct mtu3_ep *ep, const u8 *src, u32 count)
+{
+	u8 header[ALIGN(USB_DT_CONFIG_SIZE, 4)] __aligned(4);
+	u32 len = min_t(u32, count, sizeof(header));
+
+	if (count < offsetofend(struct usb_config_descriptor, bmAttributes) ||
+	    src[0] != USB_DT_CONFIG_SIZE || src[1] != USB_DT_CONFIG) {
+		ep0_write_fifo(ep, src, count);
+		return;
+	}
+
+	/* Only the last FIFO write may end in a partial word. */
+	memcpy(header, src, len);
+	header[offsetof(struct usb_config_descriptor, bmAttributes)] |= USB_CONFIG_ATT_SELFPOWER;
+	if (len >= USB_DT_CONFIG_SIZE)
+		header[offsetof(struct usb_config_descriptor, bMaxPower)] = 0;
+	ep0_write_fifo(ep, header, len);
+	if (count > len)
+		ep0_write_fifo(ep, src + len, count - len);
+}
+
 /* transmitting to the host (IN) */
 static void ep0_tx_state(struct mtu3 *mtu)
 {
@@ -624,7 +688,9 @@ static void ep0_tx_state(struct mtu3 *mtu)
 	/* load the data */
 	src = (u8 *)req->buf + req->actual;
 	count = min(maxp, req->length - req->actual);
-	if (count)
+	if (count && !req->actual && mtu->pd_config_reply)
+		ep0_write_pd_config(mtu->ep0, src, count);
+	else if (count)
 		ep0_write_fifo(mtu->ep0, src, count);
 
 	dev_dbg(mtu->dev, "%s act=%d, len=%d, cnt=%d, maxp=%d zero=%d\n",
@@ -700,7 +766,10 @@ __acquires(mtu->lock)
 	else if (handled > 0)
 		goto finish;
 
+	/* Composite queues the first packet synchronously from setup(). */
+	mtu->pd_config_reply = mtu3_pd_config_reply(mtu, &setup);
 	handled = forward_to_driver(mtu, &setup);
+	mtu->pd_config_reply = false;
 	if (handled < 0) {
 stall:
 		dev_dbg(mtu->dev, "%s stall (%d)\n", __func__, handled);

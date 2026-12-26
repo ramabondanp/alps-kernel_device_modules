@@ -562,6 +562,7 @@ struct mtu3 {
 
 	unsigned is_gadget_ready:1;
 	unsigned async_callbacks:1;
+	unsigned pd_config_reply:1;
 	unsigned separate_fifo:1;
 	int ep_slot_mode;
 
