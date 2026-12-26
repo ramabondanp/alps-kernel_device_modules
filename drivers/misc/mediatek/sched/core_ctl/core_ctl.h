@@ -73,6 +73,7 @@ enum {
 
 extern void core_ctl_notifier_register(struct notifier_block *n);
 extern void core_ctl_notifier_unregister(struct notifier_block *n);
+extern unsigned int core_ctl_get_policy(void);
 extern int core_ctl_get_min_cpus(unsigned int cid);
 extern int core_ctl_set_min_cpus(unsigned int cid, unsigned int min, int requester, unsigned int have_demand);
 extern int core_ctl_get_max_cpus(unsigned int cid);

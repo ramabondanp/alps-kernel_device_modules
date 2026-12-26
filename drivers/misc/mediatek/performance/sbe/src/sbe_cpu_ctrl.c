@@ -96,6 +96,7 @@ static int sbe_loading_threashold_h;
 static int sbe_affinity_task;
 static int sbe_affinity_task_min_cap;
 static int sbe_affinity_task_low_threshold_cap;
+static int sbe_core_ctl_enable = 1;
 static int sbe_ignore_vip_task_enable;
 static int sbe_ignore_vip_task_status;
 /*For AI jank detection*/
@@ -170,6 +171,7 @@ module_param(sbe_loading_threashold_h, int, 0644);
 module_param(sbe_affinity_task, int, 0644);
 module_param(sbe_affinity_task_min_cap, int, 0644);
 module_param(sbe_affinity_task_low_threshold_cap, int, 0644);
+module_param(sbe_core_ctl_enable, int, 0644);
 module_param(sbe_ignore_vip_task_enable, int, 0644);
 
 static void update_hwui_frame_info(struct sbe_render_info *info,
@@ -228,9 +230,26 @@ int sbe_get_perf(void)
 	return global_ux_blc;
 }
 
+static bool sbe_core_ctl_active(void)
+{
+	return READ_ONCE(sbe_core_ctl_enable) && core_ctl_get_policy();
+}
+
+static void sbe_request_cores(int mask, bool enable)
+{
+	/* Always release prior UX requests, even after a policy change. */
+	if (enable && !sbe_core_ctl_active())
+		return;
+
+	if (mask == SBE_PREFER_M || mask == SBE_PREFER_LM || mask == SBE_PREFER_NONE)
+		core_ctl_set_min_cpus(1, enable ? 3 : 0, UX, enable);
+	if (mask == SBE_PREFER_BIG || mask == SBE_PREFER_NONE)
+		core_ctl_set_min_cpus(2, enable ? 1 : 0, UX, enable);
+}
+
 void sbe_core_ctl_ignore_vip_task(struct sbe_render_info *thr, int ignore_enable)
 {
-	if (sbe_ignore_vip_task_enable) {
+	if (sbe_ignore_vip_task_enable && sbe_core_ctl_active()) {
 		if (ignore_enable) {
 			core_ctl_consider_VIP(0);
 			sbe_ignore_vip_task_status = 1;
@@ -796,10 +815,7 @@ void sbe_do_frame_start(struct sbe_render_info *thr, unsigned long long frameid,
 		thr->affinity_task_mask = SBE_PREFER_NONE;
 		thr->loading_type = RENDER_LOADING_PEAK;
 		sbe_set_dep_affinity(thr, SBE_PREFER_NONE);
-		core_ctl_set_min_cpus(1/*Cluster 1*/, 3/*3 core*/,
-				3/*UX Scenario*/, 1/*consider UX Scenario*/);
-		core_ctl_set_min_cpus(2/*Cluster 1*/, 1/*1 core*/,
-				3/*UX Scenario*/, 1/*consider UX Scenario*/);
+		sbe_request_cores(SBE_PREFER_NONE, true);
 	}
 
 	sbe_notify_ai_frame_hint(1, -1, thr, frameid);
@@ -1580,19 +1596,7 @@ void sbe_ux_scrolling_start(int type, unsigned long long start_ts, struct sbe_re
 
 	// enable cluster 1
 	if (thr->affinity_task_mask) {
-		if (thr->affinity_task_mask == SBE_PREFER_M
-				|| thr->affinity_task_mask == SBE_PREFER_LM) {
-			core_ctl_set_min_cpus(1/*Cluster 1*/, 3/*3 core*/,
-					3/*UX Scenario*/, 1/*consider UX Scenario*/);
-		} else if (thr->affinity_task_mask == SBE_PREFER_BIG) {
-			core_ctl_set_min_cpus(2/*Cluster 1*/, 1/*1 core*/,
-					3/*UX Scenario*/, 1/*consider UX Scenario*/);
-		} else if (thr->affinity_task_mask == SBE_PREFER_NONE) {
-			core_ctl_set_min_cpus(1/*Cluster 1*/, 3/*3 core*/,
-					3/*UX Scenario*/, 1/*consider UX Scenario*/);
-			core_ctl_set_min_cpus(2/*Cluster 1*/, 1/*1 core*/,
-					3/*UX Scenario*/, 1/*consider UX Scenario*/);
-		}
+		sbe_request_cores(thr->affinity_task_mask, true);
 		//CLEAR BEFORE SET
 		sbe_set_dep_affinity(thr, SBE_PREFER_NONE);
 
@@ -1612,7 +1616,7 @@ void sbe_ux_scrolling_end(struct sbe_render_info *thr)
 {
 	struct ux_scroll_info *scroll_info;
 
-	if (!thr || !sbe_dy_rescue_enable)
+	if (!thr)
 		return;
 
 	//disable cluster 1 -> add device config
@@ -1620,16 +1624,11 @@ void sbe_ux_scrolling_end(struct sbe_render_info *thr)
 		sbe_set_dep_affinity(thr, SBE_PREFER_NONE);
 		sbe_set_affinity_on_scrolling(thr->tgid, SBE_PREFER_NONE);
 		sbe_set_affinity_on_scrolling(thr->pid, SBE_PREFER_NONE);
-		if (thr->affinity_task_mask == SBE_PREFER_M
-				|| thr->affinity_task_mask == SBE_PREFER_LM) {
-			core_ctl_set_min_cpus(1, 0, 3, 0);
-		} else if (thr->affinity_task_mask == SBE_PREFER_BIG) {
-			core_ctl_set_min_cpus(2, 0, 3, 0);
-		} else if (thr->affinity_task_mask == SBE_PREFER_NONE) {
-			core_ctl_set_min_cpus(1, 0, 3, 0);
-			core_ctl_set_min_cpus(2, 0, 3, 0);
-		}
+		sbe_request_cores(thr->affinity_task_mask, false);
 	}
+
+	if (!sbe_dy_rescue_enable)
+		return;
 
 	//reset rescue affnity if needed
 	scroll_info = get_latest_ux_scroll_info(thr);
