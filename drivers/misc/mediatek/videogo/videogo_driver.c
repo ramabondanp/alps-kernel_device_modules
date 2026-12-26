@@ -341,7 +341,10 @@ static int videogo_process_data(int iotype, void *data)
 			info0->caller_pid = init_data->caller_pid;
 			info0->fourcc = init_data->fourcc;
 			info0->oprate = init_data->oprate;
+			info0->oprate_avdvfs = 0;
 			info0->oprate_vgo = 0;
+			info0->in_target_fps = info0->oprate > 0 &&
+					       info0->oprate <= TARGET_FPS;
 
 			if ((init_data->width > 0 && init_data->width < INT_MAX) &&
 				(init_data->height > 0 && init_data->height < INT_MAX)) {
@@ -360,7 +363,7 @@ static int videogo_process_data(int iotype, void *data)
 			list_add(&info0->list, &inst_list[type]);
 
 			alive_count[type]++;
-			if (info0->oprate && info0->oprate <= TARGET_FPS)
+			if (info0->in_target_fps)
 				target_fps_count[type]++;
 			mutex_unlock(&inst_list_mutex[type]);
 
@@ -383,7 +386,7 @@ static int videogo_process_data(int iotype, void *data)
 					info0->inst_type == type) {
 
 					alive_count[type]--;
-					if (TARGET_FPS_CHECKER(info0->oprate_avdvfs, TARGET_FPS, 20))
+					if (info0->in_target_fps)
 						target_fps_count[type]--;
 					list_del(&info0->list);
 					kfree(info0);
@@ -400,24 +403,28 @@ static int videogo_process_data(int iotype, void *data)
 	} else if (iotype == VGO_RECV_RUNNING_UPDATE) {
 		struct inst_data *run_data = (struct inst_data *)data;
 		struct inst_node *target_inst_info = NULL;
+		bool in_target = run_data->oprate >= 0 &&
+				 run_data->oprate <= VGO_ADAPTIVE_FPS_MAX;
 		int type = run_data->inst_type;
+		int count = 0;
 
 		if (type >= 0 && type < MAX_CODEC_TYPE) {
 			mutex_lock(&inst_list_mutex[type]);
-			target_fps_count[type] = 0;
 			list_for_each_entry_safe(info0, tmp, &inst_list[type], list) {
 				if (info0->ctx_id == run_data->ctx_id &&
 					info0->inst_type == run_data->inst_type) {
 					info0->oprate_avdvfs = run_data->oprate;
+					info0->in_target_fps = in_target;
 					memcpy(info0->hw_proc_time, run_data->hw_proc_time,
 						   sizeof(info0->hw_proc_time));
 
 					target_inst_info = info0;
 				}
 
-				if (TARGET_FPS_CHECKER(info0->oprate_avdvfs, TARGET_FPS, 20))
-					target_fps_count[type]++;
+				if (info0->in_target_fps)
+					count++;
 			}
+			target_fps_count[type] = count;
 			mutex_unlock(&inst_list_mutex[type]);
 
 		//struct oprate_data oprate_vgo;

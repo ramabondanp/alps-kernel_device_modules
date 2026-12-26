@@ -16,10 +16,8 @@
 
 #define TARGET_FPS  (60ULL)
 #define FHD_SIZE    (1920*1080)
-#define TARGET_FPS_CHECKER(val0, val1, val2) \
-	(((unsigned long long)(val0) * 10ULL) <= \
-	(((unsigned long long)(val1)) * ((unsigned long long)(val2)) * \
-	((unsigned long long)(10 + ((val2) / 10)))))
+/* SP09 allows 20% headroom only after an adaptive rate update. */
+#define VGO_ADAPTIVE_FPS_MAX (TARGET_FPS * 120 / 100)
 
 extern void mtk_vcodec_vgo_send(int type, void *data);
 extern int videogo_active_fn(void *arg);
@@ -107,6 +105,7 @@ struct inst_node {
 	int height;
 	int hw_proc_time[3];
 	int post_proc_time;
+	bool in_target_fps;
 	struct list_head list;
 };
 
