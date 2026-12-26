@@ -36,6 +36,8 @@
 #include "core_ctl.h"
 
 #define NSEC_PER_HUSEC 100000
+#define SBE_SCROLL_WINDOW_NS (12ULL * NSEC_PER_SEC)
+#define SBE_LONG_SCROLL_100US 8000
 #define SBE_RESCUE_MODE_UNTIL_QUEUE_END 2
 #define RESCUE_MAX_MONITOR_DROP_ARR_SIZE 10
 #define UX_TARGET_DEFAULT_FPS 60
@@ -1325,6 +1327,39 @@ out:
 #endif
 }
 
+static bool sbe_recent_scrolls(struct sbe_render_info *thr, int required)
+{
+	struct ux_scroll_info *scroll;
+	u64 now = sbe_get_time();
+	int count = 0;
+
+	list_for_each_entry(scroll, &thr->scroll_list, queue_list) {
+		if (now - scroll->start_ts <= SBE_SCROLL_WINDOW_NS)
+			count++;
+	}
+
+	return count >= required;
+}
+
+static bool sbe_scroll_jank_peak(const struct ux_scroll_info *scroll, u64 target)
+{
+	int duration = nsec_to_100usec(scroll->dur_ts);
+	int period = nsec_to_100usec(target);
+	u64 expected;
+	int percent;
+
+	if (duration <= SBE_LONG_SCROLL_100US || period <= 0 || scroll->jank_count <= 0)
+		return false;
+
+	/* Count missed deadlines against the frames due during the scroll. */
+	expected = duration / period;
+	if (!expected)
+		return false;
+
+	percent = clamp(READ_ONCE(sbe_loading_j_percent), 0, 100);
+	return div64_u64(100ULL * scroll->jank_count, expected) > percent;
+}
+
 int sbe_calculate_dy_enhance(struct sbe_render_info *thr)
 {
 	struct ux_scroll_info *scroll_info;
@@ -1340,11 +1375,16 @@ int sbe_calculate_dy_enhance(struct sbe_render_info *thr)
 	int result = -1;
 	int scroll_count = 0;
 	unsigned long long rescue_target_time = 0LLU;
-	int h_score = 0;
+	s64 h_score = 0;
 	int l_score = 0;
-	int p_score = 0;
+	s64 p_score = 0;
 	int max_avg_cap = 0;
-	int loading_scroll_limit = scroll_cnt > 0 ? scroll_cnt >> 1 : 1;
+	int history = READ_ONCE(scroll_cnt);
+	int loading_scroll_limit = history > 0 ? history >> 1 : 1;
+	int full_score = history > 1 ? history - 1 : 5;
+	int cap_score = max(full_score - 1, 4);
+	int rescue_score = max(cap_score - 1, 3);
+	int minor_score = max(rescue_score - 1, 2);
 
 	if (!sbe_dy_rescue_enable || !thr || IS_ERR_OR_NULL(&thr->scroll_list))
 		return result;
@@ -1363,11 +1403,13 @@ int sbe_calculate_dy_enhance(struct sbe_render_info *thr)
 
 	scroll_count = get_ux_list_length(&thr->scroll_list);
 
-	if (scroll_count < loading_scroll_limit) {
-		//TODO: scroll not too much to check dynamic rescue, check drop rate and jank rate
-		//if scroll refresh rate do not match target fps, start to increase rescue
+	if (scroll_count < loading_scroll_limit ||
+	    !sbe_recent_scrolls(thr, loading_scroll_limit))
 		return result;
-	}
+
+	/* Scale the decision threshold while the history is filling up. */
+	if (scroll_count > 0 && scroll_count < history)
+		full_score = scroll_count;
 
 	list_for_each_entry (scroll_info, &thr->scroll_list, queue_list) {
 		if (IS_ERR_OR_NULL(&scroll_info->frame_list))
@@ -1389,19 +1431,19 @@ int sbe_calculate_dy_enhance(struct sbe_render_info *thr)
 				rescue_rate = (int)div64_u64(rescue_f * percent,
 						scroll_info->frame_count);
 				if (rescue_rate >= 80 && scroll_info->frame_count > target_fps)
-					p_score += 5;
+					p_score += full_score;
 				else if (rescue_rate >= 10)
-					h_score += 3;
+					h_score += rescue_score;
 				else if (rescue_rate >= 7)
-					h_score += 2;
+					h_score += minor_score;
 				else if (rescue_rate >= 3)
 					h_score++;
 			}
 
 			if (scroll_info->rescue_frame_count >= 20)
-				h_score += 3;
+				h_score += rescue_score;
 			else if (scroll_info->rescue_frame_count >= 10)
-				h_score += 2;
+				h_score += minor_score;
 			else if (scroll_info->rescue_frame_count > 6)
 				h_score++;
 
@@ -1427,14 +1469,15 @@ int sbe_calculate_dy_enhance(struct sbe_render_info *thr)
 				l_score++;
 
 			if (avg_cap >= sbe_loading_threashold_m)
-				h_score += 4;
+				h_score += cap_score;
 
 			if (avg_cap > max_avg_cap)
 				max_avg_cap = avg_cap;
 
-			if (avg_cap >= sbe_loading_threashold_h
-					&& avg_tcpu_time > target_time_100U)
-				p_score += 5;
+			if ((avg_cap >= sbe_loading_threashold_h &&
+			     avg_tcpu_time > target_time_100U) ||
+			    sbe_scroll_jank_peak(scroll_info, target_time))
+				p_score += full_score;
 		}
 	}
 
@@ -1443,7 +1486,7 @@ int sbe_calculate_dy_enhance(struct sbe_render_info *thr)
 	//check rescue enhance
 	if (all_rescue_frame_count > 20 || max_avg_cap >= sbe_loading_threashold_m) {
 		if (last_enhance >= 60)
-			h_score += 2;
+			h_score += minor_score;
 		else if (last_enhance > sbe_loading_threashold_m)
 			h_score++;
 	}
@@ -1452,16 +1495,16 @@ int sbe_calculate_dy_enhance(struct sbe_render_info *thr)
 		l_score++;
 
 	if (thr->is_webfunctor || thr->boost_loading)
-		h_score += 5;
+		h_score += full_score;
 
 	//update render loading type
 	if (thr->skip_loading)
 		thr->loading_type = 0;
-	else if (p_score >= 5)
+	else if (p_score >= full_score)
 		thr->loading_type = RENDER_LOADING_PEAK;
-	else if (h_score >= 5)
+	else if (h_score >= full_score)
 		thr->loading_type = RENDER_LOADING_HIGH;
-	else if (l_score > scroll_cnt) // every time scroll, avg c time less than 80%
+	else if (l_score > history)
 		thr->loading_type = RENDER_LOADING_LOW;
 	else
 		thr->loading_type = RENDER_LOADING_MEDUIM;
@@ -1487,7 +1530,7 @@ int sbe_calculate_dy_enhance(struct sbe_render_info *thr)
 			thr->pid, thr->buffer_id, thr->ux_affinity_task_basic_cap, thr->loading_type);
 
 	// do not compute new rescue
-	if (scroll_cnt > 0 && scroll_count < scroll_cnt)
+	if (history > 0 && scroll_count < history)
 		return result;
 
 	if (thr->dy_compute_rescue
