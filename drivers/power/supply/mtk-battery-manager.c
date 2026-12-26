@@ -1642,7 +1642,10 @@ static void mtk_battery_manager_handler(struct mtk_battery_manager *bm, void *nl
 		gm = bm->gm1;
 	else if (msg->instance_id == 1)
 		gm = bm->gm2;
-	else {
+	else
+		gm = NULL;
+
+	if (gm == NULL) {
 		pr_err("[%s] can not find gm, id:%d cmd:%d\n", __func__, msg->instance_id, msg->cmd);
 		return;
 	}
