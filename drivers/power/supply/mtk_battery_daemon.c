@@ -160,10 +160,15 @@ static size_t fg_custom_setting_size(const struct mtk_battery *gm)
 		sizeof(struct fuel_gauge_custom_data);
 }
 
+static bool fg_data_chunk_valid(const struct afw_data_param *req, size_t len)
+{
+	return req->idx <= len && req->size <= len - req->idx &&
+		req->size <= sizeof(req->input);
+}
+
 static bool fg_data_range_valid(const struct afw_data_param *req, size_t len)
 {
-	return req->total_size == len && req->idx <= len &&
-		req->size <= len - req->idx && req->size <= sizeof(req->input);
+	return req->total_size == len && fg_data_chunk_valid(req, len);
 }
 
 static void fg_daemon_get_custom_setting(struct mtk_battery *gm,
@@ -229,8 +234,7 @@ void fg_daemon_send_data(struct mtk_battery *gm,
 				struct shutdown_data),
 				prcv->total_size, hash);
 			} else {
-				if ((prcv->idx + prcv->size) >
-					sizeof(struct shutdown_data)) {
+				if (!fg_data_chunk_valid(prcv, sizeof(struct shutdown_data))) {
 					bm_err(gm, "size is different %d size %d idx %d\n",
 						(int)sizeof(struct shutdown_data),
 						prcv->size, prcv->idx);
@@ -272,8 +276,7 @@ void fg_daemon_send_data(struct mtk_battery *gm,
 				struct fgd_cmd_daemon_data),
 				prcv->total_size, hash);
 			} else {
-				if ((prcv->idx + prcv->size) >
-					sizeof(struct fgd_cmd_daemon_data)) {
+				if (!fg_data_chunk_valid(prcv, sizeof(gm->daemon_data))) {
 					bm_err(gm, "size is different %d size %d idx %d\n",
 						(int)sizeof(struct fgd_cmd_daemon_data),
 						prcv->size, prcv->idx);
@@ -417,8 +420,7 @@ void fg_daemon_get_data(struct mtk_battery *gm, int cmd,
 		{
 			char *ptr;
 
-			if (prcv->idx + prcv->size >
-				sizeof(struct fuel_gauge_table_custom_data)) {
+			if (!fg_data_chunk_valid(prcv, sizeof(gm->fg_table_cust_data))) {
 				bm_err(gm, "%s size is different %d %d %d\n",
 				__func__,
 				(int)sizeof(
@@ -451,6 +453,13 @@ void fg_daemon_get_data(struct mtk_battery *gm, int cmd,
 		{
 			char *ptr;
 
+			if (!fg_data_chunk_valid(prcv, sizeof(struct ag_center_data_st))) {
+				bm_err(gm, "%s invalid range: size %zu, index %u, chunk %u\n",
+				       __func__, sizeof(struct ag_center_data_st),
+				       prcv->idx, prcv->size);
+				return;
+			}
+
 			if (sizeof(struct ag_center_data_st)
 				!= prcv->total_size) {
 				bm_err(gm, "%s size is different %d %d\n",
@@ -479,8 +488,7 @@ void fg_daemon_get_data(struct mtk_battery *gm, int cmd,
 		{
 			char *ptr;
 
-			if (prcv->idx + prcv->size >
-				sizeof(struct shutdown_data)) {
+			if (!fg_data_chunk_valid(prcv, sizeof(struct shutdown_data))) {
 				bm_err(gm, "%s size is different %d %d %d\n",
 				__func__,
 				(int)sizeof(
@@ -513,6 +521,13 @@ void fg_daemon_get_data(struct mtk_battery *gm, int cmd,
 	case FG_DAEMON_CMD_GET_RL_DATA:
 		{
 			char *ptr;
+
+			if (!fg_data_chunk_valid(prcv, sizeof(struct rl_data_st))) {
+				bm_err(gm, "%s invalid range: size %zu, index %u, chunk %u\n",
+				       __func__, sizeof(struct rl_data_st),
+				       prcv->idx, prcv->size);
+				return;
+			}
 
 			if (sizeof(struct rl_data_st)
 				!= prcv->total_size) {
