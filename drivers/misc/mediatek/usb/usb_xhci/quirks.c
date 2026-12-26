@@ -54,7 +54,12 @@ struct usb_audio_quirk_flags_table {
 	u32 flags;
 };
 
-static struct snd_usb_audio *usb_chip[SNDRV_CARDS];
+static unsigned int uac_ctrl_timeout_ms = 3000;
+module_param(uac_ctrl_timeout_ms, uint, 0644);
+
+/* ALSA publishes intf[0] before connect and calls disconnect before unbind. */
+static DEFINE_SPINLOCK(uac_lock);
+static struct usb_interface *uac_intf[SNDRV_CARDS];
 
 #define DEVICE_FLG(vid, pid, _flags) \
 	{ .id = USB_ID(vid, pid), .flags = (_flags) }
@@ -274,9 +279,13 @@ static void xhci_mtk_usb_format_quirk(struct snd_usb_audio *chip)
 void xhci_mtk_init_snd_quirk(struct snd_usb_audio *chip)
 {
 	const struct usb_audio_quirk_flags_table *p;
+	unsigned long flags;
 
-	if (chip->index >= 0 && chip->index <SNDRV_CARDS)
-		usb_chip[chip->index] = chip;
+	if (chip->index >= 0 && chip->index < SNDRV_CARDS && chip->num_interfaces) {
+		spin_lock_irqsave(&uac_lock, flags);
+		uac_intf[chip->index] = chip->intf[0];
+		spin_unlock_irqrestore(&uac_lock, flags);
+	}
 
 	for (p = mtk_snd_quirk_flags_table; p->id; p++) {
 		if (chip->usb_id == p->id ||
@@ -297,19 +306,67 @@ void xhci_mtk_init_snd_quirk(struct snd_usb_audio *chip)
 
 void xhci_mtk_deinit_snd_quirk(struct snd_usb_audio *chip)
 {
-	if (chip->index >= 0 && chip->index <SNDRV_CARDS)
-		usb_chip[chip->index] = NULL;
+	unsigned long flags;
+
+	if (chip->index < 0 || chip->index >= SNDRV_CARDS)
+		return;
+
+	spin_lock_irqsave(&uac_lock, flags);
+	uac_intf[chip->index] = NULL;
+	spin_unlock_irqrestore(&uac_lock, flags);
+}
+
+static struct usb_interface *xhci_mtk_uac_intf(struct usb_device *udev)
+{
+	int i;
+
+	lockdep_assert_held(&uac_lock);
+	for (i = 0; i < SNDRV_CARDS; i++) {
+		if (uac_intf[i] && interface_to_usbdev(uac_intf[i]) == udev)
+			return uac_intf[i];
+	}
+	return NULL;
 }
 
 static bool xhci_mtk_is_valid_uac_dev(struct usb_device *udev)
 {
-	int i;
+	unsigned long flags;
+	bool found;
 
-	for (i = 0; i < SNDRV_CARDS; i++) {
-		if (usb_chip[i] && usb_chip[i]->dev == udev)
-			return true;
-	}
-	return false;
+	spin_lock_irqsave(&uac_lock, flags);
+	found = xhci_mtk_uac_intf(udev) != NULL;
+	spin_unlock_irqrestore(&uac_lock, flags);
+	return found;
+}
+
+static bool xhci_mtk_uac_track(const struct usb_ctrlrequest *ctrl)
+{
+	if (!ctrl->wValue)
+		return false;
+
+	if (ctrl->bRequest == USB_REQ_SET_INTERFACE)
+		return ctrl->bRequestType == USB_RECIP_INTERFACE;
+
+	return ctrl->bRequest == UAC_SET_CUR &&
+	       (ctrl->bRequestType == (USB_TYPE_CLASS | USB_RECIP_INTERFACE) ||
+		ctrl->bRequestType == (USB_TYPE_CLASS | USB_RECIP_ENDPOINT));
+}
+
+/* Only an accepted unlink can request recovery. Giveback just frees urb_priv. */
+void xhci_mtk_uac_dequeue(struct urb *urb, ktime_t start)
+{
+	unsigned int timeout = READ_ONCE(uac_ctrl_timeout_ms);
+	struct usb_interface *intf;
+	unsigned long flags;
+
+	if (!timeout || ktime_ms_delta(ktime_get(), start) <= timeout)
+		return;
+
+	spin_lock_irqsave(&uac_lock, flags);
+	intf = xhci_mtk_uac_intf(urb->dev);
+	if (intf && READ_ONCE(urb->dev->state) == USB_STATE_CONFIGURED)
+		usb_queue_reset_device(intf);
+	spin_unlock_irqrestore(&uac_lock, flags);
 }
 
 /* update mtk usbcore quirk */
@@ -618,6 +675,12 @@ static void xhci_trace_ep_urb_enqueue(void *data, struct urb *urb)
 			xhci_mtk_usb_clear_packet_size_quirk(urb);
 			/* apply set interface face delay */
 			xhci_mtk_usb_set_interface_quirk(urb);
+
+			if (xhci_mtk_uac_track((const void *)urb->setup_packet)) {
+				struct urb_priv *priv = urb->hcpriv;
+
+				priv->uac_start = ktime_get();
+			}
 		}
 
 		xhci_mtk_usb_set_persist_quirk(urb);
@@ -664,5 +727,8 @@ void xhci_mtk_trace_deinit(struct device *dev)
 	WARN_ON(unregister_trace_xhci_urb_enqueue_(xhci_trace_ep_urb_enqueue, dev));
 	WARN_ON(unregister_trace_xhci_urb_giveback_(xhci_trace_ep_urb_giveback, dev));
 
+	spin_lock_irq(&uac_lock);
+	memset(uac_intf, 0, sizeof(uac_intf));
+	spin_unlock_irq(&uac_lock);
 	xhci_mtk_mbrain_cleanup(dev);
 }

@@ -1765,6 +1765,9 @@ static int xhci_urb_dequeue_(struct usb_hcd *hcd, struct urb *urb, int status)
 		goto err_giveback;
 	}
 
+	if (urb_priv->uac_start)
+		xhci_mtk_uac_dequeue(urb, urb_priv->uac_start);
+
 	i = urb_priv->num_tds_done;
 	if (i < urb_priv->num_tds)
 		xhci_dbg_trace_(xhci, trace_xhci_dbg_cancel_urb,

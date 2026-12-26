@@ -16,6 +16,7 @@
 
 void xhci_mtk_init_snd_quirk(struct snd_usb_audio *chip);
 void xhci_mtk_deinit_snd_quirk(struct snd_usb_audio *chip);
+void xhci_mtk_uac_dequeue(struct urb *urb, ktime_t start);
 void xhci_mtk_apply_quirk(struct usb_device *udev);
 void xhci_mtk_trace_init(struct device *dev);
 void xhci_mtk_trace_deinit(struct device *dev);
