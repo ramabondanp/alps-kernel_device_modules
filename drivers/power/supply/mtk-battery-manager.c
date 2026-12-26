@@ -1724,11 +1724,23 @@ void mtk_bm_netlink_handler(struct sk_buff *skb)
 	void *data;
 	struct nlmsghdr *nlh;
 	struct afw_header *fgd_msg, *fgd_ret_msg;
-	int size = 0;
+	size_t len;
 	static struct mtk_battery_manager *bm;
 
 	if (bm == NULL)
 		bm = get_mtk_battery_manager();
+
+	/*
+	 * fuelgauged rounds nlmsg_len up to a multiple of four without sending
+	 * the padding, so nlmsg_ok() would reject valid log messages. Rely on
+	 * the number of bytes received instead.
+	 */
+	if (skb->len < NLMSG_HDRLEN + AFW_MSG_HEADER_LEN) {
+		pr_warn_once("[%s]short MTKFG netlink packet: %u\n",
+			__func__, skb->len);
+		return;
+	}
+	len = min_t(size_t, skb->len - NLMSG_HDRLEN, sizeof(*fgd_msg));
 
 	nlh = (struct nlmsghdr *)skb->data;
 	seq = nlh->nlmsg_seq;
@@ -1743,30 +1755,20 @@ void mtk_bm_netlink_handler(struct sk_buff *skb)
 		return;
 	}
 
-	size = fgd_msg->ret_data_len + AFW_MSG_HEADER_LEN;
-
-	if (size > (PAGE_SIZE << 1))
-		fgd_ret_msg = vmalloc(size);
-	else {
-		if (in_interrupt())
-			fgd_ret_msg = kmalloc(size, GFP_ATOMIC);
-		else
-			fgd_ret_msg = kmalloc(size, GFP_KERNEL);
+	/*
+	 * The handlers trust the message layout. Pad short requests with
+	 * zeroes, keep log strings terminated and do not let the sender choose
+	 * the size of the reply buffer.
+	 */
+	fgd_msg = kvzalloc(sizeof(*fgd_msg) + 1, GFP_KERNEL);
+	fgd_ret_msg = kvzalloc_obj(*fgd_ret_msg);
+	if (fgd_msg && fgd_ret_msg) {
+		memcpy(fgd_msg, data, len);
+		mtk_battery_manager_handler(bm, fgd_msg, fgd_ret_msg, seq);
 	}
-
-	if (fgd_ret_msg == NULL) {
-		if (size > PAGE_SIZE)
-			fgd_ret_msg = vmalloc(size);
-
-		if (fgd_ret_msg == NULL)
-			return;
-	}
-
-	memset(fgd_ret_msg, 0, size);
-
-	mtk_battery_manager_handler(bm, data, fgd_ret_msg, seq);
 
 	kvfree(fgd_ret_msg);
+	kvfree(fgd_msg);
 
 #ifdef WY_FIX
 	if (fgd_msg->instance_id == 0) {
