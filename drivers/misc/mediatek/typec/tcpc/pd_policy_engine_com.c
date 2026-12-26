@@ -27,7 +27,7 @@ static void pe_idle_reset_data(struct pd_port *pd_port)
 
 	pe_data->pd_prev_connected = false;
 	pe_data->pd_connected = false;
-	pe_data->explicit_contract = false;
+	WRITE_ONCE(pe_data->explicit_contract, false);
 	pe_data->pe_ready = false;
 
 	pd_notify_pe_bist_mode(pd_port, PD_BIST_MODE_DISABLE);
@@ -165,7 +165,7 @@ void pe_power_ready_entry(struct pd_port *pd_port)
 
 	pd_port->state_machine = PE_STATE_MACHINE_NORMAL;
 
-	pe_data->explicit_contract = true;
+	WRITE_ONCE(pe_data->explicit_contract, true);
 	pe_data->during_swap = false;
 
 #if CONFIG_USB_PD_RENEGOTIATION_COUNTER

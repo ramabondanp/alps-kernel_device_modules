@@ -763,7 +763,7 @@ int pd_reset_protocol_layer(struct pd_port *pd_port, bool sop_only)
 
 	pd_notify_pe_reset_protocol(pd_port);
 
-	pe_data->explicit_contract = false;
+	WRITE_ONCE(pe_data->explicit_contract, false);
 	pe_data->during_swap = false;
 	pe_data->cap_counter = 0;
 	pe_data->selected_cap = 0;
@@ -972,7 +972,7 @@ int pd_reset_local_hw(struct pd_port *pd_port)
 	struct tcpc_device __maybe_unused *tcpc = pd_port->tcpc;
 
 	pe_data->pd_connected = false;
-	pe_data->explicit_contract = false;
+	WRITE_ONCE(pe_data->explicit_contract, false);
 	pe_data->pe_ready = false;
 
 	pd_notify_pe_transit_to_default(pd_port);
