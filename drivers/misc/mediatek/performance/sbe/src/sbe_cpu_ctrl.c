@@ -1481,7 +1481,9 @@ int sbe_calculate_dy_enhance(struct sbe_render_info *thr)
 		}
 	}
 
-	last_enhance = thr->sbe_dy_enhance_f > 0 ? thr->sbe_dy_enhance_f : sbe_enhance_f;
+	last_enhance = sbe_enhance_f;
+	if (thr->dy_compute_rescue && thr->sbe_dy_enhance_f > 0)
+		last_enhance = thr->sbe_dy_enhance_f;
 
 	//check rescue enhance
 	if (all_rescue_frame_count > 20 || max_avg_cap >= sbe_loading_threashold_m) {
