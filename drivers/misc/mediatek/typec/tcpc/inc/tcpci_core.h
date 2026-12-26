@@ -388,7 +388,7 @@ struct tcpc_device {
 #endif /* CONFIG_USB_PD_REV30 */
 #if CONFIG_USB_PD_WAIT_BC12
 	uint8_t pd_wait_bc12_count;
-	struct power_supply *chg_psy;
+	bool wait_bc12;
 #endif /* CONFIG_USB_PD_WAIT_BC12 */
 	wait_queue_head_t tx_wait_que;
 	atomic_t tx_pending;

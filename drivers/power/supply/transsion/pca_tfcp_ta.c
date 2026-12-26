@@ -273,8 +273,7 @@ static int pca_tfcp_authenticate_ta(struct tadapter_device *dev,
 		pr_info("already rfc adapter\n");
 	}
 
-	info->det_done = (alias_type != TC_NON_STD) ||
-			 (protocol_done.intval != 0);
+	WRITE_ONCE(info->det_done, alias_type != TC_NON_STD || protocol_done.intval);
 
 	if (!info->is_rfc_ta)
 		return -ENODEV;
@@ -452,7 +451,7 @@ static int pca_tfcp_plug_out_reset(struct tadapter_device *dev)
 	pr_info("%s\n", __func__);
 	pca_tfcp_exit_rfc_mode(info);
 	info->is_rfc_ta = false;
-	info->det_done = false;
+	WRITE_ONCE(info->det_done, false);
 	info->retry_cnt = 0;
 
 	return 0;
@@ -460,13 +459,13 @@ static int pca_tfcp_plug_out_reset(struct tadapter_device *dev)
 
 static int pca_tfcp_get_det_done(struct tadapter_device *dev, bool *det_done)
 {
-	struct pca_tfcp_info *info = tadapter_dev_get_drvdata(dev);
+	/* The class sets device drvdata before publishing the adapter. */
+	struct pca_tfcp_info *info = dev_get_drvdata(&dev->dev);
 
 	if (IS_ERR_OR_NULL(info))
-		return 0;
+		return -ENODEV;
 
-	pr_info("%s: %d\n", __func__, info->det_done);
-	*det_done = info->det_done;
+	*det_done = READ_ONCE(info->det_done);
 	return 0;
 }
 

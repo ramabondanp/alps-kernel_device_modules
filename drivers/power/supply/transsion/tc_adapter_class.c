@@ -99,11 +99,17 @@ EXPORT_SYMBOL(tadapter_dev_plug_out_reset);
 
 int tadapter_dev_get_det_done(struct tadapter_device *tadapter_dev, bool *det_done)
 {
-	if (tadapter_dev != NULL && tadapter_dev->ops != NULL &&
-	    tadapter_dev->ops->get_det_done)
-		return tadapter_dev->ops->get_det_done(tadapter_dev, det_done);
+	int ret = -EOPNOTSUPP;
 
-	return -EOPNOTSUPP;
+	if (!tadapter_dev)
+		return ret;
+
+	/* Keep the provider bound until the detection callback returns. */
+	mutex_lock(&tadapter_dev->ops_lock);
+	if (tadapter_dev->ops && tadapter_dev->ops->get_det_done)
+		ret = tadapter_dev->ops->get_det_done(tadapter_dev, det_done);
+	mutex_unlock(&tadapter_dev->ops_lock);
+	return ret;
 }
 EXPORT_SYMBOL(tadapter_dev_get_det_done);
 
@@ -296,7 +302,9 @@ struct tadapter_device *tadapter_device_register(const char *name,
 		kfree(tadapter_dev);
 		return ERR_PTR(rc);
 	}
+	mutex_lock(&tadapter_dev->ops_lock);
 	tadapter_dev->ops = ops;
+	mutex_unlock(&tadapter_dev->ops_lock);
 	return tadapter_dev;
 }
 EXPORT_SYMBOL(tadapter_device_register);

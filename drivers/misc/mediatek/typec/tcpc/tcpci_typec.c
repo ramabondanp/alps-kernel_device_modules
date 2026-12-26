@@ -1380,35 +1380,6 @@ static inline int typec_handle_pe_idle(struct tcpc_device *tcpc)
 	return 0;
 }
 
-#if CONFIG_USB_PD_WAIT_BC12
-static inline void typec_handle_pd_wait_bc12(struct tcpc_device *tcpc)
-{
-	int ret = 0;
-	uint8_t type = TYPEC_UNATTACHED;
-	union power_supply_propval val = {.intval = 0};
-
-	mutex_lock(&tcpc->access_lock);
-
-	type = tcpc->typec_attach_new;
-	ret = power_supply_get_property(tcpc->chg_psy,
-		POWER_SUPPLY_PROP_USB_TYPE, &val);
-	TYPEC_INFO("type=%d, ret,chg_type=%d,%d, count=%d\n", type,
-		ret, val.intval, tcpc->pd_wait_bc12_count);
-
-	if (type != TYPEC_ATTACHED_SNK && type != TYPEC_ATTACHED_DBGACC_SNK)
-		goto out;
-
-	if ((ret >= 0 && val.intval != POWER_SUPPLY_USB_TYPE_UNKNOWN) ||
-		tcpc->pd_wait_bc12_count >= 20) {
-		__pd_put_cc_attached_event(tcpc, type);
-	} else {
-		tcpc->pd_wait_bc12_count++;
-		tcpc_enable_timer(tcpc, TYPEC_RT_TIMER_PD_WAIT_BC12);
-	}
-out:
-	mutex_unlock(&tcpc->access_lock);
-}
-#endif /* CONFIG_USB_PD_WAIT_BC12 */
 #endif /* CONFIG_USB_POWER_DELIVERY */
 
 static inline int typec_handle_src_reach_vsafe0v(struct tcpc_device *tcpc)
@@ -1481,7 +1452,7 @@ int tcpc_typec_handle_timeout(struct tcpc_device *tcpc, uint32_t timer_id)
 		break;
 #if CONFIG_USB_PD_WAIT_BC12
 	case TYPEC_RT_TIMER_PD_WAIT_BC12:
-		typec_handle_pd_wait_bc12(tcpc);
+		pd_check_cc_attach(tcpc);
 		break;
 #endif /* CONFIG_USB_PD_WAIT_BC12 */
 #endif /* CONFIG_USB_POWER_DELIVERY */

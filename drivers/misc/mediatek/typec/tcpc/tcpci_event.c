@@ -14,6 +14,9 @@
 #include "inc/tcpci.h"
 #include "inc/pd_policy_engine.h"
 #include "inc/pd_dpm_core.h"
+#if CONFIG_USB_PD_WAIT_BC12
+#include "transsion/tc_adapter_class.h"
+#endif
 
 static struct pd_msg *__pd_alloc_msg(struct tcpc_device *tcpc)
 {
@@ -429,7 +432,7 @@ static inline bool __pd_put_pe_event(
 	return __pd_put_free_event(tcpc, &evt);
 }
 
-bool __pd_put_cc_attached_event(
+static bool __pd_put_cc_attached_event(
 		struct tcpc_device *tcpc, uint8_t type)
 {
 	struct pd_event evt = {
@@ -453,39 +456,94 @@ bool __pd_put_cc_attached_event(
 	return __pd_put_free_event(tcpc, &evt);
 }
 
-bool pd_put_cc_attached_event(
-		struct tcpc_device *tcpc, uint8_t type)
+#if CONFIG_USB_PD_WAIT_BC12
+/* One poll per 50 ms. Bound the suspend vote even if TFCP never starts. */
+#define BC12_MAX_POLLS	20
+#define TFCP_MAX_POLLS	40
+
+static bool pd_charger_ready(struct tcpc_device *tcpc)
 {
-	bool ret = false;
-#if IS_ENABLED(CONFIG_USB_POWER_DELIVERY)
-#if CONFIG_USB_PD_WAIT_BC12
-	int rv = 0;
-	union power_supply_propval val = {.intval = 0};
-#endif /* CONFIG_USB_PD_WAIT_BC12 */
-#endif /* CONFIG_USB_POWER_DELIVERY */
+	struct tadapter_device *adapter;
+	union power_supply_propval val;
+	struct power_supply *psy;
+	bool done = true;
+	int ret;
 
-	mutex_lock(&tcpc->access_lock);
+	if (tcpc->pd_wait_bc12_count >= TFCP_MAX_POLLS) {
+		dev_warn_ratelimited(&tcpc->dev, "TFCP detection timed out\n");
+		return true;
+	}
 
-#if IS_ENABLED(CONFIG_USB_POWER_DELIVERY)
-#if CONFIG_USB_PD_WAIT_BC12
-	rv = power_supply_get_property(tcpc->chg_psy,
-		POWER_SUPPLY_PROP_USB_TYPE, &val);
-	if ((type == TYPEC_ATTACHED_SNK || type == TYPEC_ATTACHED_DBGACC_SNK) &&
-		(rv < 0 || val.intval == POWER_SUPPLY_USB_TYPE_UNKNOWN)) {
-		tcpc->pd_wait_bc12_count = 1;
+	if (tcpc->pd_wait_bc12_count < BC12_MAX_POLLS) {
+		psy = power_supply_get_by_name("charger");
+		if (IS_ERR_OR_NULL(psy))
+			return false;
+		ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_USB_TYPE, &val);
+		power_supply_put(psy);
+		if (ret < 0 || val.intval == POWER_SUPPLY_USB_TYPE_UNKNOWN)
+			return false;
+	}
+
+	/* Like SP09, do not require the optional TFCP adapter to be bound. */
+	adapter = get_tadapter_by_name("tfcp_adapter");
+	if (IS_ERR_OR_NULL(adapter))
+		return true;
+	ret = tadapter_dev_get_det_done(adapter, &done);
+	put_device(&adapter->dev);
+	return ret < 0 || done;
+}
+
+static bool pd_defer_cc_attach(struct tcpc_device *tcpc, uint8_t type)
+{
+	lockdep_assert_held(&tcpc->access_lock);
+	if (tcpc->wait_bc12 &&
+	    (type == TYPEC_ATTACHED_SNK || type == TYPEC_ATTACHED_DBGACC_SNK) &&
+	    !pd_charger_ready(tcpc)) {
+		tcpc->pd_wait_bc12_count++;
 		tcpc_enable_timer(tcpc, TYPEC_RT_TIMER_PD_WAIT_BC12);
-		mutex_unlock(&tcpc->access_lock);
-		return ret;
+		return true;
 	}
 	tcpc->pd_wait_bc12_count = 0;
-	tcpc_disable_timer(tcpc, TYPEC_RT_TIMER_PD_WAIT_BC12);
-#endif /* CONFIG_USB_PD_WAIT_BC12 */
-#endif /* CONFIG_USB_POWER_DELIVERY */
+	return false;
+}
 
-	ret = __pd_put_cc_attached_event(tcpc, type);
+void pd_check_cc_attach(struct tcpc_device *tcpc)
+{
+	uint8_t type = tcpc->typec_attach_new;
+	int id = TYPEC_RT_TIMER_PD_WAIT_BC12;
 
+	mutex_lock(&tcpc->access_lock);
+	/* An expired tick may predate a detach and a newly armed timer. */
+	if (!tcpc->pd_wait_bc12_count || tcpc_is_timer_active(tcpc, id, id + 1))
+		goto out;
+	if (type != TYPEC_ATTACHED_SNK && type != TYPEC_ATTACHED_DBGACC_SNK) {
+		tcpc->pd_wait_bc12_count = 0;
+		goto out;
+	}
+	if (!pd_defer_cc_attach(tcpc, type))
+		__pd_put_cc_attached_event(tcpc, type);
+out:
 	mutex_unlock(&tcpc->access_lock);
+}
+#endif
 
+bool pd_put_cc_attached_event(struct tcpc_device *tcpc, uint8_t type)
+{
+	bool ret;
+
+	mutex_lock(&tcpc->access_lock);
+#if CONFIG_USB_PD_WAIT_BC12
+	if (tcpc->pd_wait_bc12_count) {
+		tcpc_disable_timer(tcpc, TYPEC_RT_TIMER_PD_WAIT_BC12);
+		tcpc->pd_wait_bc12_count = 0;
+	}
+	if (pd_defer_cc_attach(tcpc, type)) {
+		mutex_unlock(&tcpc->access_lock);
+		return false;
+	}
+#endif
+	ret = __pd_put_cc_attached_event(tcpc, type);
+	mutex_unlock(&tcpc->access_lock);
 	return ret;
 }
 

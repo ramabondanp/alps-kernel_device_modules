@@ -59,7 +59,9 @@ extern int tcpci_event_init(struct tcpc_device *tcpc);
 extern int tcpci_event_deinit(struct tcpc_device *tcpc);
 extern void pd_event_buf_reset(struct tcpc_device *tcpc);
 
-bool __pd_put_cc_attached_event(struct tcpc_device *tcpc, uint8_t type);
+#if CONFIG_USB_PD_WAIT_BC12
+void pd_check_cc_attach(struct tcpc_device *tcpc);
+#endif
 bool pd_put_cc_attached_event(struct tcpc_device *tcpc, uint8_t type);
 void pd_put_cc_detached_event(struct tcpc_device *tcpc);
 void pd_put_recv_hard_reset_event(struct tcpc_device *tcpc);

@@ -662,14 +662,15 @@ static void tcpc_event_init_work(struct work_struct *work)
 
 	tcpci_lock_typec(tcpc);
 #if CONFIG_USB_PD_WAIT_BC12
-	tcpc->chg_psy = devm_power_supply_get_by_reference(
-		tcpc->dev.parent, "charger");
-	if (IS_ERR_OR_NULL(tcpc->chg_psy)) {
-		tcpci_unlock_typec(tcpc);
-		TCPC_ERR("%s get charger psy fail\n", __func__);
-		return;
+	/* The Transsion charger and TFCP drivers may still be probing. */
+	if (of_device_is_compatible(tcpc->dev.of_node, "mediatek,mt6375-tcpc")) {
+		struct device_node *np;
+
+		np = of_parse_phandle(tcpc->dev.of_node, "charger", 0);
+		tcpc->wait_bc12 = np && of_device_is_compatible(np, "tc_chgtype");
+		of_node_put(np);
 	}
-#endif /* CONFIG_USB_PD_WAIT_BC12 */
+#endif
 	tcpc->pd_inited_flag = 1;
 	pr_info("%s typec attach new = %d\n", __func__, tcpc->typec_attach_new);
 	if (tcpc->typec_attach_new)
