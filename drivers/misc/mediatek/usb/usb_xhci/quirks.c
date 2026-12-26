@@ -43,6 +43,12 @@ module_param(uac_in_max_rate, uint, 0644);
 unsigned int uac_out_max_rate;
 module_param(uac_out_max_rate, uint, 0644);
 
+static unsigned int uac_in_min_rate;
+module_param(uac_in_min_rate, uint, 0644);
+
+static unsigned int uac_out_min_rate;
+module_param(uac_out_min_rate, uint, 0644);
+
 struct usb_audio_quirk_flags_table {
 	u32 id;
 	u32 flags;
@@ -226,37 +232,41 @@ static void xhci_mtk_usb_format_quirk(struct snd_usb_audio *chip)
 	unsigned int out_max_bits = uac_out_max_bits;
 	unsigned int in_max_rate = uac_in_max_rate;
 	unsigned int out_max_rate = uac_out_max_rate;
+	unsigned int in_min_rate = uac_in_min_rate;
+	unsigned int out_min_rate = uac_out_min_rate;
 
-	/* Restrict the playback format to 16 bit for bestechnic device */
 	if (chip->usb_id == USB_ID(0xbe57, 0x0238))
 		out_max_bits = 16;
 
-	/* Restrict the format to 48kHz for audio headset */
-	if (chip->usb_id == USB_ID(0x12d1, 0x3a07)
-			&& le16_to_cpu(chip->dev->descriptor.bcdDevice) == 0x49) {
+	if (chip->usb_id == USB_ID(0x12d1, 0x3a07) &&
+	    le16_to_cpu(chip->dev->descriptor.bcdDevice) == 0x49) {
 		in_max_rate = 48000;
 		out_max_rate = 48000;
 	}
 
-	if (!in_max_bits && !out_max_bits && !in_max_rate && !out_max_rate)
+	/* SP09 limits only capture on this headset. */
+	if (chip->usb_id == USB_ID(0x2a70, 0x1881))
+		in_min_rate = 48000;
+
+	if (!in_max_bits && !out_max_bits && !in_max_rate && !out_max_rate &&
+	    !in_min_rate && !out_min_rate)
 		return;
 
-	/* list all streams */
 	list_for_each_entry(as, &chip->pcm_list, list) {
-		/* Restrict the playback format */
-		if (out_max_bits || out_max_rate) {
-			dev_info(&chip->dev->dev, "Restrict playback format to bit rate %d, sample rate %d\n",
-				out_max_bits, out_max_rate);
+		if (out_max_bits || out_max_rate || out_min_rate) {
+			dev_info(&chip->dev->dev, "Restrict playback to %u bits, %u-%u Hz\n",
+				 out_max_bits, out_min_rate, out_max_rate ?: INT_MAX);
 			subs = &as->substream[SNDRV_PCM_STREAM_PLAYBACK];
-			xhci_mtk_usb_update_format(subs, out_max_bits, 0, out_max_rate, 0);
+			xhci_mtk_usb_update_format(subs, out_max_bits, 0,
+						  out_max_rate ?: INT_MAX, out_min_rate);
 		}
 
-		/* Restrict the capture format */
-		if (in_max_bits || in_max_rate) {
-			dev_info(&chip->dev->dev, "Restrict capture format to bit rate %d, sample rate %d\n",
-				in_max_bits, in_max_rate);
+		if (in_max_bits || in_max_rate || in_min_rate) {
+			dev_info(&chip->dev->dev, "Restrict capture to %u bits, %u-%u Hz\n",
+				 in_max_bits, in_min_rate, in_max_rate ?: INT_MAX);
 			subs = &as->substream[SNDRV_PCM_STREAM_CAPTURE];
-			xhci_mtk_usb_update_format(subs, in_max_bits, 0, in_max_rate, 0);
+			xhci_mtk_usb_update_format(subs, in_max_bits, 0,
+						  in_max_rate ?: INT_MAX, in_min_rate);
 		}
 	}
 }
