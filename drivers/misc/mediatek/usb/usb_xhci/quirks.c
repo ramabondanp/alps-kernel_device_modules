@@ -339,17 +339,46 @@ static bool xhci_mtk_is_valid_uac_dev(struct usb_device *udev)
 	return found;
 }
 
-static bool xhci_mtk_uac_track(const struct usb_ctrlrequest *ctrl)
+/* Composite devices can also send these requests to non-audio functions. */
+static bool xhci_mtk_uac_track(const struct urb *urb)
 {
-	if (!ctrl->wValue)
+	const struct usb_ctrlrequest *ctrl = (const void *)urb->setup_packet;
+	const struct usb_host_config *config = urb->dev->actconfig;
+	u8 index = le16_to_cpu(ctrl->wIndex);
+	bool endpoint;
+	int i, j, k;
+
+	if (!ctrl->wValue || !config)
 		return false;
 
-	if (ctrl->bRequest == USB_REQ_SET_INTERFACE)
-		return ctrl->bRequestType == USB_RECIP_INTERFACE;
+	endpoint = ctrl->bRequestType == (USB_TYPE_CLASS | USB_RECIP_ENDPOINT);
+	if (ctrl->bRequest == USB_REQ_SET_INTERFACE) {
+		if (ctrl->bRequestType != USB_RECIP_INTERFACE)
+			return false;
+	} else if (ctrl->bRequest != UAC_SET_CUR ||
+		   (!endpoint && ctrl->bRequestType != (USB_TYPE_CLASS | USB_RECIP_INTERFACE))) {
+		return false;
+	}
 
-	return ctrl->bRequest == UAC_SET_CUR &&
-	       (ctrl->bRequestType == (USB_TYPE_CLASS | USB_RECIP_INTERFACE) ||
-		ctrl->bRequestType == (USB_TYPE_CLASS | USB_RECIP_ENDPOINT));
+	for (i = 0; i < config->desc.bNumInterfaces; i++) {
+		const struct usb_interface_cache *cache = config->intf_cache[i];
+
+		for (j = 0; j < cache->num_altsetting; j++) {
+			const struct usb_host_interface *alt = &cache->altsetting[j];
+
+			if (alt->desc.bInterfaceClass != USB_CLASS_AUDIO)
+				continue;
+			if (!endpoint) {
+				if (alt->desc.bInterfaceNumber == index)
+					return true;
+				continue;
+			}
+			for (k = 0; k < alt->desc.bNumEndpoints; k++)
+				if (alt->endpoint[k].desc.bEndpointAddress == index)
+					return true;
+		}
+	}
+	return false;
 }
 
 /* Only an accepted unlink can request recovery. Giveback just frees urb_priv. */
@@ -676,7 +705,7 @@ static void xhci_trace_ep_urb_enqueue(void *data, struct urb *urb)
 			/* apply set interface face delay */
 			xhci_mtk_usb_set_interface_quirk(urb);
 
-			if (xhci_mtk_uac_track((const void *)urb->setup_packet)) {
+			if (xhci_mtk_uac_track(urb)) {
 				struct urb_priv *priv = urb->hcpriv;
 
 				priv->uac_start = ktime_get();
