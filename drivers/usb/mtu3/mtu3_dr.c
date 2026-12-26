@@ -838,31 +838,34 @@ static DEVICE_ATTR_RW(phy_prop);
 
 static int parse_hex_values(const char *buf, u32 *values, int num_values)
 {
-	char *input, *token;
+	char *input, *cursor, *token;
+	int ret = 0;
 	int i;
 
 	input = kstrdup(buf, GFP_KERNEL);
 	if (!input)
 		return -ENOMEM;
 
+	/* strsep() advances its argument, so keep input for kfree() */
+	cursor = input;
+
 	// Start parsing the hex values.
 	for (i = 0; i < num_values; i++) {
-		token = strsep(&input, " ");
+		token = strsep(&cursor, " ");
 		if (!token || kstrtouint(token, 16, &values[i])) {
-			kfree(input);
-			return -EINVAL;
+			ret = -EINVAL;
+			goto out;
 		}
 	}
 
 	// Check if there are remaining tokens after the expected number of values
-	token = strsep(&input, " ");
-	if (token) {
-		kfree(input);
-		return -EINVAL;
-	}
+	token = strsep(&cursor, " ");
+	if (token)
+		ret = -EINVAL;
 
+out:
 	kfree(input);
-	return 0;
+	return ret;
 }
 
 static ssize_t gen1_txdeemph_store(struct device *dev,
