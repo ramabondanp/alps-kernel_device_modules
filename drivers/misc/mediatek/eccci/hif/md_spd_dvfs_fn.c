@@ -24,9 +24,7 @@
 #include <linux/pm_qos.h>
 #include <linux/cpufreq.h>
 #include <linux/interconnect.h>
-#if IS_ENABLED(CONFIG_MTK_DVFSRC)
-#include <mt-plat/dvfsrc-exp.h>
-#endif
+#include <linux/soc/mediatek/mtk_dvfsrc_opp.h>
 #include <linux/of.h>
 
 static unsigned int s_cluster_num;
@@ -125,34 +123,27 @@ void mtk_ccci_qos_dram_update(int lvl)
 
 	if (!net_icc_path || !np_node)
 		return;
-	if (curr_lvl != lvl) {
+	if (curr_lvl == lvl)
+		return;
+
+	/* Higher modem levels map to lower required-opps indices. */
+	switch (lvl) {
+	case 0:
+		peak_bw = dvfsrc_get_required_opp_peak_bw(np_node, 1);
+		break;
+	case 1:
+		peak_bw = dvfsrc_get_required_opp_peak_bw(np_node, 0);
+		break;
+	case -1:
+		peak_bw = 0;
+		break;
+	default:
+		return;
+	}
+
+	if (!icc_set_bw(net_icc_path, 0, peak_bw)) {
 		curr_lvl = lvl;
-		switch (lvl) {
-		case 0:
-#if IS_ENABLED(CONFIG_MTK_DVFSRC)
-			peak_bw = dvfsrc_get_required_opp_peak_bw(np_node, 1); /* <<< Note here */
-#else
-			peak_bw = 0;
-#endif
-			icc_set_bw(net_icc_path, 0, peak_bw);
-			pr_info("ccci: spd: dram:0\n");
-			break;
-		case 1:
-#if IS_ENABLED(CONFIG_MTK_DVFSRC)
-			peak_bw = dvfsrc_get_required_opp_peak_bw(np_node, 0); /* <<< Note here */
-#else
-			peak_bw = 0;
-#endif
-			icc_set_bw(net_icc_path, 0, peak_bw);
-			pr_info("ccci: spd: dram: 1\n");
-			break;
-		case -1:
-			icc_set_bw(net_icc_path, 0, 0);
-			pr_info("ccci: spd: dram:-1\n");
-			break;
-		default:
-			break;
-		}
+		pr_info("ccci: spd: dram:%d\n", lvl);
 	}
 }
 
@@ -162,8 +153,11 @@ static void qos_dram_init(struct device *dev)
 	if (!dev)
 		return;
 	net_icc_path = of_icc_get(dev, "icc-mdspd-bw");
-	if (!net_icc_path)
+	if (IS_ERR_OR_NULL(net_icc_path)) {
+		net_icc_path = NULL;
 		pr_info("ccci: spd: Get icc-mdspd-bw path fail\n");
+		return;
+	}
 	np_node = dev->of_node;
 	if (!np_node) {
 		pr_info("ccci: spd: No md driver in dtsi\n");

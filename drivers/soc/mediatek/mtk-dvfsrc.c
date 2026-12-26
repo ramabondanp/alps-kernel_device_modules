@@ -12,6 +12,7 @@
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
 #include <linux/soc/mediatek/mtk_dvfsrc.h>
+#include <linux/soc/mediatek/mtk_dvfsrc_opp.h>
 #include <linux/soc/mediatek/mtk_sip_svc.h>
 #include <dt-bindings/soc/mtk,dvfsrc.h>
 #include <linux/interrupt.h>
