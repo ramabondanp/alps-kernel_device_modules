@@ -17,7 +17,7 @@ static u32 ufsm_pending_cmds(struct ufs_hba *hba)
 	const struct scsi_device *sdev;
 	u32 pending = 0;
 
-	lockdep_assert_held(hba->host->host_lock);
+	lockdep_assert_held(ufs_mtk_host_lock(hba));
 	__shost_for_each_device(sdev, hba->host)
 		pending += sbitmap_weight(&sdev->budget_map);
 
@@ -35,7 +35,7 @@ int ufsm_wait_for_doorbell_clr(struct ufs_hba *hba,
 	ktime_t start;
 
 	ufshcd_hold(hba);
-	spin_lock_irqsave(hba->host->host_lock, flags);
+	spin_lock_irqsave(ufs_mtk_host_lock(hba), flags);
 	/*
 	 * Wait for all the outstanding tasks/transfer requests.
 	 * Verify by checking the doorbell registers are clear.
@@ -56,7 +56,7 @@ int ufsm_wait_for_doorbell_clr(struct ufs_hba *hba,
 			break;
 		}
 
-		spin_unlock_irqrestore(hba->host->host_lock, flags);
+		spin_unlock_irqrestore(ufs_mtk_host_lock(hba), flags);
 		io_schedule_timeout(msecs_to_jiffies(20));
 		if (ktime_to_us(ktime_sub(ktime_get(), start)) >
 		    wait_timeout_us) {
@@ -68,7 +68,7 @@ int ufsm_wait_for_doorbell_clr(struct ufs_hba *hba,
 			 */
 			do_last_check = true;
 		}
-		spin_lock_irqsave(hba->host->host_lock, flags);
+		spin_lock_irqsave(ufs_mtk_host_lock(hba), flags);
 	} while (tm_doorbell || tr_pending);
 
 	if (timeout) {
@@ -78,7 +78,7 @@ int ufsm_wait_for_doorbell_clr(struct ufs_hba *hba,
 		ret = -EBUSY;
 	}
 out:
-	spin_unlock_irqrestore(hba->host->host_lock, flags);
+	spin_unlock_irqrestore(ufs_mtk_host_lock(hba), flags);
 	ufshcd_release(hba);
 	return ret;
 }

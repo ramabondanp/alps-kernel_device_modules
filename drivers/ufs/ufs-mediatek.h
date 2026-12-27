@@ -12,6 +12,7 @@
 #include <linux/of_device.h>
 #include <linux/pm_qos.h>
 #include <linux/spinlock_types.h>
+#include <linux/version.h>
 #include <linux/workqueue.h>
 
 #include <ufs/ufs.h>
@@ -432,6 +433,15 @@ void ufs_mtk_dynamic_clock_scaling(struct ufs_hba *hba, int mode);
 static inline u16 ufshcd_upiu_wlun_to_scsi_wlun(u8 upiu_wlun_id)
 {
 	return (upiu_wlun_id & ~UFS_UPIU_WLUN_ID) | SCSI_W_LUN_BASE;
+}
+
+static inline spinlock_t *ufs_mtk_host_lock(struct ufs_hba *hba)
+{
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 4, 0)
+	return &hba->host->host_lock;
+#else
+	return hba->host->host_lock;
+#endif
 }
 
 static inline const void *ufs_mtk_get_boot_property(struct device_node *np,

@@ -143,7 +143,7 @@ static int ufs_mtk_rpmb_cmd_seq(struct device *dev,
 
 	host = ufshcd_get_variant(hba);
 
-	spin_lock_irqsave(hba->host->host_lock, flags);
+	spin_lock_irqsave(ufs_mtk_host_lock(hba), flags);
 	sdev = host->sdev_rpmb;
 	if (sdev) {
 		ret = scsi_device_get(sdev);
@@ -154,7 +154,7 @@ static int ufs_mtk_rpmb_cmd_seq(struct device *dev,
 	} else {
 		ret = -ENODEV;
 	}
-	spin_unlock_irqrestore(hba->host->host_lock, flags);
+	spin_unlock_irqrestore(ufs_mtk_host_lock(hba), flags);
 	if (ret)
 		return ret;
 
