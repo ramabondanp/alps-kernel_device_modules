@@ -2398,6 +2398,12 @@ static void set_calibration_data_v4(struct lvts_data *lvts_data)
 }
 
 
+/* Each byte is 0x10 plus the sensor input wired to that sensing point. */
+static unsigned int lvts_get_tssel(const struct tc_settings *tc)
+{
+	return tc->tssel ? tc->tssel : 0x13121110;
+}
+
 static void init_controller_v4(struct lvts_data *lvts_data)
 {
 	unsigned int i;
@@ -2407,7 +2413,7 @@ static void init_controller_v4(struct lvts_data *lvts_data)
 		base = GET_BASE_ADDR(i);
 
 		lvts_write_device(lvts_data, SET_DEVICE_LOW_POWER_SINGLE_MODE_V4, i);
-		writel(0x13121110, LVTSTSSEL_0 + base);
+		writel(lvts_get_tssel(&lvts_data->tc[i]), LVTSTSSEL_0 + base);
 		writel(SET_CALC_SCALE_RULES, LVTSCALSCALE_0 + base);
 
 		set_polling_speed(lvts_data, i);
@@ -5235,7 +5241,7 @@ static int mt6895_device_read_count_rc_n(struct lvts_data *lvts_data)
 	struct device *dev = lvts_data->dev;
 	struct tc_settings *tc = lvts_data->tc;
 	struct sensor_cal_data *cal_data = &lvts_data->cal_data;
-	unsigned int offset, size, s_index, data;
+	unsigned int offset, size, s_index, input, data;
 	void __iomem *base;
 	int ret, i, j;
 	char buffer[512];
@@ -5276,7 +5282,8 @@ static int mt6895_device_read_count_rc_n(struct lvts_data *lvts_data)
 			refine_data_idx[j] = 0xff;
 			s_index = tc[i].sensor_map[j];
 
-			lvts_write_device(lvts_data, SELECT_SENSOR_RCK_V4(j), i);
+			input = (lvts_get_tssel(&tc[i]) >> (8 * j)) & 0xf;
+			lvts_write_device(lvts_data, SELECT_SENSOR_RCK_V4(input), i);
 			lvts_write_device(lvts_data, SET_DEVICE_SINGLE_MODE_V4, i);
 			lvts_write_device(lvts_data, SET_TS_DIV_EN_6895, i);
 			lvts_write_device(lvts_data, SET_VCO_RST_6895, i);
@@ -5567,6 +5574,7 @@ static struct tc_settings mt6895_tc_settings[] = {
 		.num_sensor = 2,
 		.sensor_map = {MT6895_TS6_0, MT6895_TS6_2},
 		.sensor_on_off = {SEN_ON, SEN_ON},
+		.tssel = 0x10101210,
 		.tc_speed = SET_TC_SPEED_IN_US(4816, 4816, 4816, 4816),
 		.hw_filter = LVTS_FILTER_1,
 		.dominator_sensing_point = SENSING_POINT0,

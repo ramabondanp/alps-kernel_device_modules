@@ -153,6 +153,7 @@ struct tc_settings {
 	unsigned int num_sensor;
 	unsigned int sensor_map[ALL_SENSING_POINTS]; /* In sensor ID */
 	enum sensor_switch_status sensor_on_off[ALL_SENSING_POINTS]; /* sensor on/off choice */
+	unsigned int tssel; /* LVTSTSSEL value, 0 when the inputs are in order */
 	struct speed_settings tc_speed;
 	/* HW filter setting
 	 * 000: Get one sample
