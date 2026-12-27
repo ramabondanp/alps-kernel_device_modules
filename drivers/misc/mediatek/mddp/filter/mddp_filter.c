@@ -16,6 +16,7 @@
 #include <net/route.h>
 #include <linux/in6.h>
 #include <linux/timer.h>
+#include <linux/version.h>
 
 #include "mddp_ctrl.h"
 #include "mddp_debug.h"
@@ -116,7 +117,12 @@ static int mddp_f_e_tag_packet(
 	int tag_len, etag_len;
 
 	if (cb->ip_ver == 4)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 4, 0)
+		neigh = neigh_lookup(arp_table(dev_net(cb->lan)),
+				     &ip_hdr(skb)->daddr, cb->lan);
+#else
 		neigh = neigh_lookup(&arp_tbl, &ip_hdr(skb)->daddr, cb->lan);
+#endif
 	if (cb->ip_ver == 6)
 		neigh = neigh_lookup(&nd_tbl, &ipv6_hdr(skb)->daddr, cb->lan);
 
