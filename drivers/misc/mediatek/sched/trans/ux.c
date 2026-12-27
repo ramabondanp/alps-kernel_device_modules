@@ -13,8 +13,8 @@
 #include <linux/sched/signal.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
-#include <trace/hooks/rust_binder.h>
 
+#include "../../task_turbo/binder_inherit.h"
 #include "../trans_sched.h"
 #include "trans_sched_abi.h"
 #include "trans_ux_policy.h"
@@ -107,8 +107,9 @@ static unsigned int ux_sweep(bool all, const char *id)
 }
 
 /*
- * A one-way call has no reply. Keep temporary receiver state separate from
- * HAL records so returning to the pool never undoes an explicit assignment.
+ * Keep temporary receiver state separate from HAL records so its release never
+ * undoes an explicit assignment. A one-way call has no reply and ends when the
+ * thread returns to the pool. A synchronous call ends with its transaction.
  * The Rust thread owns its task until release. Only compare the key here.
  */
 struct ux_share {
@@ -118,6 +119,7 @@ struct ux_share {
 	u64 start;
 	u64 baseline;
 	u32 tags;
+	u32 depth;
 };
 
 static DEFINE_HASHTABLE(shares, 8);
@@ -144,7 +146,7 @@ static void ux_unshare(struct ux_share *share)
 }
 
 /* Called under share_lock. The receiver has no share yet. */
-static bool ux_share_add(struct task_struct *p, u32 tags)
+static bool ux_share_add(struct task_struct *p, u32 tags, u32 depth)
 {
 	struct ux_share *share;
 
@@ -157,6 +159,7 @@ static bool ux_share_add(struct task_struct *p, u32 tags)
 	share->start = p->start_boottime;
 	share->baseline = READ_ONCE(p->se.sum_exec_runtime);
 	share->tags = tags;
+	share->depth = depth;
 	hash_add_rcu(shares, &share->node, share->key);
 	WRITE_ONCE(nr_shares, nr_shares + 1);
 	return true;
@@ -231,7 +234,7 @@ static void ux_oneway(void *unused, struct task_struct *sender,
 		goto out;
 	rec = ux_lookup(leader);
 	tags = rec ? READ_ONCE(rec->tags.active) : 0;
-	ux_share_add(receiver, trans_abinder_share(tags));
+	ux_share_add(receiver, trans_abinder_share(tags), 1);
 out:
 	spin_unlock(&share_lock);
 	rcu_read_unlock();
@@ -262,6 +265,55 @@ static void ux_snapshot(struct trans_ux_input *in, struct task_struct *p)
 	in->has_record = 1;
 	runtime = READ_ONCE(p->se.sum_exec_runtime);
 	in->runtime_ns = runtime > base ? runtime - base : 0;
+}
+
+/*
+ * The request is delivered and the matching pop calls ux_sync_end() once. Only
+ * the transaction that added the share owns it, so a nested call on the same
+ * thread cannot end the outer one early.
+ */
+static void ux_sync_begin(void *unused, struct task_struct *from,
+			  struct task_struct *to, u32 *state)
+{
+	struct trans_ux_input src = {}, dst = {};
+	struct ux_share *share;
+	u32 tags, depth;
+
+	if (READ_ONCE(enabled) != 3)
+		return;
+	if (READ_ONCE(from->prio) >= 100 && !READ_ONCE(nr_records) && !READ_ONCE(nr_shares))
+		return;
+
+	rcu_read_lock();
+	spin_lock(&share_lock);
+	/* An expired share still belongs to the call that added it. */
+	if (enabled != 3 || ux_shared(to))
+		goto out;
+	ux_snapshot(&src, from);
+	ux_snapshot(&dst, to);
+	share = ux_shared(from);
+	depth = share && (src.tags & TRANS_UX_SHARE_MASK) ? share->depth : 0;
+	tags = trans_binder_sync(&src, &dst, depth);
+	if (tags && ux_share_add(to, tags, depth + 1))
+		*state |= MTK_BINDER_UX;
+out:
+	spin_unlock(&share_lock);
+	rcu_read_unlock();
+}
+
+static void ux_sync_end(void *unused, struct task_struct *to, u32 state)
+{
+	struct ux_share *share;
+
+	if (!(state & MTK_BINDER_UX))
+		return;
+	rcu_read_lock();
+	spin_lock(&share_lock);
+	share = ux_shared(to);
+	if (share)
+		ux_unshare(share);
+	spin_unlock(&share_lock);
+	rcu_read_unlock();
 }
 
 static u8 ux_priority(struct task_struct *p)
@@ -568,20 +620,35 @@ static int __init trans_sched_init(void)
 	ret = register_trace_android_vh_rust_binder_oneway(ux_oneway, NULL);
 	if (ret)
 		return ret;
+	/* Register the release first so that no share outlives its transaction. */
+	ret = register_trace_android_vh_rust_binder_release_priority(ux_sync_end, NULL);
+	if (ret)
+		goto undo_oneway;
+	ret = register_trace_android_vh_rust_binder_inherit_priority(ux_sync_begin, NULL);
+	if (ret)
+		goto undo_release;
 	ret = misc_register(&trans_sched_dev);
-	if (ret) {
-		unregister_trace_android_vh_rust_binder_oneway(ux_oneway, NULL);
-		synchronize_srcu(&tracepoint_srcu);
-		return ret;
-	}
+	if (ret)
+		goto undo_inherit;
 	rcu_assign_pointer(ops->dequeue_task, ux_dequeue);
 	rcu_assign_pointer(ops->check_preempt_wakeup, ux_wakeup);
 	return 0;
+
+undo_inherit:
+	unregister_trace_android_vh_rust_binder_inherit_priority(ux_sync_begin, NULL);
+undo_release:
+	unregister_trace_android_vh_rust_binder_release_priority(ux_sync_end, NULL);
+undo_oneway:
+	unregister_trace_android_vh_rust_binder_oneway(ux_oneway, NULL);
+	synchronize_srcu(&tracepoint_srcu);
+	return ret;
 }
 
 static void __exit trans_sched_exit(void)
 {
 	misc_deregister(&trans_sched_dev);
+	unregister_trace_android_vh_rust_binder_inherit_priority(ux_sync_begin, NULL);
+	unregister_trace_android_vh_rust_binder_release_priority(ux_sync_end, NULL);
 	unregister_trace_android_vh_rust_binder_oneway(ux_oneway, NULL);
 	/* This hook is non-faultable, like Task Turbo's Binder hooks. */
 	synchronize_srcu(&tracepoint_srcu);

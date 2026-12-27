@@ -104,6 +104,8 @@ static inline enum trans_wake_decision trans_wake(__u8 running, __u8 waking)
 #define TRANS_ABINDER_SET	(TRANS_ABINDER | 0xffU)
 #define TRANS_BINDER_SHARE	0x10000U
 #define TRANS_UX_HINT		0x7000U
+#define TRANS_UX_FALLBACK	0x523U
+#define TRANS_SHARE_LIMIT	3
 
 /* HAL tag encodings. The three hint bits are independently adjustable. */
 static inline int trans_valid_tag(__u32 tags)
@@ -160,8 +162,35 @@ static inline __u32 trans_abinder_share(__u32 leader)
 	__u32 bits = leader & TRANS_UX_CLASS_MASK;
 
 	if (!bits || (bits & (bits - 1)))
-		leader = 0x523;
+		leader = TRANS_UX_FALLBACK;
 	return (leader & ~TRANS_ABINDER) | TRANS_BINDER_SHARE;
+}
+
+/*
+ * A synchronous receiver takes the caller's own tag. An RT caller has none, so
+ * its receiver gets the fallback. Zero leaves the receiver alone. depth counts
+ * the inherited hops behind the caller and stops long call chains.
+ */
+static inline __u32 trans_binder_sync(const struct trans_ux_input *from,
+				      const struct trans_ux_input *to, __u32 depth)
+{
+	enum trans_ux_reason reason = trans_ux_check(to, 1);
+	__u32 bits = to->has_record ? to->tags & TRANS_UX_CLASS_MASK : 0;
+	__u32 tags = from->tags;
+
+	if (trans_ux_check(from, 1) != TRANS_UX_ELIGIBLE)
+		return from->prio < 100 && reason == TRANS_UX_NO_TAG ?
+		       TRANS_UX_FALLBACK | TRANS_BINDER_SHARE : 0;
+	if (reason != TRANS_UX_NO_TAG &&
+	    (reason != TRANS_UX_PRIO || (bits && !(bits & (bits - 1)))))
+		return 0;
+	if ((tags & TRANS_UX_SHARE_MASK) &&
+	    ((tags & TRANS_UX_SHARE_MASK) != TRANS_BINDER_SHARE || depth >= TRANS_SHARE_LIMIT))
+		return 0;
+	/* The scene extends the budget of a main thread. Pass that on. */
+	if ((from->scene & 1) && from->leader)
+		tags = ((tags & ~0xf00U) | 0x700) + ((tags & 7) == 3);
+	return (tags & ~TRANS_ABINDER) | TRANS_BINDER_SHARE;
 }
 
 /* Keep one lower-priority request until the exact tag is released. */

@@ -8,5 +8,6 @@
 #define MTK_BINDER_TURBO	BIT(0)
 #define MTK_BINDER_VIP		BIT(1)
 #define MTK_BINDER_UCLAMP	BIT(2)
+#define MTK_BINDER_UX		BIT(3)
 
 #endif
