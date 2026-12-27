@@ -35,7 +35,6 @@
 struct scmi_tinysys_status rvalue;
 static struct scmi_tinysys_info_st *tinfo;
 static int scmi_apmcupm_id;
-static int pmsr_sspm_ready;
 struct pmsr_tool_scmi_data pmsr_scmi_data;
 #elif IS_ENABLED(CONFIG_MTK_TINYSYS_SSPM_V2)
 struct pmsr_tool_ipi_data pmsr_ipi_data;
@@ -87,12 +86,9 @@ static int pmsr_ipi_init(void)
 			&scmi_apmcupm_id);
 	if (ret) {
 		pr_info("get scmi-apmcupm fail, ret %d\n", ret);
-		pmsr_sspm_ready = -2;
 		ret = -1;
 		return ret;
 	}
-
-	pmsr_sspm_ready = 1;
 #elif IS_ENABLED(CONFIG_MTK_TINYSYS_SSPM_V2)
 	if (is_sspm_ready())
 		ret = mtk_ipi_register(&sspm_ipidev, IPIS_C_SPM_SUSPEND, NULL,
@@ -118,7 +114,6 @@ static ssize_t remote_data_write(struct file *fp, const char __user *userbuf,
 	unsigned int *v = pde_data(file_inode(fp));
 	int ret;
 	int i;
-	static unsigned int window_len_pre;
 
 	if (kstrtou32_from_user(userbuf, count, 10, v))
 		return -EFAULT;
