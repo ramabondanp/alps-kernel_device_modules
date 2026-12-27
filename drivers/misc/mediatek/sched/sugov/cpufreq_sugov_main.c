@@ -1400,15 +1400,12 @@ static struct kobj_type sugov_tunables_ktype = {
 
 #if IS_ENABLED(CONFIG_ENERGY_MODEL)
 static DEFINE_MUTEX(sched_energy_mutex);
-static bool sched_energy_update;
 extern void rebuild_sched_domains(void);
 
 void rebuild_sched_domains_energy(void)
 {
 	mutex_lock(&sched_energy_mutex);
-	sched_energy_update = true;
 	rebuild_sched_domains();
-	sched_energy_update = false;
 	mutex_unlock(&sched_energy_mutex);
 }
 
