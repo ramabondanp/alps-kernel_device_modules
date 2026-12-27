@@ -401,23 +401,17 @@ static void mtk_drm_crtc_destroy(struct drm_crtc *crtc)
 	drm_crtc_cleanup(crtc);
 }
 
-static void mtk_drm_crtc_reset(struct drm_crtc *crtc)
+static struct drm_crtc_state *mtk_drm_crtc_create_state(struct drm_crtc *crtc)
 {
 	struct mtk_crtc_state *state;
 
-	if (crtc->state) {
-		__drm_atomic_helper_crtc_destroy_state(crtc->state);
-
-		state = to_mtk_crtc_state(crtc->state);
-		memset(state, 0, sizeof(*state));
-	} else {
-		state = kzalloc(sizeof(*state), GFP_KERNEL);
-		if (!state)
-			return;
-		crtc->state = &state->base;
-	}
+	state = kzalloc(sizeof(*state), GFP_KERNEL);
+	if (!state)
+		return ERR_PTR(-ENOMEM);
 
 	state->base.crtc = crtc;
+
+	return &state->base;
 }
 
 void mtk_crtc_backup_tpr_to_slot(struct mtk_drm_crtc *mtk_crtc,
@@ -22665,7 +22659,7 @@ static const struct drm_crtc_funcs mtk_crtc_funcs = {
 	.set_config = drm_atomic_helper_set_config,
 	.page_flip = drm_atomic_helper_page_flip,
 	.destroy = mtk_drm_crtc_destroy,
-	.reset = mtk_drm_crtc_reset,
+	.atomic_create_state = mtk_drm_crtc_create_state,
 	.atomic_duplicate_state = mtk_drm_crtc_duplicate_state,
 	.atomic_destroy_state = mtk_drm_crtc_destroy_state,
 	.atomic_set_property = mtk_drm_crtc_set_property,
