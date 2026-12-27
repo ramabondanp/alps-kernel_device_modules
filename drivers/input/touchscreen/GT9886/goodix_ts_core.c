@@ -42,9 +42,6 @@ static int goodix_ts_event_polling(void *arg);
 
 struct goodix_module goodix_modules;
 
-/*put resume in workqueue to acc screen on*/
-static struct work_struct touch_resume_work;
-static struct workqueue_struct *touch_resume_workqueue;
 static int touch_suspend_flag;
 static atomic_t touch_need_resume_200Hz = ATOMIC_INIT(0);
 
@@ -1938,12 +1935,6 @@ out:
 	return 0;
 }
 
-/* resume work queue callback */
-static void resume_workqueue_callback(struct work_struct *work)
-{
-	goodix_ts_resume(resume_core_data);
-}
-
 #if IS_ENABLED(CONFIG_DEVICE_MODULES_DRM_MEDIATEK)
 /**
  * goodix_ts_disp_notifier_callback - Framebuffer notifier callback
@@ -2141,10 +2132,6 @@ static int goodix_ts_probe(struct platform_device *pdev)
 		ts_err("goodix device confirm failed");
 		goto err;
 	}
-
-	/* create work queue for resume */
-	touch_resume_workqueue = create_singlethread_workqueue("touch_resume");
-	INIT_WORK(&touch_resume_work, resume_workqueue_callback);
 
 	/**
 	 * unified protocl
