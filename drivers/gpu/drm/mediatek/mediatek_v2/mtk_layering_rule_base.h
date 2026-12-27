@@ -6,6 +6,7 @@
 #ifndef __MTK_LAYERING_RULE_BASE__
 #define __MTK_LAYERING_RULE_BASE__
 
+#include <linux/version.h>
 #ifdef IF_ZERO
 #include "disp_session.h"
 #include "disp_lcm.h"
@@ -15,7 +16,11 @@
 #include "display_recorder.h"
 #endif
 #include <drm/drm_crtc_helper.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 4, 0)
+#include <drm/clients/drm_fbdev_helper.h>
+#else
 #include <drm/drm_fb_helper.h>
+#endif
 #include <drm/drm_fourcc.h>
 #include <drm/drm_gem.h>
 #include <uapi/drm/mediatek_drm.h>
