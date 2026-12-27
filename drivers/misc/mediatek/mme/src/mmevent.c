@@ -968,7 +968,6 @@ void mmevent_mrdump_buffer(unsigned long *vaddr, unsigned long *size)
 // ------------------------------- Driver Section ---------------------------------------------
 /* Debug FS begin */
 static struct dentry *g_p_debug_fs_dir;
-static struct dentry *g_p_debug_fs_buffer;
 
 static void process_dbg_cmd(char *cmd)
 {
@@ -1092,12 +1091,9 @@ static int mmevent_probe(void)
 	int ret = 0;
 
 	g_p_debug_fs_dir = debugfs_create_dir("mme", NULL);
-	if (g_p_debug_fs_dir) {
-		g_p_debug_fs_buffer =
-			debugfs_create_file("buffer", 0400,
-								g_p_debug_fs_dir, NULL,
-								&mmevent_dbgfs_buffer_fops);
-	}
+	if (g_p_debug_fs_dir)
+		debugfs_create_file("buffer", 0400, g_p_debug_fs_dir, NULL,
+				    &mmevent_dbgfs_buffer_fops);
 
 	mme_dev = kzalloc(sizeof(*mme_dev), GFP_KERNEL);
 	if (!mme_dev)
