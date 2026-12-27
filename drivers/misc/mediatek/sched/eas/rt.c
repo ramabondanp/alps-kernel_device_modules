@@ -2,6 +2,7 @@
 /*
  * Copyright (c) 2023 MediaTek Inc.
  */
+#include <linux/version.h>
 #include <linux/sched/cputime.h>
 #include <sched/sched.h>
 #include <linux/cpuidle.h>
@@ -686,8 +687,13 @@ void mtk_select_task_rq_rt(void *data, struct task_struct *p, int source_cpu,
 	/* check source_cpu status */
 	may_not_preempt = task_may_not_preempt(curr, source_cpu);
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 4, 0)
+	ret = cpupri_find_fitness(&task_rq(p)->rd->cpupri, p,
+				lowest_mask, rt_task_fits_capacity);
+#else
 	ret = cpupri_find_fitness(&task_rq(p)->rd->cpupri, p, p,
 				lowest_mask, rt_task_fits_capacity);
+#endif
 
 	cpumask_andnot(lowest_mask, lowest_mask, cpu_pause_mask);
 	cpumask_and(lowest_mask, lowest_mask, cpu_active_mask);
