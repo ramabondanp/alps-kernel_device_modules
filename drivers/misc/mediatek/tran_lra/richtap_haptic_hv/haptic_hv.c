@@ -8,6 +8,7 @@
  */
 
 #include <linux/module.h>
+#include <linux/gpio/consumer.h>
 #include <linux/of_gpio.h>
 #include <linux/firmware.h>
 #include <linux/miscdevice.h>
@@ -161,9 +162,9 @@ static void hw_reset(struct aw_haptic *aw_haptic)
 {
 	aw_info("enter");
 	if (gpio_is_valid(aw_haptic->reset_gpio)) {
-		gpio_set_value_cansleep(aw_haptic->reset_gpio, 0);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(aw_haptic->reset_gpio), 0);
 		usleep_range(1000, 2000);
-		gpio_set_value_cansleep(aw_haptic->reset_gpio, 1);
+		gpiod_set_raw_value_cansleep(gpio_to_desc(aw_haptic->reset_gpio), 1);
 		usleep_range(8000, 8500);
 	} else {
 		aw_err("failed");
