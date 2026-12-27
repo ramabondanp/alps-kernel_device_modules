@@ -77,7 +77,9 @@ static int set_deplist_ls;
 static int ux_general_policy;
 static int ux_general_policy_type;
 static int ux_general_policy_dpt_setwl;
-static int gas_threshold;
+#if IS_ENABLED(CONFIG_MTK_SCHED_GROUP_AWARE) && IS_ENABLED(CONFIG_MTK_SCHED_FAST_LOAD_TRACKING)
+static int gas_threshold = 10;
+#endif
 static int gas_threshold_for_low_TLP;
 static int gas_threshold_for_high_TLP;
 static int global_sbe_dy_enhance;
@@ -1221,8 +1223,6 @@ void sbe_boost_non_hwui_policy(struct sbe_render_info *thr, int set_vip)
 
 void sbe_set_ux_general_policy(int scrolling, unsigned long ux_mask)
 {
-	int need_gas_policy __maybe_unused = 1;
-
 #if IS_ENABLED(CONFIG_MTK_SCHED_GROUP_AWARE) && IS_ENABLED(CONFIG_MTK_SCHED_FAST_LOAD_TRACKING)
 	set_ignore_idle_ctrl(scrolling);
 	sbe_set_group_dvfs(scrolling);
@@ -1252,18 +1252,17 @@ void sbe_set_ux_general_policy(int scrolling, unsigned long ux_mask)
 		}
 	} else if (ux_general_policy_type == 1) {
 		sbe_trace("gas will call, fps = %d", sbe_get_display_rate());
+#if IS_ENABLED(CONFIG_MTK_SCHED_GROUP_AWARE) && IS_ENABLED(CONFIG_MTK_SCHED_FAST_LOAD_TRACKING)
 		//If GAS policy, we will set gas_threshold for different ux type
 		if (test_bit(SBE_HWUI, &ux_mask)) {
 			gas_threshold = gas_threshold_for_low_TLP;
-			// If dfrc < limit, dont enable gas policy
-			if (sbe_get_display_rate() < GAS_ENABLE_FPS)
-				need_gas_policy = 0;
 		} else if (test_bit(SBE_NON_HWUI, &ux_mask)) {
 			gas_threshold = gas_threshold_for_high_TLP;
 		}
 
-#if IS_ENABLED(CONFIG_MTK_SCHED_GROUP_AWARE) && IS_ENABLED(CONFIG_MTK_SCHED_FAST_LOAD_TRACKING)
-		if (need_gas_policy)
+		// If dfrc < limit, dont enable gas policy for HWUI
+		if (!test_bit(SBE_HWUI, &ux_mask) ||
+		    sbe_get_display_rate() >= GAS_ENABLE_FPS)
 			sbe_set_gas_policy(scrolling);
 #endif
 	}
@@ -2589,7 +2588,6 @@ int __init sbe_cpu_ctrl_init(void)
 	set_deplist_vip = 1;
 	set_deplist_affinity = 1;
 	set_deplist_ls = 1;
-	gas_threshold = 10;
 	gas_threshold_for_low_TLP = 10;
 	gas_threshold_for_high_TLP = 5;
 	sbe_runnable_util_est_disable = 1;
