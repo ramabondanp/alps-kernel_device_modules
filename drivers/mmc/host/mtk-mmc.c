@@ -4604,7 +4604,7 @@ static int msdc_drv_probe(struct platform_device *pdev)
 	}
 
 	/* Allocate MMC host for this device */
-	mmc = mmc_alloc_host(sizeof(struct msdc_host), &pdev->dev);
+	mmc = devm_mmc_alloc_host(&pdev->dev, sizeof(struct msdc_host));
 	if (!mmc)
 		return -ENOMEM;
 
@@ -4917,7 +4917,6 @@ host_free:
 		host->dev_comp->infra_check.enable &&
 		host->infra_ack_vaddr != NULL)
 		iounmap(host->infra_ack_vaddr);
-	mmc_free_host(mmc);
 	dev_info(&pdev->dev, "[%s %d]ret=%d\n", __func__, __LINE__, ret);
 	return ret;
 }
@@ -4953,7 +4952,6 @@ static void msdc_drv_remove(struct platform_device *pdev)
 		host->infra_ack_vaddr != NULL)
 		iounmap(host->infra_ack_vaddr);
 
-	mmc_free_host(mmc);
 	mmc_mtk_biolog_exit();
 }
 
