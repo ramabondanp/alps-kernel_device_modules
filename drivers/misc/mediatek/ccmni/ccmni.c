@@ -1045,7 +1045,6 @@ static const struct net_device_ops ccmni_netdev_ops = {
 	.ndo_stop		= ccmni_close,
 	.ndo_start_xmit	= ccmni_start_xmit,
 	.ndo_tx_timeout	= ccmni_tx_timeout,
-	.ndo_do_ioctl   = ccmni_ioctl,
 	.ndo_siocdevprivate = ccmni_private_ioctl,
 	.ndo_change_mtu = ccmni_change_mtu,
 	.ndo_select_queue = ccmni_select_queue,
