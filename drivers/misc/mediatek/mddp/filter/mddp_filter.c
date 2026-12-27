@@ -504,11 +504,6 @@ static void mddp_netops_tx_timeout(struct net_device *dev, unsigned int txqueue)
 	mddp_wan_netdev_ops_save->ndo_tx_timeout(dev, txqueue);
 }
 
-static int mddp_netops_do_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
-{
-	return mddp_wan_netdev_ops_save->ndo_do_ioctl(dev, ifr, cmd);
-}
-
 static int mddp_netops_change_mtu(struct net_device *dev, int new_mtu)
 {
 	return mddp_wan_netdev_ops_save->ndo_change_mtu(dev, new_mtu);
@@ -531,7 +526,6 @@ static const struct net_device_ops mddp_wan_netdev_ops = {
 	.ndo_stop	= mddp_netops_stop,
 	.ndo_start_xmit	= mddp_netops_start_xmit,
 	.ndo_tx_timeout	= mddp_netops_tx_timeout,
-	.ndo_do_ioctl	= mddp_netops_do_ioctl,
 	.ndo_siocdevprivate = mddp_netops_private_ioctl,
 	.ndo_change_mtu	= mddp_netops_change_mtu,
 	.ndo_select_queue = mddp_netops_select_queue,
