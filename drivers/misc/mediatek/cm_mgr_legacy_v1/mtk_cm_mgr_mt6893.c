@@ -391,8 +391,6 @@ static int platform_cm_mgr_probe(struct platform_device *pdev)
 
 	cm_mgr_register_hook(&local_hk);
 
-	cm_mgr_set_pdev(pdev);
-
 	dev_pm_genpd_set_performance_state(&pdev->dev, 0);
 
 	cm_mgr_init_done = 1;

@@ -74,7 +74,6 @@ int cm_ipi_ackdata;
 #endif /* CONFIG_MTK_TINYSYS_SSPM_V1 && defined(USE_CM_MGR_AT_SSPM) */
 
 static struct kobject *cm_mgr_kobj;
-static struct platform_device *cm_mgr_pdev;
 void __iomem *cm_mgr_base;
 static int cm_mgr_num_perf;
 static int *cm_mgr_cpu_opp_to_dram;
@@ -284,12 +283,6 @@ void cm_mgr_set_num_array(int num)
 	cm_mgr_num_array = num;
 }
 EXPORT_SYMBOL_GPL(cm_mgr_set_num_array);
-
-void cm_mgr_set_pdev(struct platform_device *pdev)
-{
-	cm_mgr_pdev = pdev;
-}
-EXPORT_SYMBOL_GPL(cm_mgr_set_pdev);
 
 void cm_mgr_perf_set_status(int enable)
 {
@@ -576,10 +569,6 @@ static void cm_mgr_cpu_map_update_table(void)
 
 static void cm_mgr_add_cpu_opp_to_ddr_req(void)
 {
-	//struct device *dev = &cm_mgr_pdev->dev;
-
-	//dev_pm_genpd_set_performance_state(dev, 0);
-
 	if (cm_mgr_use_cpu_to_dram_map_new)
 		cm_mgr_cpu_map_update_table();
 }
