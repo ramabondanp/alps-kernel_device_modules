@@ -27,6 +27,7 @@
 #include "sched_sys_common.h"
 #include <linux/types.h>
 #include <linux/rbtree.h>
+#include <linux/version.h>
 #include "eas_plus.h"
 #include "eas_trace.h"
 
@@ -177,7 +178,12 @@ static void migrate_tasks(struct rq *dead_rq, struct rq_flags *rf)
 		}
 
 		/* Find suitable destination for @next, with force if needed. */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 4, 0)
+		/* select_fallback_rq() takes the rq lock, which is already held. */
+		dest_cpu = __select_fallback_rq(dead_rq->cpu, next);
+#else
 		dest_cpu = select_fallback_rq(dead_rq->cpu, next);
+#endif
 
 		if (cpu_of(rq) != dest_cpu && !is_migration_disabled(next)) {
 			rq = __migrate_task(rq, rf, next, dest_cpu);
