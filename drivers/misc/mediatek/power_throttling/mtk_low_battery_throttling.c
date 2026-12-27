@@ -12,6 +12,7 @@
 #include <linux/power_supply.h>
 #include <linux/slab.h>
 #include <linux/reboot.h>
+#include <linux/suspend.h>
 #include "mtk_low_battery_throttling.h"
 #include "pmic_lbat_service.h"
 #include "pmic_lvsys_notify.h"
@@ -1128,8 +1129,14 @@ static int __used pt_check_power_off(void)
 		pt_power_off_cnt = 0;
 
 	if (pt_power_off_cnt >= 4) {
-		pr_emerg("Powering off by PT (hardware protection).\n");
-		orderly_poweroff(true);
+		pr_info("Powering off by PT.\n");
+		/*
+		 * Android has no /sbin/poweroff, so the kernel powers off right
+		 * after an asynchronous emergency sync. Flush the data first.
+		 */
+		if (pm_suspend_target_state == PM_SUSPEND_ON)
+			ksys_sync_helper();
+		__hw_protection_trigger("Power Off by PT", 10000, HWPROT_ACT_SHUTDOWN);
 	}
 
 	return ret;
