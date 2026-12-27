@@ -143,6 +143,25 @@ static void ux_unshare(struct ux_share *share)
 	kfree_rcu(share, rcu);
 }
 
+/* Called under share_lock. The receiver has no share yet. */
+static bool ux_share_add(struct task_struct *p, u32 tags)
+{
+	struct ux_share *share;
+
+	if (nr_shares >= UX_MAX_RECORDS || (READ_ONCE(p->flags) & PF_EXITING))
+		return false;
+	share = kzalloc_obj(*share, GFP_ATOMIC | __GFP_NOWARN);
+	if (!share)
+		return false;
+	share->key = (unsigned long)p;
+	share->start = p->start_boottime;
+	share->baseline = READ_ONCE(p->se.sum_exec_runtime);
+	share->tags = tags;
+	hash_add_rcu(shares, &share->node, share->key);
+	WRITE_ONCE(nr_shares, nr_shares + 1);
+	return true;
+}
+
 static void ux_enable(u32 value)
 {
 	struct hlist_node *tmp;
@@ -205,23 +224,14 @@ static void ux_oneway(void *unused, struct task_struct *sender,
 			ux_unshare(share);
 		goto out;
 	}
-	if (share || enabled != 3 || *cookie != generation ||
-	    nr_shares >= UX_MAX_RECORDS || (READ_ONCE(receiver->flags) & PF_EXITING))
+	if (share || enabled != 3 || *cookie != generation)
 		goto out;
 	rec = ux_lookup(receiver);
 	if (rec && (READ_ONCE(rec->tags.active) & TRANS_UX_CLASS_MASK))
 		goto out;
 	rec = ux_lookup(leader);
 	tags = rec ? READ_ONCE(rec->tags.active) : 0;
-	share = kzalloc_obj(*share, GFP_ATOMIC | __GFP_NOWARN);
-	if (!share)
-		goto out;
-	share->key = (unsigned long)receiver;
-	share->start = receiver->start_boottime;
-	share->baseline = READ_ONCE(receiver->se.sum_exec_runtime);
-	share->tags = trans_abinder_share(tags);
-	hash_add_rcu(shares, &share->node, share->key);
-	WRITE_ONCE(nr_shares, nr_shares + 1);
+	ux_share_add(receiver, trans_abinder_share(tags));
 out:
 	spin_unlock(&share_lock);
 	rcu_read_unlock();
