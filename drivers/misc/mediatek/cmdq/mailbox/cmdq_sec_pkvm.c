@@ -3,9 +3,9 @@
  * Copyright (c) 2023 MediaTek Inc.
  */
 
-#include <asm/kvm_pkvm_module.h>
 #include <linux/arm-smccc.h>
 #include <linux/soc/mediatek/mtk_sip_svc.h>
+#include <pkvm_mgmt/pkvm_host.h>
 #include <pkvm_mgmt/pkvm_mgmt.h>
 
 #include "cmdq_sec_pkvm.h"
@@ -99,7 +99,7 @@ s32 cmdq_sec_pkvm_execute_session(struct cmdq_sec_pkvm_context *tee,
 	}
 	arm_smccc_1_1_smc(smc_id, 0, 0, 0, 0, 0, 0, &res);
 	hvc_id = res.a1;
-	pkvm_el2_mod_call(hvc_id, thread_idx, wait_cookie, scenario_aee);
+	mtk_pkvm_el2_call(hvc_id, thread_idx, wait_cookie, scenario_aee);
 	// tee->rsp = res.a0;
 #else
 	arm_smccc_smc(MTK_SIP_CMDQ_CONTROL, cmd + CMDQ_SMC_REQ_MAX,
@@ -123,7 +123,7 @@ s32 cmdq_sec_pkvm_open_session(void)
 	arm_smccc_1_1_smc(SMC_ID_MTK_PKVM_CMDQ_PKVM_INIT,
 		0, 0, 0, 0, 0, 0, &res);
 	hvc_id = res.a1;
-	pkvm_el2_mod_call(hvc_id);
+	mtk_pkvm_el2_call(hvc_id);
 #else
 	arm_smccc_smc(MTK_SIP_CMDQ_CONTROL,
 		CMD_CMDQ_TL_PKVM_INIT, 0, 0, 0, 0, 0, 0, &res);

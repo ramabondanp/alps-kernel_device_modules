@@ -28,11 +28,11 @@
 #include <tz_cross/ta_mem.h>
 #endif
 #if IS_ENABLED(CONFIG_MTK_PKVM_TMEM)
-#include <asm/kvm_pkvm_module.h>
+#include "../../../misc/mediatek/include/pkvm_mgmt/pkvm_host.h"
 #include "../../../misc/mediatek/include/pkvm_mgmt/pkvm_mgmt.h"
 #endif
 #if IS_ENABLED(CONFIG_MTK_PKVM_SMMU)
-#include <asm/kvm_pkvm_module.h>
+#include "../../../misc/mediatek/include/pkvm_mgmt/pkvm_host.h"
 #include "../../../misc/mediatek/include/pkvm_mgmt/pkvm_mgmt.h"
 #endif
 
@@ -149,7 +149,7 @@ static void pkvm_smmu_region_mapping(u64 region_start, u32 region_size,
 	hvc_id = (lock == 1) ? hvc_id_map : hvc_id_unmap;
 
 	if (hvc_id != 0) {
-		ret = pkvm_el2_mod_call(hvc_id, region_start, region_size,
+		ret = mtk_pkvm_el2_call(hvc_id, region_start, region_size,
 					region_id);
 
 		if (ret != 0)
@@ -204,7 +204,7 @@ static int pkvm_mtee_mem_reg_add(u64 pa, u32 size, void *peer_data, void *dev_de
 						0, &res);
 		hvc_id = res.a1;
 		if (hvc_id != 0) {
-			ret = pkvm_el2_mod_call(hvc_id,
+			ret = mtk_pkvm_el2_call(hvc_id,
 						mtee_dev_desc->mtee_chunks_id, pa, size);
 			if (ret != 0)
 				pr_info("pKVM append reg mem failed:%d\n", ret);
@@ -254,7 +254,7 @@ static int pkvm_mtee_mem_reg_remove(void *peer_data, void *dev_desc)
 						0, &res);
 		hvc_id = res.a1;
 		if (hvc_id != 0) {
-			ret = pkvm_el2_mod_call(hvc_id, mtee_dev_desc->mtee_chunks_id);
+			ret = mtk_pkvm_el2_call(hvc_id, mtee_dev_desc->mtee_chunks_id);
 			if (ret != 0)
 				pr_info("pKVM release reg mem failed:%d\n", ret);
 		} else

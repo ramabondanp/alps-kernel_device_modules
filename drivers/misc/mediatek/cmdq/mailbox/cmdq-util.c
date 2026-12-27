@@ -19,7 +19,7 @@
 #include <linux/of_reserved_mem.h>
 #include <mt-plat/mrdump.h>
 #include <linux/vmalloc.h>
-#include <asm/kvm_pkvm_module.h>
+#include <pkvm_mgmt/pkvm_host.h>
 #include <pkvm_mgmt/pkvm_mgmt.h>
 
 #include "cmdq-util.h"
@@ -909,7 +909,7 @@ void cmdq_util_pkvm_disable(bool kvm_enabled)
 		arm_smccc_1_1_smc(SMC_ID_MTK_PKVM_CMDQ_PKVM_DISABLE,
 			0, 0, 0, 0, 0, 0, &res);
 		hvc_id = res.a1;
-		pkvm_el2_mod_call(hvc_id);
+		mtk_pkvm_el2_call(hvc_id);
 	}
 #else
 	arm_smccc_smc(MTK_SIP_CMDQ_CONTROL, CMD_CMDQ_TL_PKVM_DISABLE,

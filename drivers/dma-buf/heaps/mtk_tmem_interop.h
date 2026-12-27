@@ -23,12 +23,12 @@
 #include <public/trusted_mem_api.h>
 
 #if IS_ENABLED(CONFIG_MTK_PKVM_SMMU)
-#include <asm/kvm_pkvm_module.h>
+#include <pkvm_mgmt/pkvm_host.h>
 #include <pkvm_mgmt/pkvm_mgmt.h>
 #endif /* IS_ENABLED(CONFIG_MTK_PKVM_SMMU) */
 
 #if IS_ENABLED(CONFIG_MTK_PKVM_TMEM)
-#include <asm/kvm_pkvm_module.h>
+#include <pkvm_mgmt/pkvm_host.h>
 #include <pkvm_mgmt/pkvm_mgmt.h>
 #endif /* IS_ENABLED(CONFIG_MTK_PKVM_TMEM) */
 

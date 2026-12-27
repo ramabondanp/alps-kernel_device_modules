@@ -46,7 +46,7 @@ static int pmm_prot_via_pkvm(struct page *pmm_ipc_pg, uint32_t pmm_attr, uint32_
 		unassign_hcall = pkvm_mgmt_get_hcall(SMC_ID_MTK_PKVM_PMM_UNASSIGN_BUFFER_V2);
 
 	id = lock == 1 ? assign_hcall : unassign_hcall;
-	ret = pkvm_el2_mod_call(id, page_to_pfn(pmm_ipc_pg), pmm_attr, count);
+	ret = mtk_pkvm_el2_call(id, page_to_pfn(pmm_ipc_pg), pmm_attr, count);
 #else
 	ret = pkvm_smmu_mapping(pmm_ipc_pg, pmm_attr, count, lock);
 #endif
@@ -157,7 +157,7 @@ TMEM_PRIV int pkvm_smmu_mapping(struct page *pmm_page, u8 pmm_attr,
 
 	hvc_id = (lock == 1) ? hvc_id_map : hvc_id_unmap;
 	if (hvc_id != 0) {
-		ret = pkvm_el2_mod_call(hvc_id, page_to_pfn(pmm_page), pmm_attr,
+		ret = mtk_pkvm_el2_call(hvc_id, page_to_pfn(pmm_page), pmm_attr,
 					tmp_count);
 
 		if (ret != 0)
@@ -176,7 +176,7 @@ void pkvm_pmm_defragment(void)
 	if (!defragment_hcall)
 		defragment_hcall = pkvm_mgmt_get_hcall(SMC_ID_MTK_PKVM_PMM_DEFRAGMENT);
 	else
-		pkvm_el2_mod_call(defragment_hcall);
+		mtk_pkvm_el2_call(defragment_hcall);
 }
 
 #if (ENABLE_PKVM_PMM == 0)
@@ -195,7 +195,7 @@ TMEM_PRIV void pkvm_smmu_merge_ptable(void)
 	}
 
 	if (hvc_id_merge_table != 0) {
-		ret = pkvm_el2_mod_call(hvc_id_merge_table);
+		ret = mtk_pkvm_el2_call(hvc_id_merge_table);
 
 		if (ret != 0)
 			pr_info("hvc_id=%#x smmu_ret=%x\n", hvc_id_merge_table,
