@@ -26,7 +26,6 @@
 #define DEFAULT_UPDATE_MS (10000)
 #define CORE_SRAM (share_idx_ref_ext->core_idx_ext)
 #define DDR_SRAM (share_idx_ref_ext->mem_idx_ext)
-#define SUSPEND_SRAM (share_idx_ref_ext->suspend)
 
 #define OPP_FREQ_TO_DDR(x) \
 	((x == 1066 || x == 1333) ? (x * 2 + 1) : (x * 2))
@@ -51,9 +50,6 @@ static struct ddr_act_times ddr_act_duration[NR_DDR_FREQ];
 static struct ddr_sr_pd_times ddr_sr_pd_duration;
 /* ddr ip stat with bw/freq distribution */
 static struct ddr_ip_bc_stats ddr_ip_stats[NR_DDR_BC_IP];
-
-struct suspend_time suspend_time;
-static uint64_t total_suspend_us;
 
 /* core ip (cam, img1, img2, ipe, disp venc, vdec, gpu, scp, adsp */
 static char core_ip_str[NR_CORE_IP][MAX_IP_NAME_LENGTH] = {
@@ -114,11 +110,6 @@ static void swpm_sp_internal_update(void)
 				(((uint64_t) word_H << 32) | word_L) * 8;
 			}
 		}
-		suspend_time.time_H = SUSPEND_SRAM.time_H;
-		suspend_time.time_L = SUSPEND_SRAM.time_L;
-		total_suspend_us +=
-			((uint64_t)suspend_time.time_H << 32) |
-			suspend_time.time_L;
 
 		share_idx_ctrl_ext->clear_flag = 1;
 	}
@@ -320,7 +311,6 @@ void swpm_v6895_ext_init(void)
 			}
 		}
 	}
-	total_suspend_us = 0;
 
 	/* init extension index address */
 	/* swpm_sp_init(sspm_sbuf_get(wrap_d->share_index_ext_addr), */
