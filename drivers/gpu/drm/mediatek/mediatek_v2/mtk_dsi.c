@@ -16717,8 +16717,14 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 				goto error;
 			}
 
-			dsi->bridge = of_drm_find_bridge(remote_node);
+			/*
+			 * The DRM core may also register a panel as a bridge.
+			 * Panels are driven directly here, so only look for a
+			 * bridge when there is no panel.
+			 */
 			dsi->panel = of_drm_find_panel(remote_node);
+			if (IS_ERR_OR_NULL(dsi->panel))
+				dsi->bridge = of_drm_find_bridge(remote_node);
 			of_node_put(remote_node);
 			if (IS_ERR_OR_NULL(dsi->bridge) && IS_ERR_OR_NULL(dsi->panel)) {
 				dev_info(dev, "Waiting for bridge or panel driver\n");
