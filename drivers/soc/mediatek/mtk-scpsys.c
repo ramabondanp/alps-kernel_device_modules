@@ -1915,6 +1915,13 @@ struct scp *init_scp(struct platform_device *pdev,
 			genpd->power_on = scpsys_power_on;
 		}
 
+		/*
+		 * mtk_register_power_domains() turns the domains on and
+		 * expects unused ones to be turned off again. Some consumers
+		 * never get a driver, so do not wait for ->sync_state().
+		 */
+		genpd->flags |= GENPD_FLAG_NO_STAY_ON;
+
 		if (MTK_SCPD_CAPS(scpd, MTK_SCPD_ACTIVE_WAKEUP))
 			genpd->flags |= GENPD_FLAG_ACTIVE_WAKEUP;
 		if (MTK_SCPD_CAPS(scpd, MTK_SCPD_ALWAYS_ON))
