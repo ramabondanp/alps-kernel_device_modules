@@ -176,10 +176,13 @@ define_mgk_ddk_ko(
 
 define_mgk_ddk_ko(
     name = "trans_sched",
-    srcs = ["trans/ux.c"],
-    hdrs = ["trans_sched.h"] + glob(["trans/*.h"]),
+    srcs = [
+        "trans/ux.c",
+        "trans/balance.c",
+    ],
+    hdrs = ["trans_sched.h", "eas/balance.h"] + glob(["trans/*.h"]),
     ko_deps = [
         "//kernel_device_modules-{}/drivers/misc/mediatek/sched:scheduler".format(kernel_version),
     ],
-    copts = ["-Wall", "-Werror"],
+    copts = ["-Wall", "-Werror", "-I$(srctree)/kernel/"],
 )

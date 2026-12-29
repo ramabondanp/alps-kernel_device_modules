@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Pull UX tasks that wait on a busy CPU. A CPU about to go idle takes them
+ * first. A CPU that runs ordinary work also looks for them on each tick.
+ *
+ * Like the stock scheduler, only pull from CPUs of the same or a lower
+ * capacity. The smallest CPUs do not pull on the tick.
+ */
+#include <linux/cpumask.h>
+#include <linux/module.h>
+#include <linux/moduleparam.h>
+#include <linux/percpu.h>
+#include <linux/sysfs.h>
+
+#include <sched/sched.h>
+
+#include "../eas/balance.h"
+#include "../trans_sched.h"
+#include "trans_balance.h"
+
+enum { UX_NEWIDLE, UX_TICK, UX_PULL_TYPES };
+
+static bool balance = true;
+module_param(balance, bool, 0644);
+MODULE_PARM_DESC(balance, "Pull waiting UX tasks when the HAL asks for it");
+
+static bool requested;
+static DEFINE_PER_CPU(unsigned int [UX_PULL_TYPES], ux_pulled);
+
+/*
+ * CPUs that may have a waiting UX task. Enqueue sets a bit and a scan that
+ * finds no UX task clears it, both under that runqueue lock. Readers without
+ * the lock use it as a hint only.
+ */
+static struct cpumask ux_cpus;
+
+static int pulled_get(char *buf, const struct kernel_param *kp)
+{
+	unsigned int sum[UX_PULL_TYPES] = {};
+	int cpu;
+
+	for_each_possible_cpu(cpu)
+		for (int i = 0; i < UX_PULL_TYPES; i++)
+			sum[i] += READ_ONCE(per_cpu(ux_pulled, cpu)[i]);
+	return sysfs_emit(buf, "newidle=%u tick=%u\n", sum[UX_NEWIDLE], sum[UX_TICK]);
+}
+
+static const struct kernel_param_ops pulled_ops = {
+	.get = pulled_get,
+};
+module_param_cb(pulled, &pulled_ops, NULL, 0444);
+MODULE_PARM_DESC(pulled, "Number of UX tasks pulled");
+
+static bool ux_balance_on(void)
+{
+	return READ_ONCE(requested) && READ_ONCE(balance);
+}
+
+void trans_balance_request(u32 state)
+{
+	WRITE_ONCE(requested, (state & 1) && (state & TRANS_SCHED_BALANCE));
+}
+
+static void ux_enqueue(void *data, struct rq *rq, struct task_struct *p, int flags)
+{
+	if (!ux_balance_on() || !trans_ux_priority(p))
+		return;
+	if (!cpumask_test_cpu(cpu_of(rq), &ux_cpus))
+		cpumask_set_cpu(cpu_of(rq), &ux_cpus);
+}
+
+/*
+ * Return the waiting UX task with the highest priority, or the one that has
+ * waited longest among equals. A negative dst skips the migration checks.
+ */
+static struct task_struct *ux_pick(struct rq *rq, int dst)
+{
+	struct task_struct *p, *best = NULL;
+	u8 prio, best_prio = 0;
+	bool found;
+
+	lockdep_assert_rq_held(rq);
+	/* A running UX task can be preempted later without another enqueue. */
+	found = trans_ux_priority(rq->curr) || trans_ux_priority(rq->donor);
+
+	list_for_each_entry_reverse(p, &rq->cfs_tasks, se.group_node) {
+		if (p == rq->curr || p == rq->donor || p->se.sched_delayed)
+			continue;
+		prio = trans_ux_priority(p);
+		if (!prio)
+			continue;
+		found = true;
+		if (prio <= best_prio)
+			continue;
+		if (dst >= 0 && (is_migration_disabled(p) || !mtk_can_migrate_task(p, dst)))
+			continue;
+		best = p;
+		best_prio = prio;
+	}
+	if (!found)
+		cpumask_clear_cpu(cpu_of(rq), &ux_cpus);
+	return best;
+}
+
+/* A single running task leaves nothing to pull, so skip the remote lock. */
+static bool ux_source(int cpu, int dst)
+{
+	return cpu != dst && READ_ONCE(cpu_rq(cpu)->nr_running) > 1 &&
+	       arch_scale_cpu_capacity(cpu) <= arch_scale_cpu_capacity(dst);
+}
+
+/* Called with interrupts off and without any runqueue lock. */
+static bool ux_pull(struct rq *this_rq, int type)
+{
+	int cpu, dst = cpu_of(this_rq);
+
+	for_each_cpu_and(cpu, &ux_cpus, cpu_active_mask) {
+		struct rq *rq = cpu_rq(cpu);
+		struct task_struct *p;
+		struct rq_flags rf;
+
+		if (!ux_source(cpu, dst))
+			continue;
+
+		rq_lock(rq, &rf);
+		p = rq->active_balance ? NULL : ux_pick(rq, dst);
+		if (p) {
+			update_rq_clock(rq);
+			deactivate_task(rq, p, DEQUEUE_NOCLOCK);
+			set_task_cpu(p, dst);
+		}
+		rq_unlock(rq, &rf);
+
+		if (p) {
+			/* TASK_ON_RQ_MIGRATING keeps others away until this. */
+			attach_one_task(this_rq, p);
+			__this_cpu_inc(ux_pulled[type]);
+			return true;
+		}
+	}
+	return false;
+}
+
+static void ux_tick(void *data, struct rq *rq)
+{
+	struct task_struct *curr = rq->curr;
+	int cpu = cpu_of(rq);
+	struct rq_flags rf;
+	bool waiting;
+
+	if (!ux_balance_on() || cpumask_empty(&ux_cpus) || !cpu_active(cpu))
+		return;
+	/* CPU 0 belongs to the smallest cluster. */
+	if (arch_scale_cpu_capacity(cpu) <= arch_scale_cpu_capacity(0))
+		return;
+	if (is_idle_task(curr) || rt_or_dl_prio(curr->prio) || rq->donor != curr ||
+	    trans_ux_priority(curr))
+		return;
+
+	/* A UX task that already waits here comes first. */
+	if (cpumask_test_cpu(cpu, &ux_cpus)) {
+		rq_lock(rq, &rf);
+		waiting = ux_pick(rq, -1);
+		rq_unlock(rq, &rf);
+		if (waiting)
+			return;
+	}
+	ux_pull(rq, UX_TICK);
+}
+
+/* Return true if the CPU has work and the MediaTek balancer can be skipped. */
+static bool ux_newidle(void *data, struct rq *this_rq, struct rq_flags *rf,
+		       int *pulled_task, int *done)
+{
+	int cpu, dst = cpu_of(this_rq);
+	bool source = false;
+
+	if (!ux_balance_on())
+		return false;
+	for_each_cpu_and(cpu, &ux_cpus, cpu_active_mask) {
+		source = ux_source(cpu, dst);
+		if (source)
+			break;
+	}
+	if (!source)
+		return false;
+
+	rq_unpin_lock(this_rq, rf);
+	raw_spin_rq_unlock(this_rq);
+	ux_pull(this_rq, UX_NEWIDLE);
+	raw_spin_rq_lock(this_rq);
+
+	/* Other tasks can arrive while the lock is dropped. */
+	if (this_rq->cfs.h_nr_queued)
+		*pulled_task = 1;
+	if (this_rq->nr_running != this_rq->cfs.h_nr_queued)
+		*pulled_task = -1;
+	if (*pulled_task) {
+		this_rq->idle_stamp = 0;
+		*done = 1;
+	}
+	rq_repin_lock(this_rq, rf);
+	return *done;
+}
+
+void trans_balance_attach(struct trans_sched_interface *ops)
+{
+	rcu_assign_pointer(ops->enqueue_task, ux_enqueue);
+	rcu_assign_pointer(ops->newidle_balance, ux_newidle);
+	rcu_assign_pointer(ops->tick_balance, ux_tick);
+}
+
+/* The caller waits for an RCU grace period before the module goes away. */
+void trans_balance_detach(struct trans_sched_interface *ops)
+{
+	trans_balance_request(0);
+	RCU_INIT_POINTER(ops->tick_balance, NULL);
+	RCU_INIT_POINTER(ops->newidle_balance, NULL);
+	RCU_INIT_POINTER(ops->enqueue_task, NULL);
+}

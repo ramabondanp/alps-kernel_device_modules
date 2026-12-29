@@ -16,6 +16,7 @@
 
 #include "../../task_turbo/binder_inherit.h"
 #include "../trans_sched.h"
+#include "trans_balance.h"
 #include "trans_sched_abi.h"
 #include "trans_ux_policy.h"
 
@@ -316,9 +317,12 @@ static void ux_sync_end(void *unused, struct task_struct *to, u32 state)
 	rcu_read_unlock();
 }
 
-static u8 ux_priority(struct task_struct *p)
+u8 trans_ux_priority(struct task_struct *p)
 {
 	struct trans_ux_input in = {};
+
+	if (!READ_ONCE(enabled) || (!READ_ONCE(nr_records) && !READ_ONCE(nr_shares)))
+		return 0;
 
 	ux_snapshot(&in, p);
 	return trans_ux_check(&in, true) == TRANS_UX_ELIGIBLE ? (u8)in.tags : 0;
@@ -332,7 +336,7 @@ static void ux_wakeup(void *data, struct rq *rq, struct task_struct *p,
 	if (!READ_ONCE(enabled) || (!READ_ONCE(nr_records) && !READ_ONCE(nr_shares)))
 		return;
 
-	switch (trans_wake(ux_priority(data), ux_priority(p))) {
+	switch (trans_wake(trans_ux_priority(data), trans_ux_priority(p))) {
 	case TRANS_PREEMPT:
 		*preempt = true;
 		break;
@@ -572,6 +576,7 @@ static long trans_sched_ioctl(struct file *file, unsigned int cmd, unsigned long
 		mutex_lock(&ux_lock);
 		if (cmd == TRANS_SCHED_SET_STATE) {
 			ux_enable(value);
+			trans_balance_request(value);
 			if (!enabled) {
 				WRITE_ONCE(scene, 0);
 				ux_sweep(true, NULL);
@@ -632,6 +637,7 @@ static int __init trans_sched_init(void)
 		goto undo_inherit;
 	rcu_assign_pointer(ops->dequeue_task, ux_dequeue);
 	rcu_assign_pointer(ops->check_preempt_wakeup, ux_wakeup);
+	trans_balance_attach(ops);
 	return 0;
 
 undo_inherit:
@@ -653,6 +659,7 @@ static void __exit trans_sched_exit(void)
 	/* This hook is non-faultable, like Task Turbo's Binder hooks. */
 	synchronize_srcu(&tracepoint_srcu);
 	ux_enable(0);
+	trans_balance_detach(&g_trans_sched_interface);
 	RCU_INIT_POINTER(g_trans_sched_interface.check_preempt_wakeup, NULL);
 	RCU_INIT_POINTER(g_trans_sched_interface.dequeue_task, NULL);
 	synchronize_rcu();
