@@ -56,6 +56,13 @@ static DEFINE_PER_CPU(unsigned int [UX_PULL_TYPES], ux_pulled);
  */
 static struct cpumask ux_cpus;
 
+/*
+ * The running UX task if the last scan found no other UX task on that CPU.
+ * Nothing can be pulled until it stops running or another one is enqueued.
+ * Written under the runqueue lock. Only compared, never dereferenced.
+ */
+static DEFINE_PER_CPU(struct task_struct *, ux_alone);
+
 static int pulled_get(char *buf, const struct kernel_param *kp)
 {
 	unsigned int sum[UX_PULL_TYPES] = {};
@@ -85,10 +92,15 @@ void trans_balance_request(u32 state)
 
 static void ux_enqueue(void *data, struct rq *rq, struct task_struct *p, int flags)
 {
-	if (!ux_balance_on() || cpumask_test_cpu(cpu_of(rq), &ux_cpus))
+	int cpu = cpu_of(rq);
+
+	if (!ux_balance_on() ||
+	    (cpumask_test_cpu(cpu, &ux_cpus) && !per_cpu(ux_alone, cpu)))
 		return;
-	if (trans_ux_priority(p))
-		cpumask_set_cpu(cpu_of(rq), &ux_cpus);
+	if (trans_ux_priority(p)) {
+		WRITE_ONCE(per_cpu(ux_alone, cpu), NULL);
+		cpumask_set_cpu(cpu, &ux_cpus);
+	}
 }
 
 /*
@@ -119,17 +131,27 @@ static struct task_struct *ux_pick(struct rq *rq, int dst)
 		best = p;
 		best_prio = prio;
 	}
-	/* A running UX task can be preempted later without another enqueue. */
-	if (!found && !trans_ux_priority(rq->curr) &&
+	if (found)
+		return best;
+	/*
+	 * A running UX task can be preempted later without another enqueue, so
+	 * keep the bit. Remember the task to skip this CPU until it switches.
+	 */
+	if (!trans_ux_priority(rq->curr) &&
 	    (rq->donor == rq->curr || !trans_ux_priority(rq->donor)))
 		cpumask_clear_cpu(cpu_of(rq), &ux_cpus);
-	return best;
+	else if (rq->donor == rq->curr)
+		WRITE_ONCE(per_cpu(ux_alone, cpu_of(rq)), rq->curr);
+	return NULL;
 }
 
-/* A single running task leaves nothing to pull, so skip the remote lock. */
+/* Skip the remote lock if the CPU has nothing to pull. */
 static bool ux_source(int cpu, int dst)
 {
-	return cpu != dst && READ_ONCE(cpu_rq(cpu)->nr_running) > 1 &&
+	struct rq *rq = cpu_rq(cpu);
+
+	return cpu != dst && READ_ONCE(rq->nr_running) > 1 &&
+	       READ_ONCE(per_cpu(ux_alone, cpu)) != READ_ONCE(rq->curr) &&
 	       arch_scale_cpu_capacity(cpu) <= arch_scale_cpu_capacity(dst);
 }
 
