@@ -7,6 +7,7 @@
  * capacity. The smallest CPUs do not pull on the tick.
  */
 #include <linux/cpumask.h>
+#include <linux/kstrtox.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
 #include <linux/percpu.h>
@@ -21,7 +22,23 @@
 enum { UX_NEWIDLE, UX_TICK, UX_PULL_TYPES };
 
 static bool balance = true;
-module_param(balance, bool, 0644);
+
+/* Scheduler hooks read this without a lock. param_set_bool() stores it plainly. */
+static int balance_set(const char *val, const struct kernel_param *kp)
+{
+	bool on;
+	int ret = kstrtobool(val, &on);
+
+	if (!ret)
+		WRITE_ONCE(balance, on);
+	return ret;
+}
+
+static const struct kernel_param_ops balance_ops = {
+	.set = balance_set,
+	.get = param_get_bool,
+};
+module_param_cb(balance, &balance_ops, &balance, 0644);
 MODULE_PARM_DESC(balance, "Pull waiting UX tasks when the HAL asks for it");
 
 static bool requested;
