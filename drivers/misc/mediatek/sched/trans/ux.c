@@ -653,13 +653,14 @@ undo_oneway:
 static void __exit trans_sched_exit(void)
 {
 	misc_deregister(&trans_sched_dev);
+	/* Drop inherited tags before a Binder completion can miss its hook. */
+	ux_enable(0);
+	trans_balance_detach(&g_trans_sched_interface);
 	unregister_trace_android_vh_rust_binder_inherit_priority(ux_sync_begin, NULL);
 	unregister_trace_android_vh_rust_binder_release_priority(ux_sync_end, NULL);
 	unregister_trace_android_vh_rust_binder_oneway(ux_oneway, NULL);
 	/* This hook is non-faultable, like Task Turbo's Binder hooks. */
 	synchronize_srcu(&tracepoint_srcu);
-	ux_enable(0);
-	trans_balance_detach(&g_trans_sched_interface);
 	RCU_INIT_POINTER(g_trans_sched_interface.check_preempt_wakeup, NULL);
 	RCU_INIT_POINTER(g_trans_sched_interface.dequeue_task, NULL);
 	synchronize_rcu();
