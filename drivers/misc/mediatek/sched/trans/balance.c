@@ -34,11 +34,16 @@ static int balance_set(const char *val, const struct kernel_param *kp)
 	return ret;
 }
 
+static int balance_get(char *buf, const struct kernel_param *kp)
+{
+	return sysfs_emit(buf, "%c\n", balance ? 'Y' : 'N');
+}
+
 static const struct kernel_param_ops balance_ops = {
 	.set = balance_set,
-	.get = param_get_bool,
+	.get = balance_get,
 };
-module_param_cb(balance, &balance_ops, &balance, 0644);
+module_param_cb(balance, &balance_ops, NULL, 0644);
 MODULE_PARM_DESC(balance, "Pull waiting UX tasks when the HAL asks for it");
 
 static bool requested;
