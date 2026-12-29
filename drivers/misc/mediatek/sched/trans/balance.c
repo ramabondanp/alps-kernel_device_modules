@@ -155,12 +155,21 @@ static bool ux_source(int cpu, int dst)
 	       arch_scale_cpu_capacity(cpu) <= arch_scale_cpu_capacity(dst);
 }
 
+/* The mask can change at any time, so work on a copy. */
+static bool ux_sources(struct cpumask *src)
+{
+	return data_race(cpumask_and(src, &ux_cpus, cpu_active_mask));
+}
+
 /* Called with interrupts off and without any runqueue lock. */
 static bool ux_pull(struct rq *this_rq, int type)
 {
 	int cpu, dst = cpu_of(this_rq);
+	struct cpumask src;
 
-	for_each_cpu_and(cpu, &ux_cpus, cpu_active_mask) {
+	if (!ux_sources(&src))
+		return false;
+	for_each_cpu(cpu, &src) {
 		struct rq *rq = cpu_rq(cpu);
 		struct task_struct *p;
 		struct rq_flags rf;
@@ -194,7 +203,7 @@ static void ux_tick(void *data, struct rq *rq)
 	struct rq_flags rf;
 	bool waiting;
 
-	if (!ux_balance_on() || cpumask_empty(&ux_cpus) || !cpu_active(cpu))
+	if (!ux_balance_on() || data_race(cpumask_empty(&ux_cpus)) || !cpu_active(cpu))
 		return;
 	/* CPU 0 belongs to the smallest cluster. */
 	if (arch_scale_cpu_capacity(cpu) <= arch_scale_cpu_capacity(0))
@@ -220,10 +229,11 @@ static bool ux_newidle(void *data, struct rq *this_rq, struct rq_flags *rf,
 {
 	int cpu, dst = cpu_of(this_rq);
 	bool source = false;
+	struct cpumask src;
 
-	if (!ux_balance_on())
+	if (!ux_balance_on() || !ux_sources(&src))
 		return false;
-	for_each_cpu_and(cpu, &ux_cpus, cpu_active_mask) {
+	for_each_cpu(cpu, &src) {
 		source = ux_source(cpu, dst);
 		if (source)
 			break;
