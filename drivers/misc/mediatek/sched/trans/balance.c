@@ -63,25 +63,23 @@ void trans_balance_request(u32 state)
 
 static void ux_enqueue(void *data, struct rq *rq, struct task_struct *p, int flags)
 {
-	if (!ux_balance_on() || !trans_ux_priority(p))
+	if (!ux_balance_on() || cpumask_test_cpu(cpu_of(rq), &ux_cpus))
 		return;
-	if (!cpumask_test_cpu(cpu_of(rq), &ux_cpus))
+	if (trans_ux_priority(p))
 		cpumask_set_cpu(cpu_of(rq), &ux_cpus);
 }
 
 /*
  * Return the waiting UX task with the highest priority, or the one that has
- * waited longest among equals. A negative dst skips the migration checks.
+ * waited longest among equals. A negative dst only asks if any task waits.
  */
 static struct task_struct *ux_pick(struct rq *rq, int dst)
 {
 	struct task_struct *p, *best = NULL;
 	u8 prio, best_prio = 0;
-	bool found;
+	bool found = false;
 
 	lockdep_assert_rq_held(rq);
-	/* A running UX task can be preempted later without another enqueue. */
-	found = trans_ux_priority(rq->curr) || trans_ux_priority(rq->donor);
 
 	list_for_each_entry_reverse(p, &rq->cfs_tasks, se.group_node) {
 		if (p == rq->curr || p == rq->donor || p->se.sched_delayed)
@@ -89,15 +87,19 @@ static struct task_struct *ux_pick(struct rq *rq, int dst)
 		prio = trans_ux_priority(p);
 		if (!prio)
 			continue;
+		if (dst < 0)
+			return p;
 		found = true;
 		if (prio <= best_prio)
 			continue;
-		if (dst >= 0 && (is_migration_disabled(p) || !mtk_can_migrate_task(p, dst)))
+		if (is_migration_disabled(p) || !mtk_can_migrate_task(p, dst))
 			continue;
 		best = p;
 		best_prio = prio;
 	}
-	if (!found)
+	/* A running UX task can be preempted later without another enqueue. */
+	if (!found && !trans_ux_priority(rq->curr) &&
+	    (rq->donor == rq->curr || !trans_ux_priority(rq->donor)))
 		cpumask_clear_cpu(cpu_of(rq), &ux_cpus);
 	return best;
 }
