@@ -35,6 +35,7 @@
 #include "arch.h"
 
 #include "balance.h"
+#include "trans_sched.h"
 
 MODULE_LICENSE("GPL");
 
@@ -769,6 +770,10 @@ bool mtk_many_heavy_tasks;
 
 void hook_sched_tick(void *data, struct rq *rq)
 {
+#if IS_ENABLED(CONFIG_TRAN_SCHED_INTERFACE)
+	typeof(&hook_sched_tick) hook;
+
+#endif
 	if (!get_eas_hook())
 		return;
 
@@ -778,6 +783,14 @@ void hook_sched_tick(void *data, struct rq *rq)
 
 	if (rq->curr->policy == SCHED_NORMAL)
 		check_for_migration(rq->curr);
+
+#if IS_ENABLED(CONFIG_TRAN_SCHED_INTERFACE)
+	rcu_read_lock();
+	hook = rcu_dereference(g_trans_sched_interface.tick_balance);
+	if (hook)
+		hook(NULL, rq);
+	rcu_read_unlock();
+#endif
 }
 
 void mtk_hook_after_enqueue_task(void *data, struct rq *rq,

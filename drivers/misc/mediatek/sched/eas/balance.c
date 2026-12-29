@@ -11,6 +11,7 @@
 #include "sugov/cpufreq.h"
 #include "sched_trace.h"
 #include "mt-plat/mtk_irq_mon.h"
+#include "trans_sched.h"
 
 static DEFINE_PER_CPU(u64, next_update_new_balance_time_ns);
 
@@ -61,6 +62,7 @@ int mtk_can_migrate_task(struct task_struct *p, int dst_cpu)
 
 	return true;
 }
+EXPORT_SYMBOL_GPL(mtk_can_migrate_task);
 
 /* hooked from kmainline can_migrate_task() */
 void hook_can_migrate_task(void *data, struct task_struct *p, int dst_cpu, int *can_migrate)
@@ -308,6 +310,24 @@ int migrate_running_task(int this_cpu, struct task_struct *p, struct rq *target,
 	return active_balance;
 }
 
+#if IS_ENABLED(CONFIG_TRAN_SCHED_INTERFACE)
+/* Waiting UX tasks come before the interval check, as in the stock hook. */
+static bool trans_newidle_balance(struct rq *this_rq, struct rq_flags *rf,
+				  int *pulled_task, int *done)
+{
+	bool (*hook)(void *data, struct rq *this_rq, struct rq_flags *rf,
+		     int *pulled_task, int *done);
+	bool ret = false;
+
+	rcu_read_lock();
+	hook = rcu_dereference(g_trans_sched_interface.newidle_balance);
+	if (hook)
+		ret = hook(NULL, this_rq, rf, pulled_task, done);
+	rcu_read_unlock();
+	return ret;
+}
+#endif
+
 /* hooked from kmainline sched_balance_newidle() */
 void hook_sched_balance_newidle(void *data, struct rq *this_rq, struct rq_flags *rf, int *pulled_task, int *done)
 {
@@ -348,6 +368,11 @@ void hook_sched_balance_newidle(void *data, struct rq *this_rq, struct rq_flags 
 	 */
 	if (!cpu_active(this_cpu))
 		return;
+
+#if IS_ENABLED(CONFIG_TRAN_SCHED_INTERFACE)
+	if (trans_newidle_balance(this_rq, rf, pulled_task, done))
+		return;
+#endif
 
 	now_ns = ktime_get_real_ns();
 	if (now_ns < per_cpu(next_update_new_balance_time_ns, this_cpu))

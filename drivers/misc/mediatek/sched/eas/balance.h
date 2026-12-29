@@ -8,6 +8,8 @@
 
 void hook_can_migrate_task(void *data, struct task_struct *p, int dst_cpu, int *can_migrate);
 
+int mtk_can_migrate_task(struct task_struct *p, int dst_cpu);
+
 void check_for_migration(struct task_struct *p);
 
 #endif /* _BALANCE_H */
