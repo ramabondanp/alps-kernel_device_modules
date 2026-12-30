@@ -587,7 +587,12 @@ static long trans_sched_ioctl(struct file *file, unsigned int cmd, unsigned long
 				ux_sweep(true, NULL);
 			}
 		} else if (enabled) {
-			WRITE_ONCE(scene, trans_scene_update(scene, value));
+			value = trans_scene_update(scene, value);
+			/* A new scene can extend the budget of waiting tasks. */
+			if (value != scene) {
+				WRITE_ONCE(scene, value);
+				trans_balance_refresh();
+			}
 		}
 		mutex_unlock(&ux_lock);
 		return 0;
