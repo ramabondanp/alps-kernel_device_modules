@@ -8,6 +8,7 @@
 #include <linux/list.h>
 #include <linux/smp.h>
 #include <linux/list_sort.h>
+#include <linux/version.h>
 #include <common.h>
 
 #define get_task_turbo_t(p)	\
@@ -42,7 +43,9 @@ struct rwsem_waiter {
 	enum rwsem_waiter_type type;
 	unsigned long timeout;
 	bool handoff_set;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 4, 0)
 	bool donor_wakeup;
+#endif
 };
 
 struct hmp_domain {
