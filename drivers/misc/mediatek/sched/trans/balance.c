@@ -26,12 +26,15 @@ static bool balance = true;
 /* Scheduler hooks read this without a lock. param_set_bool() stores it plainly. */
 static int balance_set(const char *val, const struct kernel_param *kp)
 {
-	bool on;
+	bool on, was = balance;
 	int ret = kstrtobool(val, &on);
 
-	if (!ret)
-		WRITE_ONCE(balance, on);
-	return ret;
+	if (ret)
+		return ret;
+	WRITE_ONCE(balance, on);
+	if (on && !was)
+		trans_balance_refresh();
+	return 0;
 }
 
 static int balance_get(char *buf, const struct kernel_param *kp)
@@ -85,9 +88,34 @@ static bool ux_balance_on(void)
 	return READ_ONCE(requested) && READ_ONCE(balance);
 }
 
+/*
+ * Waiting tasks can become eligible at once without an enqueue. Mark every
+ * CPU and let the next scan clear the ones without a UX task. An enqueue that
+ * missed the new setting has already left the runqueue lock taken here.
+ */
+void trans_balance_refresh(void)
+{
+	int cpu;
+
+	for_each_possible_cpu(cpu) {
+		struct rq *rq = cpu_rq(cpu);
+		struct rq_flags rf;
+
+		rq_lock_irqsave(rq, &rf);
+		WRITE_ONCE(per_cpu(ux_alone, cpu), NULL);
+		cpumask_set_cpu(cpu, &ux_cpus);
+		rq_unlock_irqrestore(rq, &rf);
+	}
+}
+
+/* The HAL repeats its request, so only refresh when the pulls turn on. */
 void trans_balance_request(u32 state)
 {
-	WRITE_ONCE(requested, (state & 1) && (state & TRANS_SCHED_BALANCE));
+	bool on = (state & 1) && (state & TRANS_SCHED_BALANCE), was = requested;
+
+	WRITE_ONCE(requested, on);
+	if (on && !was)
+		trans_balance_refresh();
 }
 
 static void ux_enqueue(void *data, struct rq *rq, struct task_struct *p, int flags)

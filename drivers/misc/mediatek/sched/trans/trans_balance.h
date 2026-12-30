@@ -13,6 +13,7 @@ struct trans_sched_interface;
 /* Zero if p has no usable UX tag. The caller disables preemption. */
 u8 trans_ux_priority(struct task_struct *p);
 
+void trans_balance_refresh(void);
 void trans_balance_request(u32 state);
 void trans_balance_recheck(struct task_struct *p);
 void trans_balance_attach(struct trans_sched_interface *ops);
