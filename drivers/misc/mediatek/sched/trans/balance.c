@@ -58,7 +58,7 @@ static struct cpumask ux_cpus;
 
 /*
  * The running UX task if the last scan found no other UX task on that CPU.
- * Nothing can be pulled until it stops running or another one is enqueued.
+ * A new UX enqueue or a late HAL tag can invalidate this hint.
  * Written under the runqueue lock. Only compared, never dereferenced.
  */
 static DEFINE_PER_CPU(struct task_struct *, ux_alone);
@@ -101,6 +101,29 @@ static void ux_enqueue(void *data, struct rq *rq, struct task_struct *p, int fla
 		WRITE_ONCE(per_cpu(ux_alone, cpu), NULL);
 		cpumask_set_cpu(cpu, &ux_cpus);
 	}
+}
+
+/*
+ * A task can gain a UX tag while waiting behind the cached running task.
+ * The caller holds a task reference but has dropped ux_lock. Serialize
+ * with migration and ux_pick(), then check the current tag under RCU.
+ * Sleeping tasks will be checked by their next enqueue.
+ */
+void trans_balance_recheck(struct task_struct *p)
+{
+	struct rq_flags rf;
+	struct rq *rq;
+
+	if (!ux_balance_on())
+		return;
+
+	rq = task_rq_lock(p, &rf);
+	if (task_on_rq_queued(p)) {
+		rcu_read_lock();
+		ux_enqueue(NULL, rq, p, 0);
+		rcu_read_unlock();
+	}
+	task_rq_unlock(rq, p, &rf);
 }
 
 /*

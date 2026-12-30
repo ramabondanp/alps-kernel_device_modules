@@ -481,6 +481,7 @@ static int ux_task_command(unsigned int cmd, void __user *arg)
 	char id[UX_ID_LEN] = {};
 	char name[TASK_COMM_LEN];
 	char buf[UX_INFO_LEN] = {};
+	bool recheck = false;
 	int ret = 0;
 
 	switch (cmd) {
@@ -540,8 +541,12 @@ static int ux_task_command(unsigned int cmd, void __user *arg)
 		ret = ux_convert(p, prio.command);
 	} else {
 		ret = ux_set(p, pid, &req, id);
+		/* Sender markers alone do not change the priority class. */
+		recheck = !ret && req.tags != TRANS_ABINDER_SET && req.tags != TRANS_ABINDER;
 	}
 	mutex_unlock(&ux_lock);
+	if (recheck)
+		trans_balance_recheck(p);
 	put_task_struct(p);
 	put_pid(pid);
 	if (ret)
