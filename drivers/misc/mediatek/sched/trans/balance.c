@@ -132,8 +132,9 @@ static void ux_enqueue(void *data, struct rq *rq, struct task_struct *p, int fla
 }
 
 /*
- * A task can gain a UX tag while waiting behind the cached running task.
- * The caller holds a task reference but has dropped ux_lock. Serialize
+ * A task can gain a UX tag while waiting behind the cached running task, or
+ * while it runs and before it is preempted. The caller keeps the task alive
+ * but has dropped ux_lock and share_lock. Serialize
  * with migration and ux_pick(), then check the current tag under RCU.
  * Sleeping tasks will be checked by their next enqueue.
  */

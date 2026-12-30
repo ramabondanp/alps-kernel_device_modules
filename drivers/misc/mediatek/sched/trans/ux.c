@@ -190,6 +190,7 @@ static void ux_oneway(void *unused, struct task_struct *sender,
 {
 	struct ux_record *rec;
 	struct ux_share *share;
+	bool added = false;
 	u32 epoch = READ_ONCE(generation);
 	u32 tags;
 	int prio;
@@ -235,10 +236,13 @@ static void ux_oneway(void *unused, struct task_struct *sender,
 		goto out;
 	rec = ux_lookup(leader);
 	tags = rec ? READ_ONCE(rec->tags.active) : 0;
-	ux_share_add(receiver, trans_abinder_share(tags), 1);
+	added = ux_share_add(receiver, trans_abinder_share(tags), 1);
 out:
 	spin_unlock(&share_lock);
 	rcu_read_unlock();
+	/* The receiver already runs, so no enqueue will see the new tag. */
+	if (added)
+		trans_balance_recheck(receiver);
 }
 
 static void ux_snapshot(struct trans_ux_input *in, struct task_struct *p)
@@ -278,6 +282,7 @@ static void ux_sync_begin(void *unused, struct task_struct *from,
 {
 	struct trans_ux_input src = {}, dst = {};
 	struct ux_share *share;
+	bool added = false;
 	u32 tags, depth;
 
 	if (READ_ONCE(enabled) != 3)
@@ -295,11 +300,14 @@ static void ux_sync_begin(void *unused, struct task_struct *from,
 	share = ux_shared(from);
 	depth = share && (src.tags & TRANS_UX_SHARE_MASK) ? share->depth : 0;
 	tags = trans_binder_sync(&src, &dst, depth);
-	if (tags && ux_share_add(to, tags, depth + 1))
+	added = tags && ux_share_add(to, tags, depth + 1);
+	if (added)
 		*state |= MTK_BINDER_UX;
 out:
 	spin_unlock(&share_lock);
 	rcu_read_unlock();
+	if (added)
+		trans_balance_recheck(to);
 }
 
 static void ux_sync_end(void *unused, struct task_struct *to, u32 state)
