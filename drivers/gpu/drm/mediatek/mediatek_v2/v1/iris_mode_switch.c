@@ -528,7 +528,8 @@ void iris_frc_mif_reg_set(void)
 		iris_frc_reg_add(IRIS_FRC_MIF_ADDR + FRCC_CTRL_REG3, (0x18002100 | iris_dynamic_sadcore_mid | (iris_dynamic_sadcore_low << 6)
 					| (iris_dynamic_outgain_mid << 18) | (iris_dynamic_outgain_low << 24)) + (1 << 30), 0);
 	else
-		iris_frc_reg_add(IRIS_FRC_MIF_ADDR + FRCC_CTRL_REG3, 0x18602104, 0);
+		iris_frc_reg_add(IRIS_FRC_MIF_ADDR + FRCC_CTRL_REG3,
+				0x18602104 | (pcfg->rfb_in_video ? 0x40000000 : 0), 0);
 	iris_frc_reg_add(IRIS_FRC_MIF_ADDR + FRCC_CTRL_REG4, 0x000C2020 | (iris_dynamic_outcore_mid << 6) | (iris_dynamic_outcore_low << 12), 0);
 	iris_frc_reg_add(IRIS_FRC_MIF_ADDR + FRCC_CTRL_REG5, val_frcc_reg5, 0);
 	iris_frc_reg_add(IRIS_FRC_MIF_ADDR + FRCC_CTRL_REG6, 0x028003C0, 0);
@@ -1009,7 +1010,7 @@ static void iris_ms_pwil_ocp_update(bool force_repeat, bool var_disp_in_frc_post
 
 	if (mspwil_par.mvc_01phase_update) {
 		payload = iris_get_ipopt_payload_data(IRIS_IP_PWIL, 0xB0, 2);
-		temp = payload[2];
+		temp = payload[2] | 0x00200000;
 		iris_frc_reg_add(IRIS_PWIL_ADDR + PWIL_VIDEO_CTRL2, temp, 0);
 	}
 	iris_frc_reg_add(IRIS_PWIL_ADDR + PWIL_REG_UPDATE, 0x100, 1);
@@ -1057,6 +1058,19 @@ static void iris_dtg_te_n2m_mode(int frc)
 	}
 }
 
+static void iris_frc_exit_buf(void)
+{
+	struct iris_cfg *pcfg = iris_get_cfg();
+	uint32_t *payload;
+
+	if (pcfg->tx_mode != DSI_OP_VIDEO_MODE)
+		return;
+
+	payload = iris_get_ipopt_payload_data(IRIS_IP_PWIL, 0xB0, 2);
+	if (payload)
+		payload[2] |= 0x00200000;
+}
+
 static void iris_rfb_mode_prepare(void)
 {
 	//struct iris_cfg *pcfg = iris_get_cfg();
@@ -1099,18 +1113,6 @@ static bool iris_mcu_is_stop(void)
 			return false;
 	} else {
 		return true;
-	}
-}
-
-static void iris_blending_timeout_set(int frc) {
-	bool use_2nd_timing = iris_belongs_to_2nd_timing(&iris_get_cfg()->timing);
-
-	if (frc) {
-		iris_send_ipopt_cmds(IRIS_IP_BLEND, use_2nd_timing ? 0x31 : 0x11);	// blending: frc ocp
-		iris_send_ipopt_cmds(IRIS_IP_BLEND, use_2nd_timing ? 0x30 : 0x10);	// blending: frc
-	} else {
-		iris_send_ipopt_cmds(IRIS_IP_BLEND, 0x21);	// blending: pt ocp
-		iris_send_ipopt_cmds(IRIS_IP_BLEND, 0x20);	// blending: pt
 	}
 }
 
@@ -1179,6 +1181,11 @@ void iris_mode_switch_proc(u32 mode)
 			iris_frc_var_disp = iris_frc_var_disp_dbg;
 			iris_frc_pt_switch_on = iris_frc_pt_switch_on_dbg;
 		}
+		/* neither variable display nor FRC+PT works with a video mode panel */
+		if (pcfg->tx_mode == DSI_OP_VIDEO_MODE) {
+			iris_frc_var_disp = 0;
+			iris_frc_pt_switch_on = 0;
+		}
 
 		iris_ulps_source_sel(ULPS_NONE);
 		/*Power up FRC domain*/
@@ -1200,6 +1207,8 @@ void iris_mode_switch_proc(u32 mode)
 		mspwil_par.frc_var_disp = iris_frc_var_disp == 1;
 		mspwil_par.frc_pt_switch_on = iris_frc_pt_switch_on;
 		mspwil_par.cmd_disp_on = 0;
+		mspwil_par.frc_from_pt = pcfg->rx_mode == DSI_OP_VIDEO_MODE &&
+			pcfg->tx_mode == DSI_OP_VIDEO_MODE && !pcfg->rfb_in_video;
 		iris_pwil_frc_ratio_and_01phase_set();
 		iris_ms_pwil_dma_update(&mspwil_par);
 		iris_ms_pwil_ocp_update(false, false);
@@ -1216,12 +1225,12 @@ void iris_mode_switch_proc(u32 mode)
 		if (iris_frc_fallback_disable) {	// disable mcu during mcu
 			iris_mcu_sw_reset(1);
 		}
-		iris_blending_timeout_set(1);
 	} else if (mode == IRIS_MODE_FRC2RFB) {
 		if (iris_dport_output_toggle)
 			iris_dport_output_mode(0);
 		iris_rfb_mode_enter(pcfg->rfb_in_video);
 		iris_pwil_sdr2hdr_resolution_set(false);
+		iris_peaking_level_set(iris_get_setting()->quality_cur.pq_setting.peaking);
 		if (pcfg->mcu_running)
 			iris_proxy_mcu_stop();
 	} else if (mode == IRIS_MODE_PT2RFB) {
@@ -1243,11 +1252,13 @@ void iris_mode_switch_proc(u32 mode)
 				iris_dport_output_mode(0);
 			iris_frc_mode_enter();
 			iris_pwil_sdr2hdr_resolution_set(true);
+			iris_peaking_level_set(1);
 		} else
 			IRIS_LOGE("frc setting not ready!");
 	} else if (mode == IRIS_MODE_RFB_PREPARE) {
 		iris_rfb_mode_prepare();
 		mspwil_par.cmd_disp_on = 0;
+		iris_frc_exit_buf();
 		iris_ms_pwil_dma_update(&mspwil_par);
 		// no need set force repeat in video mode, single channel only in video mode
 		force_repeat = pcfg->rx_mode ? true : false;
@@ -1275,7 +1286,6 @@ void iris_mode_switch_proc(u32 mode)
 			force_repeat = pcfg->rx_mode ? true : false;
 			iris_ms_pwil_ocp_update(force_repeat, false);
 		}
-		iris_blending_timeout_set(0);
 	} else if (mode == IRIS_MODE_RFB_POST || mode == IRIS_MODE_FRC_CANCEL) {
 		if (pcfg->mcu_running) {
 			if (pcfg->rx_mode == DSI_OP_CMD_MODE) {// command mode

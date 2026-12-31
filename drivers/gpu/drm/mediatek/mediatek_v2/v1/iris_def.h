@@ -366,6 +366,7 @@ struct iris_mspwil_parameter {
 	int in_fps_ratio;
 	int mvc_01phase_update;
 	int mvc_01phase;
+	int frc_from_pt;	// video mode enters FRC without RFB
 };
 
 enum pwil_mode {

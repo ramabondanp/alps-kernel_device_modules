@@ -2546,7 +2546,7 @@ void iris_ms_pwil_dma_update(struct iris_mspwil_parameter *par)
 		if (pcfg->dual_setting)
 			pwil_video_opt = 0xB1;
 		payload = iris_get_ipopt_payload_data(IRIS_IP_PWIL, pwil_video_opt, 2);
-		temp = (payload[2] & (~0x80000000)) | (par->mvc_01phase<<31);
+		temp = (payload[2] & ~0x80000004) | (par->mvc_01phase<<31) | (par->frc_from_pt<<2);
 		iris_set_ipopt_payload_data(IRIS_IP_PWIL, pwil_video_opt, 4, temp);
 		iris_update_ip_opt(popt, IP_OPT_MAX, IRIS_IP_PWIL, pwil_video_opt, 0x01);
 	}
