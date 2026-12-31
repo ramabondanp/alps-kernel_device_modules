@@ -206,6 +206,25 @@ static void iris_vdo_mode_send_cmd_post(struct cmdq_pkt *handle,
 	mtk_ddp_comp_io_cmd(comp, handle, COMP_REG_START, NULL);
 }
 
+/*
+ * A video mode panel loses its stream while a CMDQ packet sends commands,
+ * so put as many commands into one packet as the stock driver does.
+ */
+static int iris_cmdq_batch_size(const struct iris_cmd_set *pset)
+{
+	u32 split = iris_get_cfg()->split_pkt_size;
+	size_t len = 0;
+	int i;
+
+	for (i = 0; i < pset->count; i++)
+		len += pset->cmds[i].msg.tx_len;
+
+	if (split > len)
+		return max_t(int, pset->count, 1);
+
+	return max_t(int, 3840 / (split + 8), 1);
+}
+
 int iris_send_cmdq_cmds(struct iris_cmd_set *pset, int need_lock, struct cmdq_pkt *cmdq_handle)
 {
 	bool is_frame_mode = true;
@@ -214,8 +233,8 @@ int iris_send_cmdq_cmds(struct iris_cmd_set *pset, int need_lock, struct cmdq_pk
 	struct cmdq_pkt *temp_handle;
 	int i = 0;
 	int count;
-	int div_base = 10;
-	int div_count = div_base;
+	int div_base;
+	int div_count;
 	int curr = 0;
 	struct iris_cmd_desc *pdesc = NULL;
 
@@ -226,6 +245,8 @@ int iris_send_cmdq_cmds(struct iris_cmd_set *pset, int need_lock, struct cmdq_pk
 	}
 
 	count = pset->count;
+	div_base = iris_cmdq_batch_size(pset);
+	div_count = div_base;
 	if (!cmdq_handle) {
 		struct mtk_drm_crtc *mtk_crtc = pcfg->mtk_comp->mtk_crtc;
 
@@ -516,39 +537,48 @@ static void _iris_dsi_write_mult_vals(u32 size, u32 *pvalues, int need_lock, str
 	u32 max_size = 48; /*(196 -4)/4*/
 #endif
 	u32 header = 0xFFFFFFF4;
-	struct iris_ocp_cmd ocp_cmd;
-	struct iris_cmd_desc iris_ocp_cmd[] = {
-		{{0, MIPI_DSI_GENERIC_LONG_WRITE, 0,
-			 CMD_PKT_SIZE, ocp_cmd.cmd, 0, NULL}, 1, 0} };
+	struct iris_ocp_cmd *ocp_cmds;
+	struct iris_cmd_desc *descs;
+	u32 cnt = DIV_ROUND_UP(size, max_size);
+	u32 n;
 
 	if (size % 2 != 0) {
 		IRIS_LOGE("%s(), need to be mult pair of address and value", __func__);
 		return;
 	}
 
-	while (size > 0) {
-		memset(&ocp_cmd, 0, sizeof(ocp_cmd));
+	if (!cnt)
+		return;
 
-		_iris_add_cmd_payload(&ocp_cmd, header);
-		if (size < max_size) {
-			for (i = 0; i < size; i++)
-				_iris_add_cmd_payload(&ocp_cmd, pvalues[i]);
-
-			size = 0;
-		} else {
-			for (i = 0; i < max_size; i++)
-				_iris_add_cmd_payload(&ocp_cmd, pvalues[i]);
-
-			pvalues += max_size;
-			size -= max_size;
-		}
-		iris_ocp_cmd[0].msg.tx_len = ocp_cmd.cmd_len;
-		IRIS_LOGD("%s(), header: 0x%08x, len: %zu",
-				__func__,
-				header, iris_ocp_cmd[0].msg.tx_len);
-
-		_iris_dsi_send_cmds(iris_ocp_cmd, 1, DSI_CMD_SET_STATE_HS, need_lock, cmdq_handle);
+	ocp_cmds = kvcalloc(cnt, sizeof(*ocp_cmds), GFP_KERNEL);
+	descs = kvcalloc(cnt, sizeof(*descs), GFP_KERNEL);
+	if (!ocp_cmds || !descs) {
+		IRIS_LOGE("%s(), no memory for %u packets", __func__, cnt);
+		goto out;
 	}
+
+	for (n = 0; n < cnt; n++) {
+		u32 words = min(size, max_size);
+
+		_iris_add_cmd_payload(&ocp_cmds[n], header);
+		for (i = 0; i < words; i++)
+			_iris_add_cmd_payload(&ocp_cmds[n], pvalues[i]);
+		pvalues += words;
+		size -= words;
+
+		descs[n].msg.type = MIPI_DSI_GENERIC_LONG_WRITE;
+		descs[n].msg.tx_buf = ocp_cmds[n].cmd;
+		descs[n].msg.tx_len = ocp_cmds[n].cmd_len;
+		descs[n].last_command = n == cnt - 1;
+		IRIS_LOGD("%s(), header: 0x%08x, len: %zu",
+				__func__, header, descs[n].msg.tx_len);
+	}
+
+	_iris_dsi_send_cmds(descs, cnt, DSI_CMD_SET_STATE_HS, need_lock, cmdq_handle);
+
+out:
+	kvfree(descs);
+	kvfree(ocp_cmds);
 }
 
 static void _iris_i2c_write_mult_vals(u32 size, u32 *pvalues)
