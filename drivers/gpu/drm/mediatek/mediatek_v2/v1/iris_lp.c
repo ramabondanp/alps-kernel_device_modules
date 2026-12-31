@@ -354,7 +354,7 @@ static bool iris_pmu_power_get(enum iris_pmu_domain domain_id)
 	return ((pmu_ctrl & domain_id) != 0);
 }
 
-void _iris_video_abyp_power(bool on)
+static int _iris_video_abyp_power(bool on)
 {
 	struct iris_update_regval regval;
 	struct iris_cfg *pcfg;
@@ -374,9 +374,8 @@ void _iris_video_abyp_power(bool on)
 	iris_update_bitmask_regval_nonread(&regval, false);
 	/* In bypass a DSI packet goes to the panel and not to the chip. */
 	if (pcfg->iris_i2c_switch)
-		iris_send_ipopt_cmds_i2c(IRIS_IP_SYS, regval.opt_id);
-	else
-		iris_send_ipopt_cmds(IRIS_IP_SYS, regval.opt_id);
+		return iris_send_ipopt_cmds_i2c(IRIS_IP_SYS, regval.opt_id);
+	return iris_send_ipopt_cmds(IRIS_IP_SYS, regval.opt_id);
 }
 
 /* power on & off mipi2 domain */
@@ -1157,13 +1156,16 @@ enter_abyp_loop:
 	abyp_status_gpio = _iris_lp_check_gpio_status(50, 1);
 	if (abyp_status_gpio == 1) {
 		/* disable dynamic power gating, power down other domains */
-		_iris_video_abyp_power(false);
+		pcfg->abypss_ctrl.abypass_mode = ANALOG_BYPASS_MODE;
+		if (_iris_video_abyp_power(false)) {
+			IRIS_LOGE("Failed to power down domains, keeping MIPI on");
+			return false;
+		}
 		IRIS_LOGI("power down other domains");
 
 		iris_send_one_wired_cmd(IRIS_POWER_DOWN_MIPI);
 		IRIS_LOGI("power down mipi");
 
-		pcfg->abypss_ctrl.abypass_mode = ANALOG_BYPASS_MODE;
 		IRIS_LOGI("Enter abyp done");
 		return false;
 	}
@@ -1196,7 +1198,10 @@ void iris_abyp_power_down(void)
 	if (pcfg->abypss_ctrl.abypass_mode != ANALOG_BYPASS_MODE)
 		return;
 
-	_iris_video_abyp_power(false);
+	if (_iris_video_abyp_power(false)) {
+		IRIS_LOGE("Failed to power down domains, keeping MIPI on");
+		return;
+	}
 	IRIS_LOGI("power down other domains");
 
 	iris_send_one_wired_cmd(IRIS_POWER_DOWN_MIPI);
@@ -1204,7 +1209,7 @@ void iris_abyp_power_down(void)
 }
 
 /* Raise the core voltage while the bypassed domains are brought back up. */
-static void _iris_process_core_voltage(bool boost)
+static int _iris_process_core_voltage(bool boost)
 {
 	struct iris_ip_opt *popt = iris_find_ip_opt(IRIS_IP_SYS, 0x10);
 	const u32 *payload;
@@ -1213,7 +1218,7 @@ static void _iris_process_core_voltage(bool boost)
 	if (!popt || !popt->cmd || !popt->cmd->msg.tx_buf ||
 	    popt->cmd->msg.tx_len < 3 * sizeof(u32)) {
 		IRIS_LOGE("%s(), no core voltage setting", __func__);
-		return;
+		return -EINVAL;
 	}
 
 	payload = popt->cmd->msg.tx_buf;
@@ -1222,8 +1227,7 @@ static void _iris_process_core_voltage(bool boost)
 	if (boost)
 		reg[1] = (reg[1] & ~GENMASK(8, 2)) | 0x31 << 2;
 
-	if (iris_i2c_single_conver_ocp_write(reg, 1))
-		IRIS_LOGE("%s(), i2c send fail", __func__);
+	return iris_i2c_single_conver_ocp_write(reg, 1);
 }
 
 static bool _iris_video_abyp_exit(int mode)
@@ -1231,6 +1235,7 @@ static bool _iris_video_abyp_exit(int mode)
 	struct iris_cfg *pcfg = iris_get_cfg();
 	int abyp_status_gpio = 1;
 	int toler_cnt = 1;
+	int ret;
 
 	IRIS_LOGI("%s", __func__);
 
@@ -1241,18 +1246,26 @@ exit_abyp_loop:
 	}
 
 	/* power up other domains manually */
-	_iris_video_abyp_power(true);
+	ret = _iris_video_abyp_power(true);
+	if (ret) {
+		IRIS_LOGE("Domain power up failed: %d", ret);
+		return false;
+	}
 	IRIS_LOGI("power up other domains");
-	_iris_process_core_voltage(true);
+	ret = _iris_process_core_voltage(true);
+	if (ret)
+		goto restore_voltage;
 	pcfg->prev_sw_n2m = 0;
 	iris_dtg_setting_update(NULL, true);
 	usleep_range(5000, 5001);
 
 	/* configure other domains IP via DMA trigger */
 	if (pcfg->iris_i2c_switch)
-		iris_send_ipopt_cmds_i2c(IRIS_IP_DMA, 0xe5);
+		ret = iris_send_ipopt_cmds_i2c(IRIS_IP_DMA, 0xe5);
 	else
-		iris_send_ipopt_cmds(IRIS_IP_DMA, 0xe5);
+		ret = iris_send_ipopt_cmds(IRIS_IP_DMA, 0xe5);
+	if (ret)
+		goto restore_voltage;
 	IRIS_LOGI("write dma to trigger other domains");
 	usleep_range(10000, 10001);
 
@@ -1263,7 +1276,8 @@ exit_abyp_loop:
 			iris_lightup();
 			pcfg->iris_initialized = true;
 		}
-		_iris_process_core_voltage(false);
+		if (_iris_process_core_voltage(false))
+			IRIS_LOGE("Failed to restore core voltage");
 		/* enable dynamic power gating if needed */
 		if (pcfg->lp_ctrl.dynamic_power) {
 			IRIS_LOGI(" [%s, %d] open psr_mif osd first address eco.",
@@ -1289,8 +1303,11 @@ exit_abyp_loop:
 		goto exit_abyp_loop;
 	}
 
-	_iris_process_core_voltage(false);
-	IRIS_LOGE("Exit abyp Failed!");
+	ret = -EIO;
+restore_voltage:
+	if (_iris_process_core_voltage(false))
+		IRIS_LOGE("Failed to restore core voltage");
+	IRIS_LOGE("Exit abyp failed: %d", ret);
 	pcfg->abypss_ctrl.abypass_mode = ANALOG_BYPASS_MODE;
 	return false;
 }
