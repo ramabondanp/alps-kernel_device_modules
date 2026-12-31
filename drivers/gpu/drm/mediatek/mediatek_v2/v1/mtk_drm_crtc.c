@@ -40,6 +40,7 @@
 #include "mtk_drm_arr.h"
 #include "mtk_drm_drv.h"
 #include "mtk_drm_crtc.h"
+#include "mtk_panel_hbm.h"
 #include "mtk_drm_ddp.h"
 #include "mtk_drm_ddp_comp.h"
 #include "mtk_drm_gem.h"
@@ -3713,7 +3714,8 @@ int mtk_drm_aod_scp_get_dsi_ulps_wakeup_prd(struct drm_crtc *crtc)
 	return ulps_wakeup_prd;
 }
 
-int mtk_drm_crtc_set_panel_hbm(struct drm_crtc *crtc, bool en)
+/* Return 1 if a command was sent, 0 if the panel already has this state. */
+static int __mtk_drm_crtc_send_panel_hbm(struct drm_crtc *crtc, bool en)
 {
 	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
 	struct mtk_ddp_comp *comp = mtk_ddp_comp_request_output(mtk_crtc);
@@ -3774,6 +3776,29 @@ int mtk_drm_crtc_set_panel_hbm(struct drm_crtc *crtc, bool en)
 
 	cmdq_pkt_flush(cmdq_handle);
 	cmdq_pkt_destroy(cmdq_handle);
+
+	return 1;
+}
+
+int mtk_drm_crtc_send_panel_hbm(struct drm_crtc *crtc, bool en)
+{
+	int ret = __mtk_drm_crtc_send_panel_hbm(crtc, en);
+
+	return ret < 0 ? ret : 0;
+}
+
+int mtk_drm_crtc_set_panel_hbm(struct drm_crtc *crtc, bool en)
+{
+	struct mtk_ddp_comp *comp = mtk_ddp_comp_request_output(to_mtk_crtc(crtc));
+	int ret;
+
+	/* A frame without HBM_ENABLE must not end HBM requested through sysfs. */
+	if (!en && comp && mtk_dsi_panel_hbm_held(comp))
+		return 0;
+
+	ret = __mtk_drm_crtc_send_panel_hbm(crtc, en);
+	if (ret <= 0)
+		return ret;
 
 	if (en) {
 		int blank = TRAN_DISP_BLANK_NOTIFY_FINGERPRINT;
