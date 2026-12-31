@@ -62,6 +62,7 @@
 /* ********* end Panel Master *********** */
 /* ********** bridge ic ***************** */
 #include "mtk_disp_bdg.h"
+#include "mtk_panel_hbm.h"
 #include "mtk_dsi.h"
 //#include "mtk_reg_disp_bdg.h"
 /* ************end bridge ic ************* */
@@ -6004,6 +6005,7 @@ SKIP_WAIT_FRAME_DONE:
 		mtk_dsi_panel_power(dsi, false);
 
 	dsi->output_en = false;
+	dsi->panel_hbm_hold = false;
 	dsi->doze_enabled = new_doze_state;
 
 	mtk_vidle_force_power_ctrl_by_cpu(false);
@@ -12871,6 +12873,65 @@ static void mtk_dsi_timing_change(struct mtk_dsi *dsi,
 		mtk_dsi_cmd_timing_change(dsi, mtk_crtc, old_state);
 	else
 		mtk_dsi_vdo_timing_change(dsi, mtk_crtc, old_state);
+}
+
+/* Longer than a fingerprint capture. Limits HBM if userspace never writes 0. */
+#define PANEL_HBM_HOLD_MS	5000
+
+/*
+ * True while userspace keeps HBM on through lcm_hbm_state. Doze never
+ * inherits it.
+ */
+bool mtk_dsi_panel_hbm_held(struct mtk_ddp_comp *comp)
+{
+	struct mtk_dsi *dsi;
+
+	if (mtk_ddp_comp_get_type(comp->id) != MTK_DSI)
+		return false;
+
+	dsi = container_of(comp, struct mtk_dsi, ddp_comp);
+	return dsi->panel_hbm_hold && !dsi->doze_enabled &&
+	       time_before(jiffies, dsi->panel_hbm_expires);
+}
+
+/*
+ * Set panel HBM outside an atomic commit. As in the stock driver, ignore
+ * the request while the panel is off or in doze. Unlike it, use the packet
+ * of the atomic path, which waits for a mode switch and keeps backlight
+ * commands out.
+ */
+void mtk_dsi_set_panel_hbm(struct drm_crtc *crtc, bool en)
+{
+	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
+	struct mtk_ddp_comp *comp;
+	struct mtk_dsi *dsi;
+
+	DDP_MUTEX_LOCK(&mtk_crtc->lock, __func__, __LINE__);
+
+	comp = mtk_ddp_comp_request_output(mtk_crtc);
+	if (!comp || mtk_ddp_comp_get_type(comp->id) != MTK_DSI)
+		goto unlock;
+
+	dsi = container_of(comp, struct mtk_dsi, ddp_comp);
+	/* Drop the hold even if the panel cannot take the command now. */
+	if (!en)
+		dsi->panel_hbm_hold = false;
+
+	if (!crtc->state || !crtc->state->active || !dsi->output_en ||
+	    dsi->doze_enabled) {
+		DDPMSG("%s: skip en=%d, panel off or in doze\n", __func__, en);
+		goto unlock;
+	}
+
+	if (mtk_drm_crtc_send_panel_hbm(crtc, en)) {
+		DDPPR_ERR("%s: failed to set en=%d\n", __func__, en);
+		goto unlock;
+	}
+	dsi->panel_hbm_hold = en;
+	dsi->panel_hbm_expires = jiffies + msecs_to_jiffies(PANEL_HBM_HOLD_MS);
+
+unlock:
+	DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
 }
 
 static irqreturn_t dsi_te1_irq_handler(int irq, void *data)
