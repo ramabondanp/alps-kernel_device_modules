@@ -177,32 +177,29 @@ FREE_BUFFER:
 
 static int iris_i2c_send_msg(struct i2c_msg *msgs, int len)
 {
-	int retry = 0;
-	int ret = -EINVAL;
 	struct i2c_client *client = iris_i2c_handle;
+	int retry, ret;
 
-	if (msgs == NULL || len < 1)
-		return ret;
-
-	while (retry < 3) {
-		ret = i2c_transfer(client->adapter, msgs, len);
-		if (ret < 1) {
-			retry++;
-			pr_err("iris meet with error when send i2c msg ret = %d\n", ret);
-			i2c_recover_bus(client->adapter);
-			udelay(100);
-		} else
-			break;
-	}
-
-	if (retry == 3) {
-		pr_err("iris can not transfer msgs\n");
-		print_hex_dump(KERN_ERR, "", DUMP_PREFIX_NONE, 16, 4,
-				(uint8_t *)(msgs[0].buf) + 1, 8, false);
+	if (!msgs || len < 1)
 		return -EINVAL;
+
+	for (retry = 0; retry < 3; retry++) {
+		ret = i2c_transfer(client->adapter, msgs, len);
+		if (ret == len)
+			return 0;
+
+		/* A completed prefix may already have triggered a register write. */
+		if (ret > 0) {
+			pr_err("iris: incomplete I2C transfer (%d/%d)\n", ret, len);
+			return -EIO;
+		}
+
+		pr_err("iris: I2C transfer failed: %d\n", ret);
+		i2c_recover_bus(client->adapter);
+		udelay(100);
 	}
 
-	return 0;
+	return ret < 0 ? ret : -EIO;
 }
 
 static int iris_i2c_cmd_four_write(struct addr_val_i2c *val, int len)
