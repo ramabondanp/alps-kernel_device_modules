@@ -357,10 +357,7 @@ static bool iris_pmu_power_get(enum iris_pmu_domain domain_id)
 void _iris_video_abyp_power(bool on)
 {
 	struct iris_update_regval regval;
-	struct iris_update_ipopt popt;
 	struct iris_cfg *pcfg;
-	bool is_ulps_enable = 0;
-	uint8_t path = iris_pq_update_path;
 
 	pcfg = iris_get_cfg();
 
@@ -375,10 +372,11 @@ void _iris_video_abyp_power(bool on)
 	IRIS_LOGE("%s 0x%x 0x%x", __func__, regval.mask, regval.value);
 
 	iris_update_bitmask_regval_nonread(&regval, false);
-	iris_init_update_ipopt(&popt, IRIS_IP_SYS, regval.opt_id, regval.opt_id, 0);
-	is_ulps_enable = iris_disable_ulps(path);
-	iris_update_pq_opt(&popt, 1, path);
-	iris_enable_ulps(path, is_ulps_enable);
+	/* In bypass a DSI packet goes to the panel and not to the chip. */
+	if (pcfg->iris_i2c_switch)
+		iris_send_ipopt_cmds_i2c(IRIS_IP_SYS, regval.opt_id);
+	else
+		iris_send_ipopt_cmds(IRIS_IP_SYS, regval.opt_id);
 }
 
 /* power on & off mipi2 domain */
