@@ -101,6 +101,8 @@ int iris_create_cmdq_handle(struct cmdq_pkt **phandle, bool *is_frame_mode)
 
 	*phandle = cmdq_pkt_create(mtk_crtc->gce_obj.client[CLIENT_CFG]);
 	cmdq_handle = *phandle;
+	if (IS_ERR_OR_NULL(cmdq_handle))
+		return cmdq_handle ? PTR_ERR(cmdq_handle) : -ENOMEM;
 
 	*is_frame_mode = mtk_crtc_is_frame_trigger_mode(crtc);
 
@@ -172,7 +174,7 @@ int iris_destory_cmdq_handle(struct cmdq_pkt **phandle, bool is_frame_mode)
 	}
 	cmdq_pkt_destroy(cmdq_handle);
 
-	return 0;
+	return ret;
 }
 
 int iris_destory_conti_cmdq_handle(struct cmdq_pkt **phandle, bool is_frame_mode)
@@ -235,6 +237,7 @@ int iris_send_cmdq_cmds(struct iris_cmd_set *pset, int need_lock, struct cmdq_pk
 	int count;
 	int div_base;
 	int div_count;
+	int ret;
 	int curr = 0;
 	struct iris_cmd_desc *pdesc = NULL;
 
@@ -261,8 +264,9 @@ int iris_send_cmdq_cmds(struct iris_cmd_set *pset, int need_lock, struct cmdq_pk
 			div_count = count;
 
 		while (div_count) {
-			if (iris_create_cmdq_handle(&temp_handle, &is_frame_mode))
-				return -EINVAL;
+			ret = iris_create_cmdq_handle(&temp_handle, &is_frame_mode);
+			if (ret)
+				return ret;
 
 			if (!is_frame_mode && dsi_op->transfer_vdo2cmd && mtk_crtc) {
 				cmdq_pkt_wfe(temp_handle,
@@ -293,7 +297,9 @@ int iris_send_cmdq_cmds(struct iris_cmd_set *pset, int need_lock, struct cmdq_pk
 				iris_vdo_mode_send_cmd_post(temp_handle,
 							    pcfg->mtk_comp);
 
-			iris_destory_cmdq_handle(&temp_handle, is_frame_mode);
+			ret = iris_destory_cmdq_handle(&temp_handle, is_frame_mode);
+			if (ret)
+				return ret;
 
 			count -= div_count;
 			curr += div_count;
@@ -334,21 +340,27 @@ bool iris_is_abyp_mode(void)
 		 == ANALOG_BYPASS_MODE;
 }
 
-static void iris_send_noncmdq_cmds(struct iris_cmd_desc *cmds, u32 cnt,
+static int iris_send_noncmdq_cmds(struct iris_cmd_desc *cmds, u32 cnt,
 		enum dsi_cmd_set_state state)
 {
 	int i = 0;
 	struct iris_cfg *pcfg = iris_get_cfg();
 
 	for (i = 0; i < cnt; i++) {
-		mipi_dsi_generic_write(pcfg->dsi_dev, cmds[i].msg.tx_buf, cmds[i].msg.tx_len);
+		ssize_t ret = mipi_dsi_generic_write(pcfg->dsi_dev, cmds[i].msg.tx_buf,
+						     cmds[i].msg.tx_len);
+
+		if (ret < 0)
+			return ret;
 	}
+	return 0;
 }
 
-void iris_i2c_send_cmds(struct iris_cmd_set *pset)
+static int __maybe_unused iris_i2c_send_cmds(struct iris_cmd_set *pset)
 {
 	u32 header;
 	int cmd_indx = 0;
+	int ret;
 	struct iris_cmd_desc *pdesc = pset->cmds;
 
 	for (cmd_indx = 0; cmd_indx < pset->count; cmd_indx++) {
@@ -364,22 +376,25 @@ void iris_i2c_send_cmds(struct iris_cmd_set *pset)
 			  header, pdesc->msg.tx_len);
 		switch (header & 0x0f) {
 		case OCP_SINGLE_WRITE_BYTEMASK:
-			iris_i2c_ocp_single_write(tx_buf + 1, len - 1);
+			ret = iris_i2c_ocp_single_write(tx_buf + 1, len - 1);
 			break;
 		case OCP_BURST_WRITE:
-			iris_i2c_ocp_burst_write(tx_buf + 1, len - 1);
+			ret = iris_i2c_ocp_burst_write(tx_buf + 1, len - 1);
 			break;
 		case PXLW_DIRECTBUS_WRITE:
-			iris_i2c_direct_write(tx_buf + 1, len - 1, header);
+			ret = iris_i2c_direct_write(tx_buf + 1, len - 1, header);
 			break;
 		default:
-			break;
+			return -EINVAL;
 		}
+		if (ret)
+			return ret;
 		pdesc++;
 	}
+	return 0;
 }
 
-static void _iris_dsi_send_cmds(struct iris_cmd_desc *cmds, u32 cnt,
+static int _iris_dsi_send_cmds(struct iris_cmd_desc *cmds, u32 cnt,
 		enum dsi_cmd_set_state state,
 		int need_lock,
 		struct cmdq_pkt *cmdq_handle)
@@ -397,16 +412,17 @@ static void _iris_dsi_send_cmds(struct iris_cmd_desc *cmds, u32 cnt,
 		pcfg->dsi_dev->mode_flags &= ~(MIPI_DSI_MODE_LPM);
 
 	if (pcfg->valid == PARAM_PARSED)
-		iris_send_noncmdq_cmds(cmds, cnt, state);
+		return iris_send_noncmdq_cmds(cmds, cnt, state);
 	else if (pcfg->valid > PARAM_PARSED) {
 		if (pcfg->valid == PARAM_PREPARED)
 			cmdset.state = DSI_CMD_SET_STATE_LP;
 #ifdef IRIS_I2C_ENABLE
-		iris_i2c_send_cmds(&cmdset);
+		return iris_i2c_send_cmds(&cmdset);
 #else
-		iris_send_cmdq_cmds(&cmdset, need_lock, cmdq_handle);
+		return iris_send_cmdq_cmds(&cmdset, need_lock, cmdq_handle);
 #endif
 	}
+	return -EINVAL;
 }
 
 int32_t iris_send_cmdset(struct iris_cmd_set *pcmd_set)
@@ -947,17 +963,14 @@ int iris_dsi_send_cmds(
 	int need_lock = 1;
 	struct cmdq_pkt * cmdq_handle  = NULL;
 
-	_iris_dsi_send_cmds(cmds, count, state, need_lock, cmdq_handle);
-
-	return 0;
+	return _iris_dsi_send_cmds(cmds, count, state, need_lock, cmdq_handle);
 }
 
 int  iris_dsi_send_cmds_lockcmdq(
 		struct iris_cmd_desc *cmds, u32 count,
 		enum dsi_cmd_set_state state, int need_lock, struct cmdq_pkt *cmdq_handle)
 {
-	_iris_dsi_send_cmds(cmds, count, state, need_lock, cmdq_handle);
-	return 0;
+	return _iris_dsi_send_cmds(cmds, count, state, need_lock, cmdq_handle);
 }
 
 static u32 _iris_pt_get_split_pkt_cnt(int dlen)
