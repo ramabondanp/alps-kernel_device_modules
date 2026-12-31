@@ -40,6 +40,7 @@
 #include "mtk_drm_arr.h"
 #include "mtk_drm_drv.h"
 #include "mtk_drm_crtc.h"
+#include "mtk_panel_hbm.h"
 #include "mtk_drm_ddp.h"
 #include "mtk_drm_ddp_comp.h"
 #include "mtk_drm_gem.h"
@@ -3724,6 +3725,10 @@ int mtk_drm_crtc_set_panel_hbm(struct drm_crtc *crtc, bool en)
 
 	if (!(comp && comp->funcs && comp->funcs->io_cmd))
 		return -EINVAL;
+
+	/* A frame without HBM_ENABLE must not end HBM requested through sysfs. */
+	if (!en && mtk_dsi_panel_hbm_held(comp))
+		return 0;
 
 	comp->funcs->io_cmd(comp, NULL, DSI_HBM_GET_STATE, &state);
 	if (state == en)
