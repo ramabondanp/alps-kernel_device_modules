@@ -1368,14 +1368,18 @@ bool iris_abypass_switch_proc(int mode, bool pending, bool first)
 	/* Ensure any boot-time I2C preload completes before switching modes. */
 	flush_work(&pcfg->i2c_preload_work);
 
+	mutex_lock(&pcfg->abypss_ctrl.abypass_mutex);
+	if (dest_mode == pcfg->abypss_ctrl.abypass_mode) {
+		pt_mode = iris_is_pt_mode();
+		mutex_unlock(&pcfg->abypss_ctrl.abypass_mutex);
+		IRIS_LOGI("%s: already in mode %d", __func__, dest_mode);
+		return pt_mode;
+	}
+
 	// Check GPIO or mipi inside abyp_enter, abyp_exit
 	if (pcfg->abyp_ops.abyp_select(dest_mode) == ANALOG_BYPASS_MODE) {
-		mutex_lock(&pcfg->abypss_ctrl.abypass_mutex);
-
 		pt_mode = pcfg->abyp_ops.abyp_enter(mode & 0x3);
 		iris_clean_frc_status(pcfg);
-
-		mutex_unlock(&pcfg->abypss_ctrl.abypass_mutex);
 	} else if (pcfg->abyp_ops.abyp_select(dest_mode) == PASS_THROUGH_MODE) {
 		if (pcfg->iris_i2c_switch) {
 			IRIS_LOGI("Exit abyp mode start");
@@ -1385,16 +1389,15 @@ bool iris_abypass_switch_proc(int mode, bool pending, bool first)
 				pcfg->abyp_ops.pre_config_for_timing();
 		}
 
-		mutex_lock(&pcfg->abypss_ctrl.abypass_mutex);
 		pt_mode = pcfg->abyp_ops.abyp_exit(mode & 0x3);
 		/* Soft Iris switch iris PQ: Close dport after enter PT imediately,
 		 * IrisService will open dport after PQ switch
 		 */
 		if (dport_status && pt_mode)
 			iris_dom_set(0);
-		mutex_unlock(&pcfg->abypss_ctrl.abypass_mutex);
 	} else
 		IRIS_LOGE("%s: switch mode: %d not supported!", __func__, mode);
+	mutex_unlock(&pcfg->abypss_ctrl.abypass_mutex);
 
 	if (debug_lp_opt & 0x1000) {
 		IRIS_LOGI("%s mode: %d -> %d spend time %d", __func__, prev_mode, dest_mode,
