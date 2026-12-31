@@ -9,6 +9,7 @@
 #include <linux/string.h>
 #include <linux/platform_device.h>
 #include <linux/debugfs.h>
+#include <linux/gcd.h>
 #include <drm/drm_modes.h>
 
 #include "drm_internal.h"
@@ -31,6 +32,7 @@
 #include "iris_frc.h"
 #include "iris_log.h"
 #include "iris_mtk_api.h"
+#include "iris_i2c.h"
 
 
 struct iris_frc_setting *frc_setting;
@@ -1669,6 +1671,102 @@ bool iris_update_vfr(struct iris_cfg *pcfg, bool enable)
 void iris_update_frc_fps(u8 iris_fps)
 {
 	iris_get_cfg()->frc_setting.out_fps = iris_fps;
+}
+
+/* Ratio used by the DTG to repeat input frames, 0 when none is needed. */
+static u32 iris_dtg_sw_n2m(const struct iris_cfg *pcfg)
+{
+	u32 div;
+
+	if (pcfg->pwil_mode == PT_MODE || pcfg->panel_te == pcfg->ap_te)
+		return 0;
+
+	div = gcd(pcfg->panel_te, pcfg->ap_te);
+	return BIT(30) | (pcfg->panel_te / div) << 16 | pcfg->ap_te / div;
+}
+
+/* The update order depends on whether the frame ratio goes up or down. */
+static u32 iris_dtg_n2m_update_cmd(u32 prev, u32 curr)
+{
+	u32 prev_n = prev ? (prev >> 16) & 0x3ff : 1;
+	u32 prev_m = prev ? prev & 0x3ff : 1;
+	u32 curr_n = curr ? (curr >> 16) & 0x3ff : 1;
+	u32 curr_m = curr ? curr & 0x3ff : 1;
+
+	return prev_m * curr_n > prev_n * curr_m ? 3 : 2;
+}
+
+/*
+ * Rescale the DTG vertical timing from the rate described by the firmware
+ * payload to the current panel and input rates.  With a CMDQ handle the
+ * registers are written by the packet that is changing the DSI timing.
+ */
+void iris_dtg_setting_update(struct cmdq_pkt *handle, bool i2c)
+{
+	struct iris_cfg *pcfg = iris_get_cfg();
+	u32 out_vtotal, in_vtotal, vtotal, lines, n2m, buf[19];
+	struct iris_ip_opt *popt;
+	u32 *val = buf + 1;
+	const u32 *regs;
+	int ret;
+
+	if (pcfg->tx_mode != DSI_OP_VIDEO_MODE)
+		return;
+	if (!pcfg->default_panel_te || !pcfg->panel_te || !pcfg->ap_te)
+		return;
+
+	/* An OCP header and address precede consecutive DTG registers from 0. */
+	popt = iris_find_ip_opt(IRIS_IP_DTG, 0);
+	if (!popt || !popt->cmd || !popt->cmd->msg.tx_buf ||
+	    popt->cmd->msg.tx_len < 2 * sizeof(u32) + DTG_REG_12 + sizeof(u32)) {
+		IRIS_LOGE("%s(), no DTG setting", __func__);
+		return;
+	}
+	regs = (const u32 *)popt->cmd->msg.tx_buf + 2;
+
+	vtotal = regs[DTG_REG_4 / 4] + regs[DTG_REG_5 / 4] +
+		 regs[DTG_REG_6 / 4] + regs[DTG_REG_7 / 4];
+	lines = pcfg->default_panel_te * vtotal;
+	out_vtotal = lines / pcfg->panel_te;
+	in_vtotal = lines / pcfg->ap_te;
+	n2m = iris_dtg_sw_n2m(pcfg);
+
+	val[0] = IRIS_DTG_ADDR + DTG_REG_29;
+	val[1] = n2m;
+	val[2] = IRIS_DTG_ADDR + DTG_UPDATE;
+	val[3] = iris_dtg_n2m_update_cmd(pcfg->prev_sw_n2m, n2m);
+	val[4] = IRIS_DTG_ADDR + DTG_REG_7;
+	val[5] = out_vtotal - vtotal + regs[DTG_REG_7 / 4];
+	val[6] = IRIS_DTG_ADDR + DTG_REG_12;
+	val[7] = out_vtotal - vtotal + regs[DTG_REG_12 / 4];
+	val[8] = IRIS_DTG_ADDR + DTG_REG_18;
+	val[9] = 0x14;
+	val[10] = IRIS_DTG_ADDR + DTG_REG_19;
+	val[11] = in_vtotal + regs[DTG_REG_7 / 4] + 0x14;
+	val[12] = IRIS_DTG_ADDR + DTG_REG_20;
+	val[13] = 2 * (in_vtotal + regs[DTG_REG_7 / 4]) + 0x14;
+	val[14] = IRIS_DTG_ADDR + DTG_REG_27;
+	val[15] = out_vtotal / 10;
+	val[16] = IRIS_DTG_ADDR + DTG_UPDATE;
+	val[17] = 2;
+	pcfg->prev_sw_n2m = n2m;
+
+	IRIS_LOGI("%s(), panel_te: %u/%u, ap_te: %u, vtotal: %u -> %u, n2m: %#x",
+		  __func__, pcfg->panel_te, pcfg->default_panel_te, pcfg->ap_te,
+		  vtotal, out_vtotal, n2m);
+
+	if (handle) {
+		/* OCP header for a sequence of address and value pairs */
+		buf[0] = 0xfffffff4;
+		iris_get_mtk_dsi_op()->transfer_vdo2cmd(handle, pcfg->mtk_comp,
+							buf, sizeof(buf), 0);
+	} else if (i2c) {
+		ret = iris_i2c_single_conver_ocp_write(val, 9);
+		if (ret)
+			IRIS_LOGE("%s(), i2c send fail, return: %d", __func__, ret);
+	} else {
+		iris_ocp_write_mult_vals(18, val);
+	}
 }
 
 void iris_firep_force(bool enable)

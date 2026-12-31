@@ -10,10 +10,11 @@
 
 struct iris_cfg;
 struct device_node;
+struct cmdq_pkt;
 void iris_init_vfr_work(struct iris_cfg *pcfg);
 void iris_frc_app_info(u32 info);
 void iris_set_panel_te(u8 panel_te);
-void iris_update_panel_ap_te(uint32_t new_te);
+void iris_update_panel_ap_te(struct cmdq_pkt *handle, uint32_t new_te);
 void iris_set_n2m_enable(bool enable);
 void iris_frc_parameter_init(void);
 int32_t iris_parse_frc_setting(struct device_node *np, struct iris_cfg *pcfg);

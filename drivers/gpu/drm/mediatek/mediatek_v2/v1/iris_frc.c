@@ -88,12 +88,45 @@ void iris_set_panel_te(u8 panel_te)
 	pcfg->panel_te = panel_te;
 }
 
-void iris_update_panel_ap_te(uint32_t new_te)
+/*
+ * In video mode Iris regenerates the panel timing, so a new refresh rate has
+ * to reach the DTG in the same packet that changes the DSI porch.
+ */
+void iris_update_panel_ap_te(struct cmdq_pkt *handle, uint32_t new_te)
 {
 	struct iris_cfg *pcfg = iris_get_cfg();
 
+	if (!new_te)
+		return;
+
+	if (pcfg->rx_mode != DSI_OP_VIDEO_MODE ||
+	    pcfg->tx_mode != DSI_OP_VIDEO_MODE) {
+		if (pcfg->panel_te != new_te) {
+			pcfg->panel_te = new_te;
+			pcfg->ap_te = new_te;
+		}
+		return;
+	}
+
+	/* RFB and MEMC keep the panel rate, only the input changes. */
+	if (pcfg->abypss_ctrl.abypass_mode == PASS_THROUGH_MODE &&
+	    pcfg->pwil_mode != PT_MODE) {
+		if (pcfg->ap_te != new_te) {
+			pcfg->ap_te = new_te;
+			iris_dtg_setting_update(handle, false);
+		}
+		return;
+	}
+
 	pcfg->panel_te = new_te;
+	if (pcfg->ap_te == new_te)
+		return;
+
 	pcfg->ap_te = new_te;
+	/* In bypass the DTG is off. It is programmed when bypass is left. */
+	if (pcfg->abypss_ctrl.abypass_mode == PASS_THROUGH_MODE)
+		iris_dtg_setting_update(handle, false);
+	iris_update_frc_fps(new_te);
 }
 
 void iris_set_n2m_enable(bool enable)
@@ -153,6 +186,7 @@ int32_t iris_parse_frc_setting(struct device_node *np, struct iris_cfg *pcfg)
 
 	pcfg->panel_te = 60;
 	ops->read_u32(np, "pxlw,panel-te", &(pcfg->panel_te));
+	pcfg->default_panel_te = pcfg->panel_te;
 	pcfg->ap_te = 60;
 	ops->read_u32(np, "pxlw,ap-te", &(pcfg->ap_te));
 

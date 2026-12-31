@@ -51,7 +51,7 @@ int iris_conver_one_panel_cmd(u8 *dest, u8 *src, int len);
 void iris_panel_cmd_passthrough(unsigned int cmd, unsigned char count,
 				unsigned char *para_list, u8 *buffer,
 				u8 buffer_size, unsigned char rd_cmd);
-int iris_switch(void *dev, int id);
+int iris_switch(struct cmdq_pkt *handle, void *dev, int id);
 
 int iris_read_status(int i, unsigned char cmd);
 u32 iris_get_panel_esd_state(int i);

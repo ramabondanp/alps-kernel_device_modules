@@ -794,6 +794,7 @@ int iris_post_switch(
 }
 
 static int _iris_switch(
+		struct cmdq_pkt *handle,
 		struct iris_cmd_set *switch_cmds,
 		struct dsi_mode_info *new_timing)
 {
@@ -808,7 +809,7 @@ static int _iris_switch(
 		ktime = ktime_get();
 
 	//SDE_ATRACE_BEGIN("iris_switch");
-	iris_update_panel_ap_te(refresh_rate);
+	iris_update_panel_ap_te(handle, refresh_rate);
 
 	if (lightup_opt & 0x8) {
 		if (switch_cmds)
@@ -851,7 +852,7 @@ static int _iris_switch(
 	return rc;
 }
 
-int iris_switch(void *dev, int id)
+int iris_switch(struct cmdq_pkt *handle, void *dev, int id)
 {
 	int ret = -EINVAL;
 
@@ -865,7 +866,7 @@ int iris_switch(void *dev, int id)
 		iris_sync_timing(&new_timing, dsp_mode);
 		switch_case = _iris_generate_switch_case(&new_timing);
 		iris_sync_cur_timing();
-		ret = _iris_switch(NULL, &new_timing);
+		ret = _iris_switch(handle, NULL, &new_timing);
 	}
 	return ret;
 }

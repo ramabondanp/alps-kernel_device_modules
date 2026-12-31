@@ -243,16 +243,23 @@
 #define CM_CNTL_1				0x00004
 
 /* DTG */
+#define DTG_REG_4				0x00010
+#define DTG_REG_5				0x00014
+#define DTG_REG_6				0x00018
+#define DTG_REG_7				0x0001c
 #define DTG_REG_8				0x00020
 #define DTG_REG_9				0x00024
 #define DTG_REG_10				0x00028
 #define DTG_REG_11				0x0002c
 #define DTG_REG_12				0x00030
 #define DTG_REG_14				0x00038
+#define DTG_REG_18				0x00048
 #define DTG_REG_19				0x0004c
+#define DTG_REG_20				0x00050
 #define DTG_REG_23				0x0005c
 #define DTG_REG_26				0x00068
 #define DTG_REG_27				0x0006c
+#define DTG_REG_29				0x00074
 #define DTG_REG_41				0x000A4
 #define DTG_REG_45				0x000B4
 #define DTG_UPDATE				0x10000
@@ -308,6 +315,7 @@ int32_t iris_fi_osd_protect_window(u32 Top_left_position, u32 bottom_right_posit
 void iris_fi_demo_window(u32 DemoWinMode);
 void iris_fi_demo_window_cal(bool ocp_write);
 void iris_update_frc_fps(u8 iris_fps);
+void iris_dtg_setting_update(struct cmdq_pkt *handle, bool i2c);
 void iris_firep_force(bool enable);
 void iris_set_pwil_disp_ctrl(void);
 bool iris_same_resolution_diff_refresh(int32_t cmd_list_index);

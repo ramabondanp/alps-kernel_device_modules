@@ -31,6 +31,7 @@
 #include "iris_log.h"
 #include "iris_frc.h"
 #include "iris_mtk_api.h"
+#include "iris_i2c.h"
 
 #define DEBUG_READ_PMU
 #define DEFAULT_ABYP_LP_MODE ABYP_POWER_DOWN_PLL
@@ -1204,6 +1205,29 @@ void iris_abyp_power_down(void)
 	IRIS_LOGI("power down mipi");
 }
 
+/* Raise the core voltage while the bypassed domains are brought back up. */
+static void _iris_process_core_voltage(bool boost)
+{
+	struct iris_ip_opt *popt = iris_find_ip_opt(IRIS_IP_SYS, 0x10);
+	const u32 *payload;
+	u32 reg[2];
+
+	if (!popt || !popt->cmd || !popt->cmd->msg.tx_buf ||
+	    popt->cmd->msg.tx_len < 3 * sizeof(u32)) {
+		IRIS_LOGE("%s(), no core voltage setting", __func__);
+		return;
+	}
+
+	payload = popt->cmd->msg.tx_buf;
+	reg[0] = payload[1];
+	reg[1] = payload[2];
+	if (boost)
+		reg[1] = (reg[1] & ~GENMASK(8, 2)) | 0x31 << 2;
+
+	if (iris_i2c_single_conver_ocp_write(reg, 1))
+		IRIS_LOGE("%s(), i2c send fail", __func__);
+}
+
 static bool _iris_video_abyp_exit(int mode)
 {
 	struct iris_cfg *pcfg = iris_get_cfg();
@@ -1221,6 +1245,9 @@ exit_abyp_loop:
 	/* power up other domains manually */
 	_iris_video_abyp_power(true);
 	IRIS_LOGI("power up other domains");
+	_iris_process_core_voltage(true);
+	pcfg->prev_sw_n2m = 0;
+	iris_dtg_setting_update(NULL, true);
 	usleep_range(5000, 5001);
 
 	/* configure other domains IP via DMA trigger */
@@ -1238,6 +1265,7 @@ exit_abyp_loop:
 			iris_lightup();
 			pcfg->iris_initialized = true;
 		}
+		_iris_process_core_voltage(false);
 		/* enable dynamic power gating if needed */
 		if (pcfg->lp_ctrl.dynamic_power) {
 			IRIS_LOGI(" [%s, %d] open psr_mif osd first address eco.",
@@ -1263,6 +1291,7 @@ exit_abyp_loop:
 		goto exit_abyp_loop;
 	}
 
+	_iris_process_core_voltage(false);
 	IRIS_LOGE("Exit abyp Failed!");
 	pcfg->abypss_ctrl.abypass_mode = ANALOG_BYPASS_MODE;
 	return false;

@@ -11244,7 +11244,7 @@ void mtk_dsi_send_switch_cmd(struct mtk_dsi *dsi,
 #if defined(CONFIG_PXLW_IRIS)
 	/* SP20 selects the Iris timing before encoding the panel commands. */
 	if (iris_is_chip_supported())
-		iris_switch(mtk_crtc, dst_mode);
+		iris_switch(handle, mtk_crtc, dst_mode);
 #endif
 	if (dsi->slave_dsi)
 		mtk_dsi_enter_idle(dsi->slave_dsi, 0, false);
@@ -12584,7 +12584,7 @@ skip_change_mipi:
 	CRTC_MMP_MARK((int) drm_crtc_index(crtc), mode_switch, 2, 10);
 #if defined(CONFIG_PXLW_IRIS)
 	if (iris_is_chip_supported())
-		iris_switch(mtk_crtc, dst_mode);
+		iris_switch(NULL, mtk_crtc, dst_mode);
 #endif
 }
 

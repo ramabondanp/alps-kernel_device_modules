@@ -144,10 +144,12 @@ struct iris_cfg {
 	int pwil_mode;
 
 	uint32_t panel_te;
+	uint32_t default_panel_te;	/* panel_te of the timing in the DTG payload */
 	uint32_t ap_te;
 	uint32_t switch_mode;
 	uint8_t power_mode;
 	bool n2m_enable;
+	uint32_t prev_sw_n2m;
 	int dport_output_mode;
 	bool dynamic_vfr;
 
