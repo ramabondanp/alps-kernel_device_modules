@@ -59,6 +59,7 @@
 #define IRIS_MODE_FRC_POST              0x1a    // for set parameters after FRC
 #define IRIS_MODE_RFB_PREPARE_DELAY     0x1b    // for set parameters before RFB
 #define IRIS_MODE_RFB_POST              0x1c    // for set parameters after RFB
+#define IRIS_MODE_PT_POST               0x1d    // for power down after RFB->PT
 #define IRIS_MODE_INITING               0xff
 #define IRIS_MODE_OFF                   0xf0
 #define IRIS_MODE_HDR_EN                0x20

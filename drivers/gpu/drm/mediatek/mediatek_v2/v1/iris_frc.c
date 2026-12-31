@@ -589,6 +589,7 @@ void iris_clean_frc_status(struct iris_cfg *pcfg)
 	pcfg->frc_setting.in_fps_configured = 0;
 	pcfg->mcu_code_downloaded = false;
 	pcfg->mcu_running = false;
+	pcfg->rfb_in_video = false;
 	if (pcfg->tx_mode == 0) // video mode
 		iris_set_frc_var_display(0);
 	pcfg->dynamic_vfr = false;

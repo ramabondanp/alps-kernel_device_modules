@@ -204,6 +204,7 @@ struct iris_cfg {
 	bool osd_layer_empty;
 	uint32_t metadata;
 	bool mcu_running;
+	bool rfb_in_video;	/* RFB was requested with rx and tx in the same mode */
 	bool iris_i2c_switch;
 	bool i2c_preload;
 	struct work_struct i2c_preload_work;

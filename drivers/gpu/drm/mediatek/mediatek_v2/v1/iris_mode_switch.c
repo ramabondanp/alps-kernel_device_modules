@@ -110,17 +110,31 @@ void iris_frc_reg_add(u32 addr, u32 val, bool last)
 	}
 }
 
-void iris_rfb_mode_enter(void)
+static void iris_rfb_mode_enter(bool force_rfb)
 {
 	struct iris_cfg *pcfg = iris_get_cfg();
 
-	if (pcfg->rx_mode == pcfg->tx_mode)
+	if (pcfg->rx_mode == pcfg->tx_mode && !force_rfb)
 		pcfg->pwil_mode = PT_MODE;
 	else
 		pcfg->pwil_mode = RFB_MODE;
-	IRIS_LOGI("rx_mode: %d, tx_mode: %d", pcfg->rx_mode, pcfg->tx_mode);
+	IRIS_LOGI("rx_mode: %d, tx_mode: %d, force_rfb: %d",
+			pcfg->rx_mode, pcfg->tx_mode, force_rfb);
 	if (pcfg->osd_enable)
 		iris_psf_mif_efifo_set(pcfg->pwil_mode, pcfg->osd_enable);
+	iris_set_pwil_mode(pcfg->pwil_mode, pcfg->osd_enable, DSI_CMD_SET_STATE_HS);
+}
+
+static void iris_pt_mode_enter(void)
+{
+	struct iris_cfg *pcfg = iris_get_cfg();
+
+	if (pcfg->rx_mode != pcfg->tx_mode) {
+		IRIS_LOGW("can't enter PT, rx_mode: %d, tx_mode: %d", pcfg->rx_mode, pcfg->tx_mode);
+		return;
+	}
+
+	pcfg->pwil_mode = PT_MODE;
 	iris_set_pwil_mode(pcfg->pwil_mode, pcfg->osd_enable, DSI_CMD_SET_STATE_HS);
 }
 
@@ -911,10 +925,8 @@ static uint32_t iris_pwil_disp_ctrl0(void)
 	if (osd_enable)
 		disp_ctrl0 |= 0x10000000;
 
-	if (pcfg->tx_mode) {
-		if (iris_check_dsc_enable())
-			disp_ctrl0 |= 0x100;
-	}
+	if (iris_check_dsc_enable())
+		disp_ctrl0 |= 0x100;
 	return disp_ctrl0;
 }
 
@@ -1208,10 +1220,23 @@ void iris_mode_switch_proc(u32 mode)
 	} else if (mode == IRIS_MODE_FRC2RFB) {
 		if (iris_dport_output_toggle)
 			iris_dport_output_mode(0);
-		iris_rfb_mode_enter();
+		iris_rfb_mode_enter(pcfg->rfb_in_video);
 		iris_pwil_sdr2hdr_resolution_set(false);
 		if (pcfg->mcu_running)
 			iris_proxy_mcu_stop();
+	} else if (mode == IRIS_MODE_PT2RFB) {
+		/* RFB keeps the frame in BSRAM and needs the DSC unit */
+		iris_pmu_bsram_set(true);
+		iris_pmu_dscu_set(true);
+		iris_send_ipopt_cmds(IRIS_IP_DMA, 0xe8);
+		iris_rfb_mode_enter(true);
+		pcfg->rfb_in_video = true;
+	} else if (mode == IRIS_MODE_RFB2PT) {
+		iris_pt_mode_enter();
+		pcfg->rfb_in_video = false;
+	} else if (mode == IRIS_MODE_PT_POST) {
+		iris_pmu_bsram_set(false);
+		iris_pmu_dscu_set(false);
 	} else if (mode == IRIS_MODE_RFB2FRC) {
 		if (pcfg->frc_setting_ready) {
 			if (iris_dport_output_toggle)
@@ -1269,8 +1294,10 @@ void iris_mode_switch_proc(u32 mode)
 		/*Power down FRC domain*/
 		iris_pmu_frc_set(false);
 		if (pcfg->pwil_mode == RFB_MODE) {
-			mspwil_par.cmd_disp_on = 1;
-			iris_pwil_cmd_disp_mode_set(true);
+			if (pcfg->rx_mode == DSI_OP_CMD_MODE) {
+				mspwil_par.cmd_disp_on = 1;
+				iris_pwil_cmd_disp_mode_set(true);
+			}
 		} else if (pcfg->pwil_mode == PT_MODE) {
 			/* power down DSC_UNIT */
 			iris_pmu_dscu_set(false);
@@ -1563,32 +1590,26 @@ int iris_mode_switch_update(void)
 		mode = IRIS_MODE_RFB_PREPARE_DONE;
 	else if (mode == IRIS_MODE_PT_PREPARE || mode == IRIS_MODE_PTLOW_PREPARE)
 		mode = IRIS_MODE_PT_PREPARE_DONE;
-	else if (mode == IRIS_MODE_RFB2FRC)
-		if (pcfg->rx_mode == DSI_OP_CMD_MODE) { // command mode
-			mode = iris_get_mode();
-			if (mode != IRIS_MODE_FRC)
-				mode = pcfg->switch_mode;	// keep original
-		} else
-			mode = IRIS_MODE_FRC;
-		else if (mode == IRIS_MODE_FRC2RFB) {
-			if (pcfg->rx_mode == DSI_OP_CMD_MODE) { // command mode
-				mode = iris_get_mode();
-				if (mode == IRIS_MODE_RFB || mode == IRIS_MODE_PT)
-					mode = IRIS_MODE_RFB;
-				else
-					mode = pcfg->switch_mode;   // keep original
-			} else
-				mode = IRIS_MODE_RFB;
-		} else if (mode == IRIS_MODE_RFB2PT)
-			mode = IRIS_MODE_PT;
-		else if (mode == IRIS_MODE_PT2RFB)
+	else if (mode == IRIS_MODE_RFB2FRC) {
+		mode = iris_get_mode();
+		if (mode != IRIS_MODE_FRC)
+			mode = pcfg->switch_mode;	// keep original
+	} else if (mode == IRIS_MODE_FRC2RFB) {
+		mode = iris_get_mode();
+		if (mode == IRIS_MODE_RFB || mode == IRIS_MODE_PT)
 			mode = IRIS_MODE_RFB;
-		else if (mode == IRIS_MODE_PT2BYPASS)
-			mode = IRIS_MODE_BYPASS;
-		else if (mode == IRIS_MODE_BYPASS2PT)
-			mode = IRIS_MODE_PT;
-		else if (mode == IRIS_MODE_FRC_CANCEL)
-			mode = IRIS_MODE_RFB;
+		else
+			mode = pcfg->switch_mode;	// keep original
+	} else if (mode == IRIS_MODE_RFB2PT)
+		mode = IRIS_MODE_PT;
+	else if (mode == IRIS_MODE_PT2RFB)
+		mode = IRIS_MODE_RFB;
+	else if (mode == IRIS_MODE_PT2BYPASS)
+		mode = IRIS_MODE_BYPASS;
+	else if (mode == IRIS_MODE_BYPASS2PT)
+		mode = IRIS_MODE_PT;
+	else if (mode == IRIS_MODE_FRC_CANCEL)
+		mode = IRIS_MODE_RFB;
 	pcfg->switch_mode = mode;
 	return mode;
 }

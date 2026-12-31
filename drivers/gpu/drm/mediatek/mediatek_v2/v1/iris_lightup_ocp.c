@@ -1629,7 +1629,7 @@ void iris_set_pwil_mode(u8 mode, bool osd_enable, int state)
 	if (osd_enable)
 		pwil_mode[0] |= 0x80;
 
-	if (pcfg->tx_mode && iris_check_dsc_enable())
+	if (iris_check_dsc_enable())
 		pwil_mode[0] |= 0x10;
 
 	IRIS_LOGI("%s(), set pwil mode: %x, %x", __func__, pwil_mode[0], pwil_mode[1]);
