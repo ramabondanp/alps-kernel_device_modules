@@ -1109,6 +1109,10 @@ static void iris_dport_output_mode(int mode)
 	uint32_t dport_ctrl0;
 	static u32 write_data[4];
 
+	/* A video mode panel only shows the DPORT mode set by the firmware. */
+	if (pcfg->tx_mode == DSI_OP_VIDEO_MODE)
+		return;
+
 	payload = iris_get_ipopt_payload_data(IRIS_IP_DPORT, 0xF0, 2);
 	dport_ctrl0 = payload[0];
 	dport_ctrl0 &= ~0xc000;

@@ -2755,6 +2755,10 @@ void iris_dom_set(int mode)
 	uint8_t path = iris_pq_update_path;
 	uint32_t dport_ctrl0;
 
+	/* A video mode panel only shows the DPORT mode set by the firmware. */
+	if (iris_get_cfg()->rx_mode == DSI_OP_VIDEO_MODE)
+		return;
+
 	iris_init_ipopt_ip(popt,  IP_OPT_MAX);
 	//iris_capture_disable_pq(popt, &skiplast);
 	if (!iris_dynamic_power_get() && !iris_skip_dma)
