@@ -543,7 +543,7 @@ void iris_ocp_write_vals(u32 header, u32 address, u32 size, u32 *pvalues)
 }
 
 /*pvalues need to be one address and one value*/
-static void _iris_dsi_write_mult_vals(u32 size, u32 *pvalues, int need_lock, struct cmdq_pkt *cmdq_handle)
+static int _iris_dsi_write_mult_vals(u32 size, u32 *pvalues, int need_lock, struct cmdq_pkt *cmdq_handle)
 {
 	u32 i;
 	/*need to remove one header length*/
@@ -557,14 +557,15 @@ static void _iris_dsi_write_mult_vals(u32 size, u32 *pvalues, int need_lock, str
 	struct iris_cmd_desc *descs;
 	u32 cnt = DIV_ROUND_UP(size, max_size);
 	u32 n;
+	int ret = -ENOMEM;
 
 	if (size % 2 != 0) {
 		IRIS_LOGE("%s(), need to be mult pair of address and value", __func__);
-		return;
+		return -EINVAL;
 	}
 
 	if (!cnt)
-		return;
+		return 0;
 
 	ocp_cmds = kvcalloc(cnt, sizeof(*ocp_cmds), GFP_KERNEL);
 	descs = kvcalloc(cnt, sizeof(*descs), GFP_KERNEL);
@@ -590,14 +591,15 @@ static void _iris_dsi_write_mult_vals(u32 size, u32 *pvalues, int need_lock, str
 				__func__, header, descs[n].msg.tx_len);
 	}
 
-	_iris_dsi_send_cmds(descs, cnt, DSI_CMD_SET_STATE_HS, need_lock, cmdq_handle);
+	ret = _iris_dsi_send_cmds(descs, cnt, DSI_CMD_SET_STATE_HS, need_lock, cmdq_handle);
 
 out:
 	kvfree(descs);
 	kvfree(ocp_cmds);
+	return ret;
 }
 
-static void _iris_i2c_write_mult_vals(u32 size, u32 *pvalues)
+static int _iris_i2c_write_mult_vals(u32 size, u32 *pvalues)
 {
 	int ret = 0;
 	bool is_burst = 0;
@@ -605,7 +607,7 @@ static void _iris_i2c_write_mult_vals(u32 size, u32 *pvalues)
 
 	if (size % 2 != 0) {
 		IRIS_LOGE("%s(), need to be mult pair of address and value", __func__);
-		return;
+		return -EINVAL;
 	}
 
 	is_ulps_enable = iris_disable_ulps(PATH_I2C);
@@ -615,33 +617,35 @@ static void _iris_i2c_write_mult_vals(u32 size, u32 *pvalues)
 	if (ret)
 		IRIS_LOGE("%s(%d), i2c send fail, return: %d",
 				__func__, __LINE__, ret);
+	return ret;
 }
 
 
 /*pvalues need to be one address and one value*/
-void _iris_ocp_write_mult_vals(u32 size, u32 *pvalues, int need_lock, struct cmdq_pkt *cmdq_handle)
+int _iris_ocp_write_mult_vals(u32 size, u32 *pvalues, int need_lock, struct cmdq_pkt *cmdq_handle)
 {
 	int path = iris_w_path_select;
 
 	if (path == PATH_I2C) {
 		IRIS_LOGD("%s(%d), path select i2c", __func__, __LINE__);
-		_iris_i2c_write_mult_vals(size, pvalues);
+		return _iris_i2c_write_mult_vals(size, pvalues);
 	} else if (path == PATH_DSI) {
 		IRIS_LOGD("%s(%d), path select dsi", __func__, __LINE__);
-		_iris_dsi_write_mult_vals(size, pvalues, need_lock, cmdq_handle);
+		return _iris_dsi_write_mult_vals(size, pvalues, need_lock, cmdq_handle);
 	} else {
 		IRIS_LOGE("%s(%d), path not i2c or dsi, path = %d",
 			__func__, __LINE__, path);
+		return -EINVAL;
 	}
 }
 
 
-void iris_ocp_write_mult_vals(u32 size, u32 *pvalues)
+int iris_ocp_write_mult_vals(u32 size, u32 *pvalues)
 {
 	int need_lock = 1;
 	struct cmdq_pkt *pcmdq = NULL;
 
-	_iris_ocp_write_mult_vals(size, pvalues, need_lock, pcmdq);
+	return _iris_ocp_write_mult_vals(size, pvalues, need_lock, pcmdq);
 }
 
 void iris_ocp_write_mult_vals_nonelock(u32 size, u32 *pvalues)

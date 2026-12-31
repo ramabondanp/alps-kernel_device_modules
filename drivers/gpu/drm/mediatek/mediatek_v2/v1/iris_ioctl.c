@@ -589,8 +589,7 @@ static int _iris_configure(u32 display, u32 type, u32 value)
 		iris_set_loglevel(value);
 		break;
 	case IRIS_MODE_SET:
-		iris_mode_switch_proc(value);
-		break;
+		return iris_mode_switch_proc(value);
 	case IRIS_VIDEO_FRAME_RATE_SET:
 		iris_set_video_frame_rate_ms(value);
 		break;

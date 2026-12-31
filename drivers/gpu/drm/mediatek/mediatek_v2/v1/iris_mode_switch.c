@@ -77,37 +77,42 @@ static int iris_frc_pt_switch_on_dbg = 1;
 static int iris_firep_force_en = 1;
 static int iris_debug_trace_en = 0;
 
-static void iris_frc_cmd_payload_init(void)
+static int iris_frc_cmd_payload_init(void)
 {
 	iris_frc_cmd_payload_count = 0;
-	if (iris_frc_cmd_payload == NULL)
-		iris_frc_cmd_payload = kvmalloc(IRIS_FRC_CMD_PAYLOAD_LENGTH*sizeof(u32), GFP_KERNEL);
-	if (iris_frc_cmd_payload == NULL)
-		IRIS_LOGE("can not vmalloc size = %d in %s", IRIS_FRC_CMD_PAYLOAD_LENGTH, __func__);
+	iris_frc_cmd_payload = kvmalloc_array(IRIS_FRC_CMD_PAYLOAD_LENGTH,
+					      sizeof(u32), GFP_KERNEL);
+	return iris_frc_cmd_payload ? 0 : -ENOMEM;
 }
 
-static void iris_frc_cmd_payload_release(void)
+static int iris_frc_cmd_payload_release(void)
 {
-	if (iris_frc_cmd_payload != NULL && iris_frc_cmd_payload_count != 0) {
-		IRIS_LOGI("iris_frc_cmd_payload_count: %d", iris_frc_cmd_payload_count);
-		iris_ocp_write_mult_vals(iris_frc_cmd_payload_count, iris_frc_cmd_payload);
-		kvfree(iris_frc_cmd_payload);
-		iris_frc_cmd_payload = NULL;
-	}
+	int ret = 0;
+
+	if (iris_frc_cmd_payload_count < 0)
+		ret = iris_frc_cmd_payload_count;
+	else if (iris_frc_cmd_payload_count)
+		ret = iris_ocp_write_mult_vals(iris_frc_cmd_payload_count,
+					       iris_frc_cmd_payload);
+
+	kvfree(iris_frc_cmd_payload);
+	iris_frc_cmd_payload = NULL;
+	iris_frc_cmd_payload_count = 0;
+	return ret;
 }
 
 void iris_frc_reg_add(u32 addr, u32 val, bool last)
 {
-	u32 *payload = &iris_frc_cmd_payload[iris_frc_cmd_payload_count];
+	if (!iris_frc_cmd_payload || iris_frc_cmd_payload_count < 0)
+		return;
 
-	if (iris_frc_cmd_payload_count < IRIS_FRC_CMD_PAYLOAD_LENGTH) {
-		*payload = addr;
-		payload++;
-		*payload = val;
-		iris_frc_cmd_payload_count += 2;
-	} else {
-		IRIS_LOGE("payload buffer lenght is not enough! %s", __func__);
+	if (iris_frc_cmd_payload_count > IRIS_FRC_CMD_PAYLOAD_LENGTH - 2) {
+		iris_frc_cmd_payload_count = -ENOSPC;
+		return;
 	}
+
+	iris_frc_cmd_payload[iris_frc_cmd_payload_count++] = addr;
+	iris_frc_cmd_payload[iris_frc_cmd_payload_count++] = val;
 }
 
 static void iris_rfb_mode_enter(bool force_rfb)
@@ -1149,25 +1154,29 @@ static void iris_mspwil_par_clean(void)
 	mspwil_par.mvc_01phase_update = 0;
 }
 
-void iris_mode_switch_proc(u32 mode)
+int iris_mode_switch_proc(u32 mode)
 {
 	bool force_repeat;
+	int ret;
 	struct iris_cfg *pcfg = iris_get_cfg();
 
 	if (!pcfg->frc_enable)
-		return;
+		return 0;
 
 	frc_setting = &pcfg->frc_setting;
-	iris_frc_cmd_payload_init();
+	if (mode == IRIS_MODE_FRC_PREPARE)
+		pcfg->frc_setting_ready = false;
+	ret = iris_frc_cmd_payload_init();
+	if (ret)
+		return ret;
 	iris_mspwil_par_clean();
 
 	if (mode == IRIS_MODE_FRC_PREPARE) {
 		pcfg->frc_setting_ready = iris_frc_setting_check();
 		if (!pcfg->frc_setting_ready) {
 			IRIS_LOGE("Can't find correct frc setting!");
-			pcfg->switch_mode = mode;
 			iris_frc_cmd_payload_release();
-			return;
+			return -EINVAL;
 		}
 
 		if (!pcfg->osd_enable && pcfg->iris_osd_autorefresh_enabled) {
@@ -1237,7 +1246,11 @@ void iris_mode_switch_proc(u32 mode)
 		/* RFB keeps the frame in BSRAM and needs the DSC unit */
 		iris_pmu_bsram_set(true);
 		iris_pmu_dscu_set(true);
-		iris_send_ipopt_cmds(IRIS_IP_DMA, 0xe8);
+		ret = iris_send_ipopt_cmds(IRIS_IP_DMA, 0xe8);
+		if (ret) {
+			iris_frc_cmd_payload_release();
+			return ret;
+		}
 		iris_rfb_mode_enter(true);
 		pcfg->rfb_in_video = true;
 	} else if (mode == IRIS_MODE_RFB2PT) {
@@ -1253,8 +1266,10 @@ void iris_mode_switch_proc(u32 mode)
 			iris_frc_mode_enter();
 			iris_pwil_sdr2hdr_resolution_set(true);
 			iris_peaking_level_set(1);
-		} else
-			IRIS_LOGE("frc setting not ready!");
+		} else {
+			iris_frc_cmd_payload_release();
+			return -EINVAL;
+		}
 	} else if (mode == IRIS_MODE_RFB_PREPARE) {
 		iris_rfb_mode_prepare();
 		mspwil_par.cmd_disp_on = 0;
@@ -1321,6 +1336,12 @@ void iris_mode_switch_proc(u32 mode)
 			iris_ulps_source_sel(ULPS_MAIN);
 	}
 
+	ret = iris_frc_cmd_payload_release();
+	if (ret) {
+		pcfg->frc_setting_ready = false;
+		return ret;
+	}
+
 	if ((mode == IRIS_MODE_FRC_POST) ||
 			(mode == IRIS_MODE_RFB_PREPARE_DELAY) ||
 			(mode == IRIS_MODE_RFB_POST)) {
@@ -1334,7 +1355,7 @@ void iris_mode_switch_proc(u32 mode)
 		atomic_set(&pcfg->video_update_wo_osd, 0);
 	} else if (mode == IRIS_MODE_RFB_PREPARE)
 		pcfg->dynamic_vfr = false;
-	iris_frc_cmd_payload_release();
+	return 0;
 }
 
 static int iris_get_mode(void)
@@ -1661,10 +1682,14 @@ void iris_set_ap_te(u8 ap_te)
 	}
 
 	if (ap_te != pcfg->ap_te) {
+		u32 prev_te = pcfg->ap_te;
+
+		if (iris_frc_cmd_payload_init())
+			return;
 		pcfg->ap_te = ap_te;
-		iris_frc_cmd_payload_init();
 		iris_dtg_te_n2m_mode(0);
-		iris_frc_cmd_payload_release();
+		if (iris_frc_cmd_payload_release())
+			pcfg->ap_te = prev_te;
 	}
 }
 

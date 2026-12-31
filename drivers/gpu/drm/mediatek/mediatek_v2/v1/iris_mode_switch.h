@@ -303,7 +303,7 @@ enum iris_frc_lut {
 	IRIS_FRC_PHASE_TABLE_V2_60to120
 };
 
-void iris_mode_switch_proc(u32 mode);
+int iris_mode_switch_proc(u32 mode);
 void iris_set_video_frame_rate_ms(u32 framerate);
 void iris_set_out_frame_rate(u32 framerate);
 void iris_set_frc_var_display(int var_disp);

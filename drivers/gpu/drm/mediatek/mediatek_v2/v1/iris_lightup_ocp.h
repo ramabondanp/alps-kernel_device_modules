@@ -112,7 +112,7 @@ struct iris_ocp_dsi_tool_input {
 
 void iris_ocp_write_val(u32 address, u32 value);
 void iris_ocp_write_vals(u32 header, u32 address, u32 size, u32 *pvalues);
-void iris_ocp_write_mult_vals(u32 size, u32 *pvalues);
+int iris_ocp_write_mult_vals(u32 size, u32 *pvalues);
 void iris_ocp_write_mult_vals_nonelock(u32 size, u32 *pvalues);
 u32 iris_ocp_read(u32 address, u32 type);
 
