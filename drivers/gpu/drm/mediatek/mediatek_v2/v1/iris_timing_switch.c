@@ -33,6 +33,7 @@
 #include "iris_lightup.h"
 #include "iris_lightup_ocp.h"
 #include "iris_mode_switch.h"
+#include "iris_timing_switch.h"
 #include "iris_frc.h"
 #include "iris_lp.h"
 #include "iris_log.h"
@@ -406,6 +407,14 @@ static uint32_t _iris_generate_switch_case(const struct dsi_mode_info *new_timin
 	bool cur_pt_mode = false;
 	u32 new_cmd_list_idx = 0;
 
+	if (iris_get_cfg()->rx_mode == DSI_OP_VIDEO_MODE) {
+		if (!iris_is_pt_mode())
+			return SWITCH_ABYP_TO_ABYP;
+
+		return iris_is_abyp_timing(new_timing) ?
+				SWITCH_PT_TO_ABYP : SWITCH_PT_TO_PT;
+	}
+
 	if (!_iris_support_timing_switch())
 		return SWITCH_ABYP_TO_ABYP;
 
@@ -621,6 +630,12 @@ bool iris_is_abyp_timing(const struct dsi_mode_info *new_timing)
 	if (!new_timing)
 		return false;
 
+	/* Video mode has no timing table. The panel's 144 Hz mode needs bypass. */
+	if (iris_get_cfg()->rx_mode == DSI_OP_VIDEO_MODE)
+		return new_timing->h_active == 1080 &&
+		       new_timing->v_active == 2436 &&
+		       new_timing->refresh_rate == 144;
+
 	if (tm_cmd_map_arry == NULL)
 		return false;
 
@@ -807,6 +822,15 @@ static int _iris_switch(
 
 	if (IRIS_IF_LOGI())
 		ktime = ktime_get();
+
+	if (iris_get_cfg()->rx_mode == DSI_OP_VIDEO_MODE) {
+		if (switch_case == SWITCH_PT_TO_ABYP)
+			iris_abypass_switch_proc(ANALOG_BYPASS_MODE, false, false);
+		/* Keep the rates of the last timing that Iris can process. */
+		if (!iris_is_abyp_timing(new_timing))
+			iris_update_panel_ap_te(handle, refresh_rate);
+		return 0;
+	}
 
 	//SDE_ATRACE_BEGIN("iris_switch");
 	iris_update_panel_ap_te(handle, refresh_rate);

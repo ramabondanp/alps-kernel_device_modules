@@ -1343,6 +1343,13 @@ bool iris_abypass_switch_proc(int mode, bool pending, bool first)
 		return pt_mode;
 	}
 
+	/* This timing is only supported in bypass. */
+	if (iris_is_abyp_timing(&pcfg->timing) && dest_mode == PASS_THROUGH_MODE) {
+		IRIS_LOGW("%s: %u Hz needs bypass", __func__,
+			  pcfg->timing.refresh_rate);
+		return pt_mode;
+	}
+
 	if (pending) {
 		mutex_lock(&pcfg->abypss_ctrl.abypass_mutex);
 		pcfg->abypss_ctrl.pending_mode = dest_mode;
