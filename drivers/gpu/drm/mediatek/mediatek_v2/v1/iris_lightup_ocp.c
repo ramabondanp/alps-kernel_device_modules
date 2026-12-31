@@ -331,7 +331,7 @@ int iris_send_cmdq_cmds(struct iris_cmd_set *pset, int need_lock, struct cmdq_pk
 	return 0;
 }
 
-static void _iris_pt_send_cmds(struct iris_cmd_desc *ptx_cmds, u32 cmds_cnt, enum dsi_cmd_set_state state);
+static int _iris_pt_send_cmds(struct iris_cmd_desc *ptx_cmds, u32 cmds_cnt, enum dsi_cmd_set_state state);
 
 
 bool iris_is_abyp_mode(void)
@@ -487,7 +487,7 @@ static void _iris_add_cmd_payload(struct iris_ocp_cmd *pcmd, u32 payload)
 	pcmd->cmd_len += 4;
 }
 
-void iris_ocp_write_val(u32 address, u32 value)
+int iris_ocp_write_val(u32 address, u32 value)
 {
 	struct iris_ocp_cmd ocp_cmd;
 	struct iris_cmd_desc iris_ocp_cmd[] = {
@@ -501,7 +501,7 @@ void iris_ocp_write_val(u32 address, u32 value)
 	iris_ocp_cmd[0].msg.tx_len = ocp_cmd.cmd_len;
 	IRIS_LOGD("%s(), addr: 0x%08x, value: 0x%08x", __func__, address, value);
 
-	_iris_pt_send_cmds(iris_ocp_cmd, 1, DSI_CMD_SET_STATE_HS);
+	return _iris_pt_send_cmds(iris_ocp_cmd, 1, DSI_CMD_SET_STATE_HS);
 }
 
 void iris_ocp_write_vals(u32 header, u32 address, u32 size, u32 *pvalues)
@@ -1281,12 +1281,12 @@ static u32 _iris_pt_add_cmd(
 	return sum;
 }
 
-void _iris_pt_send_cmds(struct iris_cmd_desc *ptx_cmds, u32 cmds_cnt, enum dsi_cmd_set_state state)
+int _iris_pt_send_cmds(struct iris_cmd_desc *ptx_cmds, u32 cmds_cnt, enum dsi_cmd_set_state state)
 {
 	int need_lock = 1;
 	struct cmdq_pkt *cmdq_handle = NULL;
 
-	_iris_dsi_send_cmds(ptx_cmds, cmds_cnt, state, need_lock, cmdq_handle);
+	return _iris_dsi_send_cmds(ptx_cmds, cmds_cnt, state, need_lock, cmdq_handle);
 }
 
 static int __iris_pt_write_panel_cmd(struct iris_cmd_set *cmdset,
@@ -1658,7 +1658,7 @@ void iris_panel_cmd_passthrough(unsigned int cmd, unsigned char count, unsigned 
 }
 EXPORT_SYMBOL(iris_panel_cmd_passthrough);
 
-void iris_set_pwil_mode(u8 mode, bool osd_enable, int state)
+int iris_set_pwil_mode(u8 mode, bool osd_enable, int state)
 {
 	char pwil_mode[2] = {0x00, 0x00};
 	struct iris_cfg *pcfg = iris_get_cfg();
@@ -1681,7 +1681,7 @@ void iris_set_pwil_mode(u8 mode, bool osd_enable, int state)
 
 	IRIS_LOGI("%s(), set pwil mode: %x, %x", __func__, pwil_mode[0], pwil_mode[1]);
 
-	iris_ocp_write_val(0xf1800080, (pwil_mode[1] << 8) + pwil_mode[0]);
+	return iris_ocp_write_val(0xf1800080, (pwil_mode[1] << 8) + pwil_mode[0]);
 }
 #if 0
 static int _iris_ctrl_ocp_read_value(struct dsi_display_ctrl *ctrl,

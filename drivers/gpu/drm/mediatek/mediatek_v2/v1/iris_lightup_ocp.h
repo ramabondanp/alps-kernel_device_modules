@@ -110,7 +110,7 @@ struct iris_ocp_dsi_tool_input {
 };
 
 
-void iris_ocp_write_val(u32 address, u32 value);
+int iris_ocp_write_val(u32 address, u32 value);
 void iris_ocp_write_vals(u32 header, u32 address, u32 size, u32 *pvalues);
 int iris_ocp_write_mult_vals(u32 size, u32 *pvalues);
 void iris_ocp_write_mult_vals_nonelock(u32 size, u32 *pvalues);
@@ -121,7 +121,7 @@ void iris_write_test_muti_pkt(struct iris_ocp_dsi_tool_input * ocp_input);
 
 int iris_dsi_send_cmds(struct iris_cmd_desc *cmds, u32 count, enum dsi_cmd_set_state state);
 int iris_i2c_read_panel_data(u32 reg_addr, u32 size, u32 *pvalues);
-void iris_set_pwil_mode(u8 mode, bool osd_enable, int state);
+int iris_set_pwil_mode(u8 mode, bool osd_enable, int state);
 int32_t iris_send_cmdset(struct iris_cmd_set *pcmd_set);
 
 
