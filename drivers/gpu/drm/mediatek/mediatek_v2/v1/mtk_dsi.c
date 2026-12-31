@@ -62,6 +62,7 @@
 /* ********* end Panel Master *********** */
 /* ********** bridge ic ***************** */
 #include "mtk_disp_bdg.h"
+#include "mtk_panel_hbm.h"
 #include "mtk_dsi.h"
 //#include "mtk_reg_disp_bdg.h"
 /* ************end bridge ic ************* */
@@ -12871,6 +12872,70 @@ static void mtk_dsi_timing_change(struct mtk_dsi *dsi,
 		mtk_dsi_cmd_timing_change(dsi, mtk_crtc, old_state);
 	else
 		mtk_dsi_vdo_timing_change(dsi, mtk_crtc, old_state);
+}
+
+/*
+ * Send the panel HBM command outside an atomic commit. As in the stock
+ * driver, ignore the request while the panel is off or in doze.
+ */
+void mtk_dsi_set_panel_hbm(struct drm_crtc *crtc, bool en)
+{
+	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
+	struct cmdq_client *client;
+	struct mtk_ddp_comp *comp;
+	struct cmdq_pkt *handle;
+	struct mtk_dsi *dsi;
+	bool is_frame_mode;
+
+	DDP_MUTEX_LOCK(&mtk_crtc->lock, __func__, __LINE__);
+
+	comp = mtk_ddp_comp_request_output(mtk_crtc);
+	if (!comp || mtk_ddp_comp_get_type(comp->id) != MTK_DSI)
+		goto unlock;
+
+	dsi = container_of(comp, struct mtk_dsi, ddp_comp);
+	if (!crtc->state || !crtc->state->active || !dsi->output_en ||
+	    dsi->doze_enabled) {
+		DDPMSG("%s: skip en=%d, panel off or in doze\n", __func__, en);
+		goto unlock;
+	}
+
+	mtk_drm_idlemgr_kick(__func__, crtc, 0);
+
+	is_frame_mode = mtk_crtc_is_frame_trigger_mode(crtc);
+	client = mtk_crtc->gce_obj.client[CLIENT_DSI_CFG];
+	if (is_frame_mode || !client)
+		client = mtk_crtc->gce_obj.client[CLIENT_CFG];
+
+	handle = cmdq_pkt_create(client);
+	if (IS_ERR_OR_NULL(handle)) {
+		DDPPR_ERR("%s: failed to allocate cmdq packet\n", __func__);
+		goto unlock;
+	}
+
+	mtk_crtc_wait_frame_done(mtk_crtc, handle, DDP_FIRST_PATH, 0);
+	if (is_frame_mode) {
+		cmdq_pkt_clear_event(handle,
+				     mtk_crtc->gce_obj.event[EVENT_STREAM_BLOCK]);
+		cmdq_pkt_wfe(handle, mtk_crtc->gce_obj.event[EVENT_CABC_EOF]);
+		cmdq_pkt_clear_event(handle,
+				     mtk_crtc->gce_obj.event[EVENT_STREAM_DIRTY]);
+	}
+
+	mtk_ddp_comp_io_cmd(comp, handle, DSI_HBM_SET, &en);
+
+	if (is_frame_mode) {
+		cmdq_pkt_set_event(handle,
+				   mtk_crtc->gce_obj.event[EVENT_CABC_EOF]);
+		cmdq_pkt_set_event(handle,
+				   mtk_crtc->gce_obj.event[EVENT_STREAM_BLOCK]);
+	}
+
+	cmdq_pkt_flush(handle);
+	cmdq_pkt_destroy(handle);
+
+unlock:
+	DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
 }
 
 static irqreturn_t dsi_te1_irq_handler(int irq, void *data)

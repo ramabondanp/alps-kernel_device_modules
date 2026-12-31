@@ -32,6 +32,7 @@
 #include "../mediatek/mediatek_v2/mtk_disp_notify.h"
 #include "../mediatek/mediatek_v2/mtk_panel_ext.h"
 #include "../mediatek/mediatek_v2/mtk_drm_graphics_base.h"
+#include "../mediatek/mediatek_v2/v1/mtk_panel_hbm.h"
 #if IS_ENABLED(CONFIG_PXLW_IRIS)
 #include "iris_mtk_api.h"
 #endif
@@ -94,8 +95,9 @@ struct lcm {
 	struct kobject *tran_display;
 	struct kobj_attribute name_attr;
 	struct kobj_attribute dim_attr;
+	struct kobj_attribute hbm_attr;
 	struct mutex dim_lock;
-	struct attribute *display_attrs[4];
+	struct attribute *display_attrs[5];
 	struct attribute_group display_group;
 #if IS_ENABLED(CONFIG_TRANSSION_DOZE_BRIGHTNESS_SUPPORT)
 	struct kobj_attribute doze_attr;
@@ -1578,6 +1580,32 @@ static ssize_t lcm_dimming_state_store(struct kobject *kobj,
 	return count;
 }
 
+static ssize_t lcm_hbm_state_show(struct kobject *kobj,
+				  struct kobj_attribute *attr, char *buf)
+{
+	/* The stock node returns this constant and not the panel state. */
+	return sysfs_emit(buf, "0xFA\n");
+}
+
+static ssize_t lcm_hbm_state_store(struct kobject *kobj,
+				   struct kobj_attribute *attr,
+				   const char *buf, size_t count)
+{
+	unsigned long value;
+	int ret;
+
+	ret = kstrtoul(buf, 10, &value);
+	if (ret)
+		return ret;
+
+	/* Like the stock node, accept but ignore any other value. */
+	pr_info("%s value=%lu\n", __func__, value);
+	if (value <= 1)
+		mtkfb_set_panel_hbm(value);
+
+	return count;
+}
+
 static int rm69220_register_display(struct lcm *ctx)
 {
 	struct kobj_attribute *attr = &ctx->name_attr;
@@ -1601,9 +1629,17 @@ static int rm69220_register_display(struct lcm *ctx)
 	attr->show = lcm_dimming_state_show;
 	attr->store = lcm_dimming_state_store;
 	ctx->display_attrs[1] = &attr->attr;
+
+	attr = &ctx->hbm_attr;
+	sysfs_attr_init(&attr->attr);
+	attr->attr.name = "lcm_hbm_state";
+	attr->attr.mode = 0664;
+	attr->show = lcm_hbm_state_show;
+	attr->store = lcm_hbm_state_store;
+	ctx->display_attrs[2] = &attr->attr;
 #if IS_ENABLED(CONFIG_TRANSSION_DOZE_BRIGHTNESS_SUPPORT)
 	if (rm69220_init_doze_attr(ctx))
-		ctx->display_attrs[2] = &ctx->doze_attr.attr;
+		ctx->display_attrs[3] = &ctx->doze_attr.attr;
 	else
 		dev_warn(ctx->dev, "invalid doze brightness levels\n");
 #endif
