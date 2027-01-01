@@ -89,6 +89,7 @@ int iris_create_cmdq_handle(struct cmdq_pkt **phandle, bool *is_frame_mode)
 	struct iris_cfg *pcfg = iris_get_cfg();
 	struct drm_crtc *crtc = pcfg->crtc;
 	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
+	struct cmdq_client *client = mtk_crtc->gce_obj.client[CLIENT_DSI_CFG];
 	struct cmdq_pkt *cmdq_handle = NULL;
 
 	if (!(mtk_crtc->enabled)) {
@@ -99,12 +100,19 @@ int iris_create_cmdq_handle(struct cmdq_pkt **phandle, bool *is_frame_mode)
 
 	mtk_drm_idlemgr_kick(__func__, crtc, 0);
 
-	*phandle = cmdq_pkt_create(mtk_crtc->gce_obj.client[CLIENT_CFG]);
+	/* Keep video mode commands out of the queue of atomic commits. */
+	*is_frame_mode = mtk_crtc_is_frame_trigger_mode(crtc);
+	if (*is_frame_mode || !client)
+		client = mtk_crtc->gce_obj.client[CLIENT_CFG];
+
+	*phandle = cmdq_pkt_create(client);
 	cmdq_handle = *phandle;
 	if (IS_ERR_OR_NULL(cmdq_handle))
 		return cmdq_handle ? PTR_ERR(cmdq_handle) : -ENOMEM;
 
-	*is_frame_mode = mtk_crtc_is_frame_trigger_mode(crtc);
+	/* The sender waits for the end of the frame itself in video mode. */
+	if (!*is_frame_mode)
+		return 0;
 
 	if (mtk_crtc_with_sub_path(crtc, mtk_crtc->ddp_mode))
 		mtk_crtc_wait_frame_done(mtk_crtc, cmdq_handle,
