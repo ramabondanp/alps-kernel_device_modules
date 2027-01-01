@@ -249,28 +249,36 @@ int cpu_drain_rq(unsigned int cpu)
 int __ref try_drain_rqs(void *data)
 {
 	cpumask_t *cpus_ptr = &((struct pause_thread_data *)data)->cpus_to_drain;
+	cpumask_t local_cpus;
 	int cpu;
 	unsigned long flags;
 
-	while (!kthread_should_stop()) {
-		raw_spin_lock_irqsave(&drain_pending_lock, flags);
-		if (cpumask_weight(cpus_ptr)) {
-			cpumask_t local_cpus;
-
-			cpumask_copy(&local_cpus, cpus_ptr);
-			raw_spin_unlock_irqrestore(&drain_pending_lock, flags);
-
-			for_each_cpu(cpu, &local_cpus)
-				cpu_drain_rq(cpu);
-
-			raw_spin_lock_irqsave(&drain_pending_lock, flags);
-			cpumask_andnot(cpus_ptr, cpus_ptr, &local_cpus);
-		}
-		raw_spin_unlock_irqrestore(&drain_pending_lock, flags);
+	for (;;) {
+		/*
+		 * Pairs with wake_up_process() in pause_cpus() and kthread_stop():
+		 * set the state before checking for work, so that a request which
+		 * arrives after the check makes schedule() return.
+		 */
 		set_current_state(TASK_INTERRUPTIBLE);
-		schedule();
-		set_current_state(TASK_RUNNING);
+		if (kthread_should_stop())
+			break;
+
+		/* Take the requests now, a CPU may be paused again while it drains. */
+		raw_spin_lock_irqsave(&drain_pending_lock, flags);
+		cpumask_copy(&local_cpus, cpus_ptr);
+		cpumask_clear(cpus_ptr);
+		raw_spin_unlock_irqrestore(&drain_pending_lock, flags);
+
+		if (cpumask_empty(&local_cpus)) {
+			schedule();
+			continue;
+		}
+
+		__set_current_state(TASK_RUNNING);
+		for_each_cpu(cpu, &local_cpus)
+			cpu_drain_rq(cpu);
 	}
+	__set_current_state(TASK_RUNNING);
 
 	return 0;
 }
