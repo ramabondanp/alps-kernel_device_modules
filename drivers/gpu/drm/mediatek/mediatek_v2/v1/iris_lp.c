@@ -606,7 +606,12 @@ static void iris_mipi_abyp_switch(bool enter_abyp, int need_lock)
 		iris_send_ipopt_cmds(IRIS_IP_SYS, 4);
 		IRIS_LOGD("%s, Enter ABYP.", __func__);
 	} else {
-		if (pcfg && pcfg->iris_i2c_switch) {
+		/*
+		 * The chip changes its output path as soon as it gets this
+		 * command. Only a DSI packet is sent at the end of a frame, so
+		 * use I2C only while the panel is being prepared.
+		 */
+		if (pcfg->iris_i2c_switch && pcfg->valid <= PARAM_PARSED) {
 			iris_send_ipopt_cmds_i2c(IRIS_IP_SYS, 5);
 			udelay(1000);
 		} else {
@@ -1463,12 +1468,12 @@ static int _iris_exit_abyp(bool one_wired, int need_lock)
 	IRIS_LOGI("send exit abyp, one_wired:%d.", one_wired);
 
 	/* check abyp gpio status */
-	for (i = 0; i < 10; i++) {
+	for (i = 0; i < 50; i++) {
 		abyp_status_gpio = iris_check_abyp_ready();
 		IRIS_LOGD("%s, ABYP status: %d.", __func__, abyp_status_gpio);
 		if (abyp_status_gpio == 0)
 			break;
-		udelay(3 * 1000);
+		usleep_range(3500, 3501);
 	}
 
 	return abyp_status_gpio;
