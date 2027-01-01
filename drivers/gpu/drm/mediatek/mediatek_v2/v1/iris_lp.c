@@ -675,7 +675,9 @@ static int _iris_dphy_itf_check(void)
 		}
 
 		val = arr[0];
-		if ((val & 0x10) && (val & 0x10000000)) {
+		if (val & 0x10) {
+			if (!(val & 0x10000000))
+				break;
 			IRIS_LOGI("%s, ST_DPHY_DSI_FLUSH is 1, value = 0x%08x", __func__, val);
 			arr[0] = dphy_itf_ctrl;
 			arr[1] = val | 0x01000000;
@@ -683,8 +685,7 @@ static int _iris_dphy_itf_check(void)
 			arr[0] = dphy_itf_ctrl;
 			arr[1] = val & (~0x01000000);
 			iris_i2c_single_conver_ocp_write(arr, 1);
-		} else
-			break;
+		}
 		i++;
 		usleep_range(100, 101);
 	}
